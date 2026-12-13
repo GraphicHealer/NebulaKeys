@@ -36,6 +36,10 @@ pub struct Typing {
     /// The last thing typed was an accepted suggestion and the space after
     /// it, so punctuation typed next replaces that space ("hello ." -> "hello.").
     auto_space: bool,
+    /// The previous word that a digit or symbol typed right after its space
+    /// ended: a Backspace as the very next key deletes that character and
+    /// brings the word back (undoing a misclick below the suggestion strip).
+    restorable: Option<String>,
 }
 
 /// Punctuation that goes right after a word, without a space before it.
@@ -112,6 +116,7 @@ impl Typing {
     /// as the previous word for next-word suggestions.
     fn finish_word(&mut self, learn: bool, then_space: bool) -> Vec<Output> {
         self.auto_space = false;
+        self.restorable = None;
         let word = std::mem::take(&mut self.word);
         let previous = self.previous.take();
         let mut out = Vec::new();
@@ -136,6 +141,8 @@ impl Typing {
     pub fn key(&mut self, key: Key, right_click: bool, keymap: Option<&mut SystemKeymap>) -> Vec<Output> {
         // Only the very next key can take back the space after a suggestion.
         let auto_space = std::mem::take(&mut self.auto_space);
+        // Likewise, only the very next key can bring back a previous word.
+        let restorable = self.restorable.take();
         let mut out = Vec::new();
         match key.kind {
             Kind::Resize => return out,
@@ -153,7 +160,10 @@ impl Typing {
                     match keymap {
                         Some(km) if km.compose_pending() => km.reset_compose(),
                         _ => {
-                            if self.word.pop().is_none() {
+                            if restorable.is_some() {
+                                // The misclicked character is gone; the space is still there.
+                                self.previous = restorable;
+                            } else if self.word.pop().is_none() {
                                 // The space after the previous word is gone.
                                 self.previous = None;
                             }
@@ -169,7 +179,8 @@ impl Typing {
                     let shift = right_click || self.shift_active();
                     if let Typed::Text(text) = km.press(key.code, shift, self.caps) {
                         let wordy = text.chars().all(|c| c.is_alphabetic() || c == '\'');
-                        if auto_space && attaches_to_word(&text) {
+                        let replaced = auto_space && attaches_to_word(&text);
+                        if replaced {
                             out.push(Output::Replace { delete: " ".into(), text: text.clone() });
                         } else {
                             out.push(Output::Text(text.clone()));
@@ -177,7 +188,11 @@ impl Typing {
                         if wordy {
                             self.word.push_str(&text);
                         } else {
+                            // Right after the space (not replacing it), so one
+                            // Backspace leaves the previous word and its space.
+                            let before = if self.word.is_empty() && !replaced { self.previous.clone() } else { None };
                             out.extend(self.finish_word(true, text == " "));
+                            self.restorable = before;
                         }
                     }
                 }
@@ -197,6 +212,7 @@ impl Typing {
 
     /// A click on a suggestion: complete the word and add a space.
     pub fn accept(&mut self, suggestion: &str) -> Vec<Output> {
+        self.restorable = None;
         let typed = std::mem::take(&mut self.word);
         let mut out = vec![match suggestion.strip_prefix(typed.as_str()) {
             Some(rest) => Output::Text(format!("{rest} ")),
@@ -224,7 +240,12 @@ mod tests {
     const KEY_M: u16 = 50;
     const KEY_Q: u16 = 16;
     const KEY_1: u16 = 2;
+    const KEY_4: u16 = 5;
+    const KEY_5: u16 = 6;
     const KEY_9: u16 = 10;
+    const KEY_O: u16 = 24;
+    const KEY_R: u16 = 19;
+    const KEY_W: u16 = 17;
     const KEY_MINUS: u16 = 12;
     const KEY_SEMICOLON: u16 = 39;
     const KEY_COMMA: u16 = 51;
@@ -587,6 +608,43 @@ mod tests {
         // After punctuation, the next word doesn't pair with the one before it.
         t.type_keys(&[KEY_H, KEY_I, KEY_DOT, KEY_SPACE, KEY_A, KEY_M]);
         assert!(!t.click(KEY_SPACE).iter().any(|o| matches!(o, Output::LearnPair(..))));
+    }
+
+    #[test]
+    fn backspace_after_a_misclicked_digit_or_symbol_brings_next_words_back() {
+        let mut t = Test::new("us");
+        // "how " then a misclick on the number row, then Backspace.
+        t.type_keys(&[KEY_H, KEY_O, KEY_W, KEY_SPACE, KEY_4]);
+        assert_eq!(t.typing.previous(), None);
+        t.click(KEY_BACKSPACE);
+        assert_eq!(t.typing.previous(), Some("how"));
+        // The pair is still learned.
+        t.type_keys(&[KEY_A, KEY_R, KEY_E]);
+        assert!(t.click(KEY_SPACE).contains(&Output::LearnPair("how".into(), "are".into())));
+        // Same for a symbol.
+        t.type_keys(&[KEY_MINUS]);
+        t.click(KEY_BACKSPACE);
+        assert_eq!(t.typing.previous(), Some("are"));
+    }
+
+    #[test]
+    fn only_the_very_next_backspace_brings_the_word_back() {
+        let mut t = Test::new("us");
+        // Two misclicks: the first Backspace deletes only the second one.
+        t.type_keys(&[KEY_H, KEY_I, KEY_SPACE, KEY_4, KEY_5]);
+        t.click(KEY_BACKSPACE);
+        t.click(KEY_BACKSPACE);
+        assert_eq!(t.typing.previous(), None);
+        // A digit after a word (not after its space) ends it as before.
+        t.type_keys(&[KEY_H, KEY_I, KEY_SPACE, KEY_A, KEY_4]);
+        t.click(KEY_BACKSPACE);
+        assert_eq!(t.typing.previous(), None);
+        // Punctuation that replaced a suggestion's space: the space is gone.
+        t.type_keys(&[KEY_H, KEY_I, KEY_SPACE]);
+        t.typing.accept("there");
+        t.click(KEY_DOT);
+        t.click(KEY_BACKSPACE);
+        assert_eq!(t.typing.previous(), None);
     }
 
     #[test]
