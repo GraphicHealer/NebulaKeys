@@ -12,7 +12,7 @@ It was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but 
 
 ## Features
 
-- **Light on resources:** about 25 MB of memory while showing and about 11 MB while hidden, a 3.5 MB binary, and no CPU use when idle. It uses no GUI toolkit: it talks to Wayland directly and draws with tiny-skia and fontdue.
+- **Light on resources:** about 20 to 25 MB of memory, a 3.5 MB binary, and no CPU use when idle. It uses no GUI toolkit: it talks to Wayland directly and draws with tiny-skia and fontdue.
 - **A floating panel** you can place anywhere. It stays on top, never takes focus from your app, and needs no window rules.
 - **Two ways to send keys:**
   - When a text field has focus, text goes through KWin's **input method** (`zwp_input_method_v1`), if vboard-rs is KWin's virtual keyboard (see [What the install does](#what-the-install-does)). This way it can type any character, whatever your layout.
