@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vboard-rs: an on-screen keyboard for KDE Plasma on Wayland</title>
+<meta name="description" content="A small, fast on-screen keyboard for KDE Plasma on Wayland. Works with a mouse or a touch screen, has Ctrl, Alt, Super and arrow keys, follows your layout, and suggests words.">
+<meta property="og:title" content="vboard-rs">
+<meta property="og:description" content="A small, fast on-screen keyboard for KDE Plasma on Wayland, for mouse and touch.">
+<meta property="og:image" content="https://dlnkd.github.io/vboard-rs/screenshot.png">
+<style>
+  /* Atkinson Hyperlegible Next and Mono, SIL Open Font License (fonts/OFL.txt). */
+  @font-face { font-family: "Atkinson"; src: url(fonts/atkinson-next.woff2) format("woff2"); font-weight: 200 800; font-display: swap; }
+  @font-face { font-family: "Atkinson Mono"; src: url(fonts/atkinson-mono.woff2) format("woff2"); font-weight: 200 800; font-display: swap; }
+
+  /* The keyboard's own colours (src/theme.rs): night panel, key grey, accent blue, command red. */
+  :root {
+    --night: #12161d;
+    --wall: #161c27;
+    --floor: #0a0c10;
+    --key: #2e3644;
+    --key-hi: #3e485a;
+    --light: #ecf0f6;
+    --light-dim: #9aa4b5;
+    --blue: #3d7bd9;
+    --blue-deep: #1d4a96;
+    --red: #c22828;
+    --paper: #ffffff;
+    --ink: #1c2129;
+    --ink-dim: #545e6e;
+    --rule: #dde1e8;
+    --lpanel: #dadfe7;
+    --lkey: #fcfdff;
+    --lkey-edge: 0 2px 0 #b8c0cc;
+    --mono: "Atkinson Mono", ui-monospace, "DejaVu Sans Mono", monospace;
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 17px/1.6 "Atkinson", system-ui, sans-serif;
+    overflow-x: clip;
+  }
+  img { max-width: 100%; height: auto; display: block; }
+  h1, h2, h3 { margin: 0 0 .45em; line-height: 1.08; }
+  h2 { font-size: clamp(1.9rem, 4vw, 2.9rem); font-weight: 800; letter-spacing: -.015em; max-width: 22ch; }
+  h3 { font-size: 1.15rem; font-weight: 700; line-height: 1.25; }
+  p { margin: 0 0 1em; }
+  a { color: inherit; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  .band { padding: clamp(56px, 8vw, 112px) max(5vw, 18px); }
+  .inner { max-width: 1240px; margin: 0 auto; }
+  .lede { font-size: 1.15rem; max-width: 40em; }
+  code { font-family: var(--mono); font-size: .92em; }
+  :focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+
+  /* A key, drawn the way vboard-rs draws its keys: flat, small radius, no outline. */
+  kbd {
+    display: inline-block;
+    font: 700 .8em/1 "Atkinson", system-ui, sans-serif;
+    background: var(--key);
+    color: var(--light);
+    border-radius: 4px;
+    padding: .32em .5em .3em;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
+    white-space: nowrap;
+    vertical-align: .08em;
+  }
+
+  /* ---------- Opening: a TV on a wall, seen from the couch ---------- */
+  .room {
+    position: relative;
+    color: var(--light);
+    background:
+      radial-gradient(ellipse 55% 60% at 74% 42%, rgba(61,123,217,.30), rgba(61,123,217,0) 70%),
+      linear-gradient(var(--wall), var(--night));
+    padding: 0 max(5vw, 18px) 0;
+  }
+  .top { max-width: 1240px; margin: 0 auto; display: flex; align-items: center; gap: 28px; padding: 22px 0; }
+  .brand { font-weight: 800; font-size: 1.15rem; text-decoration: none; letter-spacing: -.01em; }
+  .top nav { margin-left: auto; display: flex; gap: 26px; flex-wrap: wrap; }
+  .top nav a { text-decoration: none; color: var(--light-dim); font-size: .98rem; }
+  .top nav a:hover { color: var(--light); }
+  @media (max-width: 760px) { .top nav a:not(.keep) { display: none; } .top nav { gap: 18px; } }
+
+  .hero { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(32px, 5vw, 72px); align-items: center; padding: clamp(28px, 5vw, 64px) 0 calc(var(--couch) + 30px); }
+  @media (max-width: 900px) { .hero { grid-template-columns: minmax(0, 1fr); } }
+  .hero h1 { font-size: clamp(2.3rem, 4.6vw, 3.5rem); font-weight: 800; letter-spacing: -.02em; }
+  .hero .lede { color: #c8d0dc; margin-bottom: 30px; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; }
+  .go {
+    display: inline-block;
+    background: var(--blue); color: #fff;
+    font-weight: 800; font-size: 1.08rem; text-decoration: none;
+    padding: 15px 26px 14px;
+    border-radius: 5px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 3px 0 #22549f;
+  }
+  .go:hover { background: #4a88e4; }
+  .go:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 1px 0 #22549f; }
+  .more { font-weight: 700; text-decoration: none; border-bottom: 2px solid rgba(236,240,246,.35); padding-bottom: 2px; }
+  .more:hover { border-bottom-color: var(--light); }
+  .small { font-size: .9rem; color: #b3bccb; margin-top: 22px; }
+  .req { margin: 22px 0 0; font-weight: 700; color: var(--light); }
+  .req a { color: #9cc0f5; }
+
+  .tv { margin: 0; position: relative; }
+  .tv .set {
+    background: linear-gradient(160deg, #1b1f27, #040507 40%);
+    padding: 2.2% 2.2% 3.2%;
+    border-radius: 10px;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.14),
+      0 0 90px 10px rgba(61,123,217,.18);
+    position: relative;
+  }
+  .tv img { border-radius: 2px; width: 100%; }
+  .tv .set::after { /* power light */
+    content: ""; position: absolute; left: 50%; bottom: 1.1%; width: 5px; height: 5px; margin-left: -2px;
+    border-radius: 50%; background: var(--red); box-shadow: 0 0 6px var(--red);
+  }
+  .tv figcaption { color: var(--light-dim); font-size: .88rem; margin-top: 18px; max-width: 46ch; }
+
+  :root { --couch: clamp(120px, 17vw, 230px); }
+  .couch { position: absolute; left: 0; right: 0; bottom: -1px; height: var(--couch); pointer-events: none; }
+  .couch svg.back { width: 100%; height: 100%; display: block; }
+  /* The mouse rests on the left cushion (x 28.5%, cushion top 8% down the couch). */
+  .couch .mouse { position: absolute; width: calc(var(--couch) * .5); left: calc(28.5% - var(--couch) * .25); bottom: calc(var(--couch) * .895); }
+
+  .specs { background: var(--floor); color: var(--light); padding: 0 max(5vw, 18px) 56px; position: relative; margin-top: calc(var(--couch) * -.55); background: none; }
+  .specs::after { content: ""; position: absolute; inset: calc(var(--couch) * .55) 0 0; background: var(--floor); z-index: -1; }
+  .specs ul { list-style: none; margin: 0 auto; padding: 0; max-width: 1240px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; }
+  @media (max-width: 760px) { .specs ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .specs b { display: block; font-size: clamp(1.8rem, 3.4vw, 2.6rem); font-weight: 800; line-height: 1.1; letter-spacing: -.02em; }
+  .specs span { color: var(--light-dim); }
+
+  /* ---------- Who it's for ---------- */
+  .who .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(32px, 6vw, 96px); margin-top: 8px; }
+  @media (max-width: 860px) { .who .grid { grid-template-columns: minmax(0, 1fr); } }
+  .who, .use, .themes-head { background: var(--lpanel); }
+  .who .lede { color: var(--ink-dim); }
+  .uses { list-style: none; padding: 0; margin: 0; }
+  .uses li { background: var(--lkey); border-radius: 5px; box-shadow: var(--lkey-edge); margin-bottom: 8px; padding: 16px 18px 18px; display: grid; grid-template-columns: minmax(0, 11em) minmax(0, 1fr); gap: 8px 20px; }
+  @media (max-width: 520px) { .uses li { grid-template-columns: minmax(0, 1fr); } }
+  .uses b { font-size: 1.1rem; }
+  .uses span { color: var(--ink-dim); }
+  .needs { margin-top: 34px; font-size: 1.02rem; }
+  .needs p { margin-bottom: .5em; }
+  .yes::before, .no::before { display: inline-block; width: 1.4em; font-weight: 800; }
+  .yes::before { content: "✓"; color: #23824a; }
+  .no::before { content: "✕"; color: var(--red); }
+  .needs .check { color: var(--ink-dim); font-size: .95rem; margin-top: 14px; }
+
+  /* ---------- The keyboard, labelled ---------- */
+  .board { background: var(--night); color: var(--light); }
+  .board h2 { color: var(--light); }
+  .board .lede { color: #c8d0dc; }
+  .figure { position: relative; margin: clamp(48px, 7vw, 96px) auto clamp(40px, 5vw, 64px); max-width: 1100px; padding: 92px 0 92px; }
+  .figure img { width: 100%; }
+  .tag { position: absolute; font-size: .95rem; font-weight: 700; color: var(--light); white-space: nowrap; }
+  .tag span { display: block; font-weight: 400; color: var(--light-dim); font-size: .85rem; }
+  .tag::after { content: ""; position: absolute; width: 2px; background: var(--blue); }
+  .tag.up { bottom: calc(100% - 92px + var(--y, 0px)); transform: translateX(-12px); }
+  .tag.up::after { left: 11px; top: 100%; height: calc(var(--y, 0px) + 14px); }
+  .tag.dn { top: calc(100% - 92px + var(--y, 0px)); transform: translateX(-12px); }
+  .tag.dn::after { left: 11px; bottom: 100%; height: calc(var(--y, 0px) + 14px); }
+  .tag.r { transform: translateX(calc(-100% + 12px)); text-align: right; }
+  .tag.r::after { left: auto; right: 11px; }
+  @media (max-width: 900px) {
+    .figure { padding: 0; }
+    .tag { display: none; }
+  }
+  .feats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px clamp(28px, 4vw, 56px); }
+  @media (max-width: 900px) { .feats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 560px) { .feats { grid-template-columns: minmax(0, 1fr); } }
+  .feats h3 { color: var(--light); }
+  .feats p { color: #b4bccb; margin: 0; }
+
+  /* ---------- Themes: each keyboard on a field of its own panel colour ---------- */
+  .themes-head { padding-bottom: clamp(32px, 4vw, 48px); }
+  .themes-head .lede { color: var(--ink-dim); }
+  .themes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (max-width: 700px) { .themes { grid-template-columns: minmax(0, 1fr); } }
+  .themes figure { margin: 0; padding: clamp(28px, 5vw, 72px) clamp(18px, 5vw, 64px) clamp(20px, 3vw, 36px); }
+  .themes figcaption { margin-top: 18px; font-weight: 700; font-size: .95rem; }
+  .t-light { background: #dadfe7; color: #1c2129; }
+  .t-ever { background: #2f393d; color: #d3c6aa; }
+  .t-oxy { background: #c1bdbb; color: #232627; }
+  .t-dark { background: #12161d; color: var(--light); }
+
+  /* ---------- Install ---------- */
+  .install { background: var(--blue-deep); color: #fff; }
+  .install h2 { color: #fff; }
+  .install .lede { color: #dbe6f7; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px 30px; margin: 40px 0 34px; border-bottom: 2px solid rgba(255,255,255,.22); }
+  .tab {
+    appearance: none; background: none; border: 0; cursor: pointer;
+    font: 700 1.05rem/1 "Atkinson", system-ui, sans-serif;
+    color: #b9cbe9; padding: 14px 0 16px; margin-bottom: -2px;
+    border-bottom: 4px solid transparent; min-height: 44px;
+  }
+  .tab:hover { color: #fff; }
+  .tab[aria-selected="true"] { color: #fff; border-bottom-color: #fff; }
+  [role=tabpanel][hidden] { display: none; }
+  .steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr) minmax(0, 4fr); gap: 32px clamp(24px, 3vw, 48px); }
+  @media (max-width: 980px) { .steps { grid-template-columns: minmax(0, 1fr); } }
+  .steps.two { grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); }
+  @media (max-width: 980px) { .steps.two { grid-template-columns: minmax(0, 1fr); } }
+  .steps { counter-reset: step; }
+  .steps li { position: relative; counter-increment: step; }
+  .steps li::before {
+    content: counter(step);
+    display: grid; place-items: center;
+    width: 52px; height: 52px; margin-bottom: 16px;
+    font-weight: 800; font-size: 1.3rem;
+    background: var(--key); color: var(--light);
+    border-radius: 5px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 3px 0 rgba(0,0,0,.3);
+  }
+  .fine-print { font-size: .9rem; margin-top: 14px; }
+  .steps h3 { color: #fff; font-size: 1.25rem; }
+  .steps p { color: #dbe6f7; }
+  .steps a.go { background: #fff; color: var(--blue-deep); box-shadow: 0 3px 0 rgba(0,0,0,.25); }
+  .steps a.go:hover { background: #e9f0fb; }
+  pre {
+    position: relative; margin: 6px 0 0;
+    background: var(--night); color: var(--light);
+    border-radius: 6px;
+    padding: 18px 20px; padding-right: 80px;
+    overflow-x: auto;
+    font: .92rem/1.65 var(--mono);
+  }
+  pre .c { color: #7f8a9c; }
+  .copy {
+    position: absolute; top: 10px; right: 10px;
+    font: 700 .8rem/1 "Atkinson", system-ui, sans-serif;
+    padding: 9px 12px; min-height: 32px; border-radius: 4px; border: 0; cursor: pointer;
+    background: var(--key); color: var(--light);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
+  }
+  .copy:hover { background: var(--key-hi); }
+  :not(pre) > code { background: rgba(0,0,0,.08); padding: .1em .35em; border-radius: 3px; }
+  .install :not(pre) > code { background: rgba(0,0,0,.25); }
+  .aside { margin-top: 28px; color: #dbe6f7; max-width: 60em; }
+  .aside b { color: #fff; }
+  .tested { margin-top: 48px; padding-top: 22px; border-top: 2px solid rgba(255,255,255,.22); color: #dbe6f7; }
+  .tested b { color: #fff; }
+
+  /* ---------- How to use ---------- */
+  .use .lede { color: var(--ink-dim); }
+  .moves { margin: 40px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(32px, 5vw, 80px); }
+  @media (max-width: 820px) { .moves { grid-template-columns: minmax(0, 1fr); } }
+  .moves div { background: var(--lkey); border-radius: 5px; box-shadow: var(--lkey-edge); margin-bottom: 8px; padding: 16px 18px 18px; display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr); gap: 6px 20px; }
+  @media (max-width: 520px) { .moves div { grid-template-columns: minmax(0, 1fr); } }
+  .moves dt { justify-self: start; align-self: start; font-weight: 800; font-size: 1rem; background: var(--key); color: var(--light); border-radius: 5px; padding: 9px 14px; box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 2px 0 #b8c0cc; }
+  .moves dd { margin: 0; color: var(--ink-dim); }
+
+  /* ---------- Questions ---------- */
+  .faq { background: #cdd3dd; }
+  .qs { margin-top: 36px; max-width: 900px; }
+  details { background: var(--lkey); border-radius: 5px; box-shadow: var(--lkey-edge); margin-bottom: 8px; padding: 0 20px; }
+  summary { cursor: pointer; list-style: none; padding: 20px 0; font-weight: 700; font-size: 1.12rem; display: flex; gap: 20px; justify-content: space-between; min-height: 44px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; flex: none; display: grid; place-items: center; width: 30px; height: 30px; margin-top: -3px; font-weight: 700; font-size: 1.2rem; line-height: 1; background: var(--key); color: var(--light); border-radius: 4px; }
+  details[open] summary::after { content: "−"; }
+  details > div { padding: 0 0 22px; color: var(--ink-dim); max-width: 70ch; }
+  details pre { margin-bottom: 1em; }
+
+  /* ---------- Footer ---------- */
+  footer { background: var(--night); color: var(--light-dim); }
+  footer .inner { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 40px clamp(32px, 6vw, 96px); }
+  @media (max-width: 820px) { footer .inner { grid-template-columns: minmax(0, 1fr); } }
+  footer .brand { color: var(--light); display: block; margin-bottom: 14px; }
+  footer b { color: var(--light); }
+  footer a:hover { color: var(--light); }
+</style>
+</head>
+<body>
+
+<header class="room">
+  <div class="top">
+    <a class="brand" href="#">vboard-rs</a>
+    <nav>
+      <a href="#who">Who it's for</a>
+      <a href="#keyboard">Features</a>
+      <a class="keep" href="#install">Install</a>
+      <a href="#use">How to use</a>
+      <a class="keep" href="#faq">Questions</a>
+      <a class="keep" href="https://github.com/dlnkd/vboard-rs">GitHub</a>
+    </nav>
+  </div>
+
+  <div class="hero">
+    <div>
+      <h1>A small, fast on-screen keyboard for KDE Plasma on Wayland</h1>
+      <p class="lede">Use it with a mouse or a touch screen. It has the keys the built-in keyboards leave out, such as <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Super</kbd> <kbd>Tab</kbd> and the arrows, and it suggests words as you type.</p>
+      <div class="actions">
+        <a class="go" href="#install">Install</a>
+        <a class="more" data-asset href="https://github.com/dlnkd/vboard-rs/releases/download/v0.2.6/vboard-rs-0.2.6-x86_64-linux.tar.gz">Download vboard-rs 0.2.6 →</a>
+      </div>
+      <p class="req">Needs KDE Plasma 6 on Wayland. <a href="#check">How to check →</a></p>
+      <p class="small">Free and open source (MIT). For regular PCs and the Steam Deck (x86_64). Installs in your home folder, without root.</p>
+    </div>
+    <figure class="tv">
+      <div class="set">
+        <img src="demo.gif" width="720" height="551" alt="vboard-rs typing &quot;Can you play some music?&quot; with a mouse. Words are clicked from the suggestion strip when they appear.">
+      </div>
+      <figcaption>Typing “Can you play some music?” with a mouse. When the strip shows the word you want, click it.</figcaption>
+    </figure>
+  </div>
+
+  <div class="couch" aria-hidden="true">
+    <svg class="back" viewBox="0 0 1200 200" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="rim" x1="0" x2="1">
+          <stop offset="0" stop-color="#3d7bd9" stop-opacity=".05"/>
+          <stop offset="1" stop-color="#3d7bd9" stop-opacity=".45"/>
+        </linearGradient>
+      </defs>
+      <path d="M0 200 V46 Q20 20 120 18 Q330 8 590 30 Q600 34 610 30 Q870 6 1080 18 Q1180 20 1200 46 V200 Z" fill="#0a0c10"/>
+      <path d="M0 46 Q20 20 120 18 Q330 8 590 30 Q600 34 610 30 Q870 6 1080 18 Q1180 20 1200 46" fill="none" stroke="url(#rim)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <svg class="mouse" viewBox="0 0 68 40" style="height:auto">
+      <ellipse cx="34" cy="37" rx="30" ry="3" fill="#000" opacity=".55"/>
+      <path d="M8 36 C6 20 14 4 34 3 C54 4 62 20 60 36 Z" fill="#323b4b"/>
+      <path d="M34 3 C54 4 62 20 60 36" fill="none" stroke="#6b93d6" stroke-width="2"/>
+      <path d="M9 18 C20 15 48 15 59 18" fill="none" stroke="#12161d" stroke-width="1.6"/>
+      <path d="M34 3 V16" stroke="#12161d" stroke-width="1.6"/>
+      <rect x="31.5" y="6" width="5" height="8" rx="2.5" fill="#12161d"/>
+      <rect x="32.6" y="7" width="2.8" height="4" rx="1.4" fill="#4a556a"/>
+    </svg>
+  </div>
+</header>
+
+<div class="specs">
+  <ul>
+    <li><b>20–25 MB</b><span>of memory</span></li>
+    <li><b>3.5 MB</b><span>program size</span></li>
+    <li><b>0% CPU</b><span>when idle</span></li>
+    <li><b>1 pointer</b><span>is all it needs</span></li>
+  </ul>
+</div>
+
+<main>
+
+<section class="band who" id="who">
+  <div class="inner grid">
+    <div>
+      <h2>For a desktop you control from across the room</h2>
+      <p class="lede">The keyboards that come with Plasma are made for typing text. vboard-rs is a whole keyboard, so you can also use shortcuts, move around with the arrow keys, and type in apps and games that don't support text input.</p>
+      <div class="needs">
+        <p class="yes">KDE Plasma 6, in a Wayland session</p>
+        <p class="yes">An x86_64 PC, or build it from source</p>
+        <p class="no">Not for Plasma 5, GNOME or other desktops</p>
+        <p class="no">Not on the login or lock screen</p>
+        <p class="check" id="check">Not sure what you have? Open <b>System Settings → About this System</b>. <b>KDE Plasma Version</b> should start with 6, and <b>Graphics Platform</b> should say Wayland.</p>
+      </div>
+    </div>
+    <ul class="uses">
+      <li><b>A PC on your TV</b><span>Your mouse is on the couch, and your keyboard isn't.</span></li>
+      <li><b>Touch screens</b><span>Tablets, 2-in-1 laptops and kiosks.</span></li>
+      <li><b>Steam Deck and Bazzite</b><span>In Desktop Mode, with the touch screen.</span></li>
+      <li><b>Accessibility</b><span>When a physical keyboard is hard to use, or broken.</span></li>
+    </ul>
+  </div>
+</section>
+
+<section class="band board" id="keyboard">
+  <div class="inner">
+    <h2>Everything a real keyboard does, in a panel that floats</h2>
+    <p class="lede">It stays on top, never takes focus from the app you're typing in, and goes wherever you put it.</p>
+
+    <div class="figure">
+      <img src="screenshot.png" width="1000" height="394" alt="vboard-rs in the default dark theme, with word suggestions help, hello, hell, he'll and helping in the top strip">
+      <div class="tag up" style="left:33%;--y:28px">Word suggestions<span>Click one to finish the word</span></div>
+      <div class="tag up r" style="left:91%;--y:8px">Move<span>Drag the grip or any gap</span></div>
+      <div class="tag up r" style="left:96.3%;--y:58px">Hide</div>
+      <div class="tag dn" style="left:5.2%;--y:4px">Modifiers<span>Long-press to arm, again to lock</span></div>
+      <div class="tag dn" style="left:50%;--y:28px">Your layout<span>Labels follow KDE</span></div>
+      <div class="tag dn r" style="left:84.5%;--y:4px">Arrow keys</div>
+      <div class="tag dn r" style="left:96.3%;--y:44px">Resize</div>
+    </div>
+
+    <div class="feats">
+      <div><h3>All the keys</h3><p>Shortcuts, Tab, Esc and the arrow keys work like on a real keyboard. Click <kbd>Super</kbd> to open the launcher, or arm <kbd>Ctrl</kbd> and click <kbd>S</kbd> to save.</p></div>
+      <div><h3>Word suggestions</h3><p>Ranked by how common a word is and by what you type. A suggestion keeps its place while you type, so it doesn't move away from your pointer.</p></div>
+      <div><h3>Next-word suggestions</h3><p>After a word and a space, it shows words that often come next, such as “to”, “much” and “many” after “how”. It learns the pairs you use.</p></div>
+      <div><h3>Follows your layout</h3><p>Key labels come from your keyboard layout and change when you switch layouts in KDE. Dead keys and AltGr work.</p></div>
+      <div><h3>Light on your PC</h3><p>No GUI toolkit: it talks to Wayland directly. It uses no CPU while you aren't typing.</p></div>
+      <div><h3>Tray icon and shortcuts</h3><p>Show, hide and change settings from the tray, or bind <code>vboard-rs --toggle</code> to a key.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="themes">
+  <div class="band themes-head">
+    <div class="inner">
+      <h2>Four themes, one of them yours</h2>
+      <p class="lede"><b>System colors</b> takes its colors from your KDE color scheme, and changes when you switch schemes. Pick a theme from the tray menu.</p>
+    </div>
+  </div>
+  <div class="themes">
+    <figure class="t-light"><img src="theme-light.png" width="1000" height="394" alt="vboard-rs in the light theme" loading="lazy"><figcaption>Light</figcaption></figure>
+    <figure class="t-ever"><img src="theme-everforest-dark.png" width="1000" height="394" alt="vboard-rs using the Everforest Dark color scheme" loading="lazy"><figcaption>System colors, with Everforest Dark</figcaption></figure>
+    <figure class="t-oxy"><img src="theme-oxygen.png" width="1000" height="394" alt="vboard-rs using the Oxygen color scheme" loading="lazy"><figcaption>System colors, with Oxygen</figcaption></figure>
+    <figure class="t-dark"><img src="screenshot.png" width="1000" height="394" alt="vboard-rs in the default dark theme" loading="lazy"><figcaption>Dark, the default</figcaption></figure>
+  </div>
+</section>
+
+<section class="band install" id="install">
+  <div class="inner">
+    <h2>Install it in about a minute</h2>
+    <p class="lede">The release download works on any distribution with Plasma 6 on Wayland. Everything goes in your home folder, so you don't need root or Rust.</p>
+
+    <div class="tabs" role="tablist" aria-label="Ways to install">
+      <button class="tab" role="tab" aria-selected="true" aria-controls="p-release" id="t-release">Release download</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="p-source" id="t-source" tabindex="-1">Build from source</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="p-arch" id="t-arch" tabindex="-1">Arch package</button>
+    </div>
+
+    <div role="tabpanel" id="p-release" aria-labelledby="t-release">
+      <ol class="steps">
+        <li>
+          <h3>Download</h3>
+          <p>Most browsers save it in your Downloads folder.</p>
+          <a class="go" data-asset data-label="Download vboard-rs %v" href="https://github.com/dlnkd/vboard-rs/releases/download/v0.2.6/vboard-rs-0.2.6-x86_64-linux.tar.gz">Download vboard-rs 0.2.6</a>
+          <p class="fine-print">Older versions and checksums: <a href="https://github.com/dlnkd/vboard-rs/releases">all releases</a></p>
+        </li>
+        <li>
+          <h3>Unpack it and run the installer</h3>
+          <p>Open a terminal (Konsole) and run:</p>
+<pre><code>cd ~/Downloads
+tar xzf vboard-rs-*-x86_64-linux.tar.gz
+cd vboard-rs-*-x86_64-linux
+./install/install.sh</code></pre>
+        </li>
+        <li>
+          <h3>Start typing</h3>
+          <p>The keyboard opens right away and starts again when you log in. Show or hide it with the tray icon.</p>
+        </li>
+      </ol>
+      <p class="aside"><b>Works on</b> Fedora 44 or newer, Ubuntu and Kubuntu 26.04, openSUSE Tumbleweed, Arch, Bazzite and SteamOS 3.9. On older systems, build from source (the program needs glibc 2.43 or newer).</p>
+    </div>
+
+    <div role="tabpanel" id="p-source" aria-labelledby="t-source" hidden>
+      <ol class="steps two">
+        <li>
+          <h3>Install the build tools</h3>
+          <p>Rust 1.89 or newer, a C compiler, <code>pkg-config</code> and the xkbcommon development package:</p>
+<pre><code><span class="c"># Fedora</span>
+sudo dnf install cargo pkgconf-pkg-config libxkbcommon-devel
+<span class="c"># Ubuntu / Debian</span>
+sudo apt install cargo pkg-config libxkbcommon-dev
+<span class="c"># openSUSE</span>
+sudo zypper install cargo gcc pkgconf-pkg-config libxkbcommon-devel
+<span class="c"># Arch</span>
+sudo pacman -S --needed rust base-devel libxkbcommon</code></pre>
+        </li>
+        <li>
+          <h3>Get the code and install</h3>
+          <p>The installer builds the program first.</p>
+<pre><code>git clone https://github.com/dlnkd/vboard-rs
+cd vboard-rs
+./install/install.sh</code></pre>
+        </li>
+      </ol>
+      <p class="aside"><b>On Debian 13,</b> the packaged Rust (1.85) is too old. Get a newer one from <code>trixie-backports</code> or <a href="https://rustup.rs">rustup</a>.</p>
+    </div>
+
+    <div role="tabpanel" id="p-arch" aria-labelledby="t-arch" hidden>
+      <ol class="steps two">
+        <li>
+          <h3>Build and install the package</h3>
+          <p>The release download works on Arch too. This is for when you'd rather have pacman track the files.</p>
+<pre><code>sudo pacman -S --needed git base-devel
+git clone https://github.com/dlnkd/vboard-rs
+cd vboard-rs/packaging/arch
+makepkg -si</code></pre>
+        </li>
+        <li>
+          <h3>Turn it on</h3>
+          <p>Open <b>System Settings → Keyboard → Virtual Keyboard</b> and choose <b>vboard-rs</b>.</p>
+          <p>To remove it later: <code>sudo pacman -R vboard-rs</code></p>
+        </li>
+      </ol>
+    </div>
+
+    <p class="tested"><b>Tested on</b> Fedora 45, openSUSE Tumbleweed, Arch Linux, Kubuntu 26.04, Bazzite, and the Steam Deck (SteamOS 3.9), with Plasma 6.6 to 6.8.</p>
+  </div>
+</section>
+
+<section class="band use" id="use">
+  <div class="inner">
+    <h2>Everything works with one pointer</h2>
+    <p class="lede">On a touch screen, a tap is a click and a long press is a long press. The <a href="https://github.com/dlnkd/vboard-rs#how-to-use-it">README</a> has the full list.</p>
+    <dl class="moves">
+      <div><dt>Click</dt><dd>Types the key. On a suggestion, it types the rest of the word and a space.</dd></div>
+      <div><dt>Right-click</dt><dd>Types the shifted character, such as <kbd>!</kbd> on the <kbd>1</kbd> key.</dd></div>
+      <div><dt>Long-press a modifier</dt><dd>Arms it for the next key: long-press <kbd>Ctrl</kbd>, then click <kbd>C</kbd> to copy. Do it again to lock it, and a third time to turn it off.</dd></div>
+      <div><dt>Click a modifier</dt><dd>Sends it on its own, like the real key. Clicking <kbd>Super</kbd> opens the launcher.</dd></div>
+      <div><dt>Drag</dt><dd>Drag any gap between keys, or the dotted grip, to move the keyboard. Drag the corner grip to resize it.</dd></div>
+      <div><dt>Misclick</dt><dd>Hit a number instead of a suggestion? Press <kbd>⌫</kbd> right away and the suggestions come back.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="band faq" id="faq">
+  <div class="inner">
+    <h2>Questions and fixes</h2>
+    <div class="qs">
+      <details>
+        <summary>Letters type, but Enter, Backspace and shortcuts don't work</summary>
+        <div>
+          <p>KWin didn't give vboard-rs its fake-input protocol, so it needs <code>/dev/uinput</code> instead. vboard-rs shows a notification when this happens. Run this in the folder you installed from:</p>
+<pre><code>sudo ./install/install.sh --system</code></pre>
+          <p>The keys work right away, without logging out.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Will it replace my input method, like Fcitx5 or IBus?</summary>
+        <div>
+          <p>No. KWin has one <b>virtual keyboard</b> slot. The installer only uses it if it's empty or still has your distribution's default. If you chose something else, vboard-rs starts from autostart instead and leaves your choice alone.</p>
+          <p>To keep the slot free in every case, install with <code>./install/install.sh --no-input-method</code>. Without the slot, vboard-rs can't tell when you're in a password field, so it can't pause learning there. Everything else works the same.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Does it send what I type anywhere?</summary>
+        <div>
+          <p>No. vboard-rs never connects to the network. It learns the dictionary words you type, and which words you type after which, and saves them on your computer in <code>~/.local/share/vboard-rs</code>. It doesn't learn in password fields.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Can I show or hide it with a shortcut?</summary>
+        <div>
+          <p>Yes. In <b>System Settings → Keyboard → Shortcuts</b>, add a command shortcut for <code>vboard-rs --toggle</code>. There are also <code>--show</code>, <code>--hide</code> and <code>--quit</code>.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Why isn't it on the lock screen or the login screen?</summary>
+        <div>
+          <p>The lock screen hides other programs' panels, and the login screen runs as a different user with its own settings. vboard-rs is installed for your user, so it can't appear on either one.</p>
+        </div>
+      </details>
+      <details>
+        <summary>I use a touch screen. Is that supported?</summary>
+        <div>
+          <p>Yes. It was designed for a mouse, and touch support is new, so feedback from touch screen users is very welcome: please <a href="https://github.com/dlnkd/vboard-rs/issues">open an issue</a>. Touch has no right-click, so long-press <kbd>Shift</kbd> to type a shifted character.</p>
+        </div>
+      </details>
+      <details>
+        <summary>How do I uninstall it?</summary>
+        <div>
+<pre><code>./install/install.sh --uninstall
+sudo ./install/install.sh --system --uninstall   <span class="c"># only if you installed the uinput rule</span></code></pre>
+          <p>Your settings and learned words are kept. To remove them too, delete <code>~/.config/vboard-rs</code> and <code>~/.local/share/vboard-rs</code>.</p>
+        </div>
+      </details>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="band">
+  <div class="inner">
+    <div>
+      <a class="brand" href="#">vboard-rs</a>
+      <p>Inspired by <a href="https://github.com/archisman-panigrahi/vboard">vboard</a> by mdev588 and Archisman Panigrahi. vboard-rs is a separate program and uses none of its code.</p>
+      <p><b>AI disclosure:</b> all of the code in vboard-rs was written by an AI coding assistant (Claude). I designed and tested it.</p>
+    </div>
+    <div>
+      <p><a href="https://github.com/dlnkd/vboard-rs">Source code</a> · <a href="https://github.com/dlnkd/vboard-rs/releases">Releases</a> · <a href="https://github.com/dlnkd/vboard-rs/issues">Report a problem</a></p>
+      <p>Code: MIT License. Word lists: <a href="https://github.com/hermitdave/FrequencyWords">FrequencyWords</a> (CC BY-SA 4.0) and <a href="https://tatoeba.org">Tatoeba</a> (CC BY 2.0 FR). Typeface: Atkinson Hyperlegible (SIL OFL).</p>
+    </div>
+  </div>
+</footer>
+
+<script>
+{
+  const tabs = [...document.querySelectorAll('[role=tab]')];
+  const select = tab => tabs.forEach(t => {
+    const on = t === tab;
+    t.setAttribute('aria-selected', on);
+    t.tabIndex = on ? 0 : -1;
+    document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+  });
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => select(t));
+    t.addEventListener('keydown', e => {
+      const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; select(n); n.focus(); }
+    });
+  });
+
+  for (const pre of document.querySelectorAll('pre')) {
+    const b = document.createElement('button');
+    b.className = 'copy';
+    b.textContent = 'Copy';
+    b.addEventListener('click', async () => {
+      const text = pre.querySelector('code').innerText.split('\n')
+        .filter(l => !l.trim().startsWith('#'))
+        .map(l => l.replace(/\s+#.*$/, '')).join('\n').trim();
+      try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; }
+      catch { b.textContent = 'Select and copy'; }
+      setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+    });
+    pre.appendChild(b);
+  }
+  // Point download links at the newest release's tarball (the HTML has 0.2.6 as a fallback).
+  fetch('https://api.github.com/repos/dlnkd/vboard-rs/releases/latest')
+    .then(r => r.ok ? r.json() : Promise.reject())
+    .then(rel => {
+      const a = rel.assets.find(x => /x86_64-linux\.tar\.gz$/.test(x.name));
+      if (!a) return;
+      const v = rel.tag_name.replace(/^v/, '');
+      for (const el of document.querySelectorAll('[data-asset]')) {
+        el.href = a.browser_download_url;
+        el.textContent = (el.dataset.label || 'Download vboard-rs %v →').replace('%v', v);
+      }
+    })
+    .catch(() => {});
+}
+</script>
+</body>
+</html>
