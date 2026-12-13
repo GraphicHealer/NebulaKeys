@@ -8,7 +8,7 @@ It was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but 
 
 > **AI disclosure:** all of the code in vboard-rs was written by an AI coding assistant (Claude). I designed and tested it.
 
-![vboard-rs typing "How many people?" with a mouse: word suggestions, next-word suggestions, and a right-click for Shift](docs/demo.gif)
+![vboard-rs typing "Can you play some music?" with a mouse: words are clicked from the suggestion strip when offered, and typed for a letter or two when not](docs/demo.gif)
 
 ## Features
 
