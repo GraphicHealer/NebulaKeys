@@ -163,7 +163,7 @@ pub struct App {
     hits: Vec<(Rect, Target)>,
     /// Desktop prefers dark (from the portal); used when the theme follows the system.
     system_dark: bool,
-    /// The desktop's KDE colour scheme, for the "System colors" theme.
+    /// The desktop's KDE colour scheme, for the "Match system theme" option.
     system_colors: Option<Palette>,
     exit: bool,
 }
@@ -852,7 +852,6 @@ impl App {
         match self.config.theme {
             ThemeChoice::Dark => DARK,
             ThemeChoice::Light => LIGHT,
-            ThemeChoice::System => by_preference,
             ThemeChoice::SystemColors => self.system_colors.unwrap_or(by_preference),
         }
     }

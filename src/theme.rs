@@ -1,5 +1,5 @@
 //! Colour palettes: the built-in dark and light themes, and one made from the
-//! desktop's KDE colour scheme (the "System colors" theme).
+//! desktop's KDE colour scheme (the "Match system theme" option).
 
 use std::collections::HashMap;
 

@@ -24,7 +24,7 @@ It was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but 
 - **Word suggestions,** ranked by how common the word is and by what you type. A suggestion keeps its place while you keep typing, so it doesn't move away from the pointer.
 - **Next-word suggestions.** After a word and a space, it shows words that often come next, such as "to", "many" and "much" after "how". It also learns which words you type after which. If none of them is the word you want, start typing it: completions that often follow the previous word come first.
 - Only dictionary words are learned, and nothing is learned in password fields (this needs vboard-rs to be KWin's virtual keyboard, so it can see the field type).
-- **Themes:** dark, light, one that follows KDE's light or dark setting, and **System colors**, which uses your KDE color scheme and changes with it.
+- **Themes:** dark, light, and **Match system theme**, which uses your KDE color scheme and changes with it.
 - **A tray icon** (show or hide, settings, About). You can also bind `--toggle`, `--show`, `--hide` and `--quit` to keyboard shortcuts.
 
 ## Themes
@@ -33,16 +33,16 @@ The default is dark:
 
 ![vboard-rs, default dark theme](docs/screenshot.png)
 
-Choose another under **Theme** in the tray menu. **System colors** uses your KDE color scheme and changes when you switch schemes.
+Choose another under **Theme** in the tray menu. **Match system theme** uses your KDE color scheme and changes when you switch schemes.
 
 <table>
 <tr>
 <td><img src="docs/theme-light.png" alt="Light theme"><br>Light</td>
-<td><img src="docs/theme-oxygen.png" alt="System colors with the Oxygen color scheme"><br>System colors: Oxygen</td>
+<td><img src="docs/theme-oxygen.png" alt="Match system theme with the Oxygen color scheme"><br>Match system theme: Oxygen</td>
 </tr>
 <tr>
-<td><img src="docs/theme-oxygen-dark.png" alt="System colors with the Oxygen Dark color scheme"><br>System colors: Oxygen Dark</td>
-<td><img src="docs/theme-everforest-dark.png" alt="System colors with the Everforest Dark color scheme"><br>System colors: Everforest Dark (a third-party scheme)</td>
+<td><img src="docs/theme-oxygen-dark.png" alt="Match system theme with the Oxygen Dark color scheme"><br>Match system theme: Oxygen Dark</td>
+<td><img src="docs/theme-everforest-dark.png" alt="Match system theme with the Everforest Dark color scheme"><br>Match system theme: Everforest Dark (a third-party scheme)</td>
 </tr>
 </table>
 
@@ -61,7 +61,7 @@ Choose another under **Theme** in the tray menu. **System colors** uses your KDE
 | Resize the keyboard | Drag the arrow grip in the bottom-right corner. The top-left corner stays in place, and the keys stay square. To resize freely, drag the grip with the right mouse button. |
 | Hide the keyboard | Click `×` (top-right corner), use the tray icon, or run `vboard-rs --toggle`. |
 | Use another monitor | The keyboard opens on the monitor with the pointer, and can't be dragged to another one. Hide it, move the pointer to the other monitor, and show it again. |
-| Change the theme | Open **Theme** in the tray menu: Dark (default), Light, Follow system (follows KDE's light or dark setting), or System colors (uses the colors of your KDE color scheme, and changes when you switch schemes). |
+| Change the theme | Open **Theme** in the tray menu: Dark (default), Light, or Match system theme (uses the colors of your KDE color scheme, and changes when you switch schemes). |
 | Show the function row (F1–F12, Home, End, Del) | Turn on **Function row** in the tray menu (off by default). The other rows get smaller to make room. |
 
 **On a touch screen,** a tap works like a left-click, a long press like a long press, and dragging with a finger like dragging with the left button. There is no right-click, so arm Shift (long-press it) to type a shifted character. One finger is followed at a time.
@@ -167,7 +167,7 @@ Your settings and learned words are kept. To remove them too, delete `~/.config/
 | `src/modifiers.rs` | Armed and locked modifiers (changed by long-press or right-click) |
 | `src/predict.rs` | Word suggestions ranked by frequency, next-word suggestions, and learning |
 | `src/render.rs` | Rounded rectangles, icons, glyph cache |
-| `src/theme.rs` | The dark and light colors, and the System colors theme made from the KDE color scheme. If a scheme puts keys too close to the panel color or makes text hard to read, it adjusts them |
+| `src/theme.rs` | The dark and light colors, and the Match system theme option, made from the KDE color scheme. If a scheme puts keys too close to the panel color or makes text hard to read, it adjusts them |
 | `src/keys.rs` | Sends key presses through KWin's fake-input protocol, or through `uinput.rs` if KWin doesn't offer it |
 | `src/uinput.rs` | Virtual keyboard device through `/dev/uinput`. If it can't be opened, it tries again when a key needs it |
 | `src/tray.rs` | Tray icon and menu; About dialog (with kdialog) |

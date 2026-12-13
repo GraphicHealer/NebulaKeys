@@ -7,25 +7,27 @@ use std::path::PathBuf;
 pub enum ThemeChoice {
     Dark,
     Light,
-    /// Follow the desktop's light/dark preference.
-    System,
     /// Use the desktop's KDE colour scheme (dark/light by preference without one).
     SystemColors,
 }
 
 impl ThemeChoice {
-    pub const ALL: [ThemeChoice; 4] = [ThemeChoice::Dark, ThemeChoice::Light, ThemeChoice::System, ThemeChoice::SystemColors];
+    pub const ALL: [ThemeChoice; 3] = [ThemeChoice::Dark, ThemeChoice::Light, ThemeChoice::SystemColors];
 
     pub fn name(self) -> &'static str {
         match self {
             ThemeChoice::Dark => "dark",
             ThemeChoice::Light => "light",
-            ThemeChoice::System => "system",
             ThemeChoice::SystemColors => "system-colors",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
+        // "system" was the light/dark-following theme, removed in 0.2.7. The
+        // colour scheme theme also follows the desktop, so it takes its place.
+        if value == "system" {
+            return Some(ThemeChoice::SystemColors);
+        }
         Self::ALL.into_iter().find(|t| t.name() == value)
     }
 }

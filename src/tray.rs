@@ -63,7 +63,7 @@ impl ksni::Tray for Tray {
                     select: Box::new(|tray: &mut Self, index| {
                         let _ = tray.tx.send(Msg::Theme(ThemeChoice::ALL[index]));
                     }),
-                    options: ["Dark", "Light", "Follow system", "System colors"]
+                    options: ["Dark", "Light", "Match system theme"]
                         .into_iter()
                         .map(|label| RadioItem { label: label.into(), ..Default::default() })
                         .collect(),
