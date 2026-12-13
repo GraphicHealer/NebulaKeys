@@ -25,6 +25,21 @@ It was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but 
 - **Themes:** dark, light, one that follows KDE's light or dark setting, and **System colors**, which uses your KDE color scheme and changes with it.
 - **A tray icon** (show or hide, settings, About). You can also bind `--toggle`, `--show`, `--hide` and `--quit` to keyboard shortcuts.
 
+## Themes
+
+The default is dark (above). Choose another under **Theme** in the tray menu. **System colors** uses your KDE color scheme and changes when you switch schemes.
+
+<table>
+<tr>
+<td><img src="docs/theme-light.png" alt="Light theme"><br>Light</td>
+<td><img src="docs/theme-oxygen.png" alt="System colors with the Oxygen color scheme"><br>System colors: Oxygen</td>
+</tr>
+<tr>
+<td><img src="docs/theme-oxygen-dark.png" alt="System colors with the Oxygen Dark color scheme"><br>System colors: Oxygen Dark</td>
+<td><img src="docs/theme-everforest-dark.png" alt="System colors with the Everforest Dark color scheme"><br>System colors: Everforest Dark (a third-party scheme)</td>
+</tr>
+</table>
+
 ## How to use it
 
 | To do this | Do this |
@@ -154,7 +169,7 @@ Your settings and learned words are kept. To remove them too, delete `~/.config/
 | `packaging/arch/` | PKGBUILD for Arch Linux (system-wide install with pacman) |
 | `install/` | `install.sh` (installs and registers with KWin), the optional uinput udev rule, and `package.sh` (builds the release tarball) |
 
-`vboard-rs --render-png FILE [dark|light|system-colors] [typed-word]` draws the keyboard with default settings to a PNG file. `docs/screenshot.png` was made with `--render-png docs/screenshot.png dark hel`.
+`vboard-rs --render-png FILE [dark|light|system-colors] [typed-word]` draws the keyboard with default settings to a PNG file. `docs/screenshot.png` was made with `--render-png docs/screenshot.png dark hel`, and the `docs/theme-*.png` images the same way with `light` or `system-colors` (with that color scheme active).
 
 `cargo test` types every character through real XKB layouts and checks the result: US, US-International, German (with and without dead keys), French, Swedish, Russian, and setups with more than one layout, each with Caps Lock on and off. It also checks which layouts get the extra key left of Z. Finally, it simulates clicks through `src/typing.rs` on real layouts: Shift and Shift lock, Caps Lock, Ctrl shortcuts, AltGr, Backspace, dead keys, suggestions, next words, and what gets learned.
 
