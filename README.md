@@ -74,30 +74,22 @@ If a monitor change leaves the keyboard off the screen, it moves back onto the s
 
 You need **KDE Plasma 6 in a Wayland session** (the default since Plasma 6.0). To check, open System Settings → About this System, or run `kinfo` in a terminal: **KDE Plasma Version** should start with 6, and **Graphics Platform** should say Wayland.
 
-Tested on Fedora 45 (KDE Plasma Desktop), openSUSE Tumbleweed, Arch Linux, Kubuntu 26.04 and Bazzite (KDE, in Desktop Mode; use a release, as Bazzite has no Rust compiler), and on the Steam Deck in desktop mode (SteamOS 3.9, with the touch screen), with Plasma 6.6 to 6.8. Other distributions with Plasma 6 on Wayland should work too. Plasma 5 (for example Kubuntu 24.04) is not supported.
+Tested on Fedora 45 (KDE Plasma Desktop), openSUSE Tumbleweed, Arch Linux, Kubuntu 26.04 and Bazzite (KDE, in Desktop Mode), and on the Steam Deck in desktop mode (SteamOS 3.9, with the touch screen), with Plasma 6.6 to 6.8. Other distributions with Plasma 6 on Wayland should work too. Plasma 5 (for example Kubuntu 24.04) is not supported.
 
-### On Arch Linux
+### From a release (recommended)
 
-`packaging/arch/` has a PKGBUILD that builds the latest release and installs it with pacman:
+This works on any distribution with Plasma 6 on Wayland, including Arch, Bazzite and SteamOS. It needs no Rust and no root: everything goes in your home folder.
 
-```sh
-sudo pacman -S --needed git base-devel
-git clone https://github.com/dlnkd/vboard-rs
-cd vboard-rs/packaging/arch
-makepkg -si
-```
-
-Then choose vboard-rs in System Settings → Keyboard → Virtual Keyboard. To remove it, run `sudo pacman -R vboard-rs`.
-
-### From a release (no Rust needed)
-
-Each [release](../../releases) has an x86_64 tarball with a ready-made binary. Unpack it, and run this command in the unpacked folder:
+1. Download `vboard-rs-<version>-x86_64-linux.tar.gz` from the [latest release](../../releases/latest).
+2. Unpack it, and run the installer in the unpacked folder:
 
 ```sh
+tar xzf vboard-rs-*-x86_64-linux.tar.gz
+cd vboard-rs-*-x86_64-linux
 ./install/install.sh   # installs to ~/.local; see "What the install does" below
 ```
 
-The binary needs glibc 2.43 or newer: for example Fedora 44 or newer, Ubuntu or Kubuntu 26.04, openSUSE Tumbleweed, or Arch. On older systems, build from source.
+The binary needs glibc 2.43 or newer: for example Fedora 44 or newer, Ubuntu or Kubuntu 26.04, openSUSE Tumbleweed, Arch, Bazzite or SteamOS 3.9. On older systems, build from source.
 
 ### From source
 
@@ -112,7 +104,7 @@ sudo pacman -S --needed rust base-devel libxkbcommon            # Arch
 
 Debian 13's packaged Rust (1.85) is too old. A newer one is in `trixie-backports`, or you can install Rust with [rustup](https://rustup.rs).
 
-Then run the same command in the source folder. `install.sh` builds the program first.
+Then run `./install/install.sh` in the source folder. It builds the program first.
 
 ### What the install does
 
@@ -137,6 +129,19 @@ sudo ./install/install.sh --system   # lets your user use /dev/uinput
 ```
 
 The keys work right away, without logging out.
+
+### Arch Linux package (optional)
+
+The release works on Arch too. If you'd rather have pacman track the files, `packaging/arch/` has a PKGBUILD that builds the latest release and installs it system-wide:
+
+```sh
+sudo pacman -S --needed git base-devel
+git clone https://github.com/dlnkd/vboard-rs
+cd vboard-rs/packaging/arch
+makepkg -si
+```
+
+Then choose vboard-rs in System Settings → Keyboard → Virtual Keyboard. To remove it, run `sudo pacman -R vboard-rs`.
 
 ### Uninstalling
 
