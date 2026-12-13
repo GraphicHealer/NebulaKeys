@@ -1,5 +1,7 @@
 //! Word suggestions ranked by frequency, boosted by words you use, and
 //! next-word suggestions after a finished word, boosted by the pairs you type.
+//! While you type the word after a finished one, completions that are likely
+//! next words come first.
 //!
 //! Only words already in the dictionary are learned, so nothing you type
 //! outside it (names, passwords, ...) is ever written to disk.
@@ -144,36 +146,50 @@ impl Predictor {
     }
 
     /// Up to `limit` completions of `typed`, best first, matching its case.
-    pub fn suggest(&self, typed: &str, limit: usize) -> Vec<String> {
+    /// After the finished word `previous`, words likely to follow it come
+    /// first (best next word first), then the rest by frequency.
+    pub fn suggest(&self, typed: &str, previous: Option<&str>, limit: usize) -> Vec<String> {
         let key = key_of(typed);
         if key.is_empty() {
             return Vec::new();
         }
+        let next = previous.map(|previous| self.next_scores(previous)).unwrap_or_default();
         let start = self.words.partition_point(|w| w.key.as_str() < key.as_str());
-        let mut matches: Vec<(String, f32)> = self.words[start..]
+        let mut matches: Vec<(String, Option<f32>, f32)> = self.words[start..]
             .iter()
-            .take_while(|w| w.key.starts_with(&key))
-            .map(|w| (match_case(typed, &w.form), self.score(w)))
-            .filter(|(shown, _)| clicks_saved(typed, shown) >= MIN_CLICKS_SAVED)
+            .enumerate()
+            .take_while(|(_, w)| w.key.starts_with(&key))
+            .map(|(i, w)| (match_case(typed, &w.form), next.get(&(start + i)).copied(), self.score(w)))
+            .filter(|(shown, _, _)| clicks_saved(typed, shown) >= MIN_CLICKS_SAVED)
             .collect();
-        matches.sort_by(|a, b| b.1.total_cmp(&a.1));
+        // None sorts below Some, so likely next words come first.
+        matches.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(b.2.total_cmp(&a.2)));
         matches.truncate(limit);
-        matches.into_iter().map(|(shown, _)| shown).collect()
+        matches.into_iter().map(|(shown, _, _)| shown).collect()
     }
 
     /// Suggestions for `typed` in `previous.len()` fixed slots. A word already
     /// shown keeps its slot while it is still a suggestion, so a target the
     /// pointer is heading for doesn't move; freed slots take the best new
     /// words. Pass empty slots to start a new word.
-    pub fn arrange(&self, typed: &str, previous: &[Option<String>]) -> Vec<Option<String>> {
-        keep_slots(previous, self.suggest(typed, usize::MAX))
+    /// `previous_word` is the finished word before `typed`, if any.
+    pub fn arrange(&self, typed: &str, previous_word: Option<&str>, previous: &[Option<String>]) -> Vec<Option<String>> {
+        keep_slots(previous, self.suggest(typed, previous_word, usize::MAX))
     }
 
     /// Up to `limit` words to suggest after the finished word `previous`,
     /// best first: common next words, boosted by the ones you type after it.
     pub fn next_words(&self, previous: &str, limit: usize) -> Vec<String> {
-        let Some(prev) = self.find(previous).or_else(|| self.find_key(previous)) else { return Vec::new() };
+        let mut ranked: Vec<(usize, f32)> = self.next_scores(previous).into_iter().collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        ranked.into_iter().take(limit).map(|(i, _)| self.words[i].form.clone()).collect()
+    }
+
+    /// Words likely to follow `previous` (index into `words` -> score):
+    /// common next words, boosted by the ones you type after it.
+    fn next_scores(&self, previous: &str) -> HashMap<usize, f32> {
         let mut scores: HashMap<usize, f32> = HashMap::new();
+        let Some(prev) = self.find(previous).or_else(|| self.find_key(previous)) else { return scores };
         for next in self.next.get(&(prev as u32)).into_iter().flatten() {
             scores.insert(next.word as usize, next.base);
         }
@@ -182,9 +198,7 @@ impl Predictor {
                 *scores.entry(i).or_insert(0.0) += 4.0 * (1.0 + count as f32).ln();
             }
         }
-        let mut ranked: Vec<(usize, f32)> = scores.into_iter().collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        ranked.into_iter().take(limit).map(|(i, _)| self.words[i].form.clone()).collect()
+        scores
     }
 
     /// Note that `word` was used, if it is a dictionary word.
@@ -333,31 +347,57 @@ mod tests {
     }
 
     #[test]
+    fn likely_next_words_come_first_while_typing() {
+        let p = predictor();
+        // On its own, "m" isn't completed to "many" or "much" first.
+        let plain = p.suggest("m", None, 5);
+        assert_ne!(plain[0], "many");
+        // After "how", the common next words starting with "m" lead, best first.
+        let after_how = p.suggest("m", Some("how"), 5);
+        assert_eq!(after_how[..2], ["many", "much"]);
+        // The rest of the strip is still filled by frequency.
+        assert_eq!(after_how[2..], plain.iter().filter(|w| *w != "many" && *w != "much").take(3).cloned().collect::<Vec<_>>());
+        // Case of the typed prefix and of the previous word doesn't matter.
+        assert_eq!(p.suggest("M", Some("How"), 1), ["Many"]);
+        // A previous word with no next-word data changes nothing.
+        assert_eq!(p.suggest("m", Some("xqzzyv"), 5), plain);
+    }
+
+    #[test]
+    fn learned_pairs_lead_while_typing() {
+        let mut p = predictor();
+        // "how are" isn't in the shipped list; one use puts it first.
+        assert_ne!(p.suggest("a", Some("how"), 1), ["are"]);
+        p.learn_pair("how", "are");
+        assert_eq!(p.suggest("a", Some("how"), 1), ["are"]);
+    }
+
+    #[test]
     fn ranks_by_frequency() {
         let p = predictor();
-        assert_eq!(p.suggest("hel", 3)[0], "help");
-        assert!(p.suggest("hel", 5).contains(&"hello".to_string()));
-        assert_eq!(p.suggest("th", 1), vec!["the"]);
+        assert_eq!(p.suggest("hel", None, 3)[0], "help");
+        assert!(p.suggest("hel", None, 5).contains(&"hello".to_string()));
+        assert_eq!(p.suggest("th", None, 1), vec!["the"]);
     }
 
     #[test]
     fn apostrophes_and_case() {
         let p = predictor();
-        assert_eq!(p.suggest("dont", 1), vec!["don't"]);
-        assert_eq!(p.suggest("Hel", 1), vec!["Help"]);
-        assert_eq!(p.suggest("HEL", 1), vec!["HELP"]);
-        assert_eq!(p.suggest("im", 1), vec!["I'm"]);
+        assert_eq!(p.suggest("dont", None, 1), vec!["don't"]);
+        assert_eq!(p.suggest("Hel", None, 1), vec!["Help"]);
+        assert_eq!(p.suggest("HEL", None, 1), vec!["HELP"]);
+        assert_eq!(p.suggest("im", None, 1), vec!["I'm"]);
     }
 
     #[test]
     fn learning_boosts() {
         let mut p = predictor();
-        let before = p.suggest("hel", 1);
+        let before = p.suggest("hel", None, 1);
         assert_eq!(before, vec!["help"]);
         for _ in 0..3 {
             p.learn("hello");
         }
-        assert_eq!(p.suggest("hel", 1), vec!["hello"]);
+        assert_eq!(p.suggest("hel", None, 1), vec!["hello"]);
         p.learn("xqzzyv"); // not a dictionary word: never stored
         assert!(!p.learned.contains_key("xqzzyv"));
     }
@@ -365,9 +405,9 @@ mod tests {
     #[test]
     fn suggestions_must_save_a_click() {
         let p = predictor();
-        assert!(p.suggest("hel", 5).contains(&"help".to_string()));
-        assert!(!p.suggest("hello", 5).contains(&"hello".to_string()));
-        assert_eq!(p.suggest("dont", 5), vec!["don't"]);
+        assert!(p.suggest("hel", None, 5).contains(&"help".to_string()));
+        assert!(!p.suggest("hello", None, 5).contains(&"hello".to_string()));
+        assert_eq!(p.suggest("dont", None, 5), vec!["don't"]);
         assert_eq!(clicks_saved("hel", "help"), 1);
         assert_eq!(clicks_saved("hel", "hello"), 2);
         assert_eq!(clicks_saved("dont", "don't"), 3);
@@ -391,8 +431,8 @@ mod tests {
     fn typing_on_keeps_suggestions_in_place() {
         let p = predictor();
         let empty = vec![None; 5];
-        let first = p.arrange("hel", &empty);
-        let next = p.arrange("help", &first);
+        let first = p.arrange("hel", None, &empty);
+        let next = p.arrange("help", None, &first);
         // Every word shown for "hel" that is still a suggestion for "help"
         // is in the same slot.
         for (i, word) in first.iter().enumerate() {

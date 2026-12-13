@@ -658,7 +658,7 @@ impl App {
         self.suggestions = if !self.config.suggestions || self.typing.sensitive {
             vec![None; SUGGESTION_SLOTS]
         } else if !word.is_empty() {
-            self.predictor.arrange(word, &self.suggestions)
+            self.predictor.arrange(word, self.typing.previous(), &self.suggestions)
         } else if let Some(previous) = self.typing.previous() {
             let mut next: Vec<Option<String>> =
                 self.predictor.next_words(previous, SUGGESTION_SLOTS).into_iter().map(Some).collect();
