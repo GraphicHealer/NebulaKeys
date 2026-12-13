@@ -8,7 +8,7 @@ It was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but 
 
 > **AI disclosure:** all of the code in vboard-rs was written by an AI coding assistant (Claude). I designed and tested it.
 
-![vboard-rs, default dark theme](docs/screenshot.png)
+![vboard-rs typing "How many people?" with a mouse: word suggestions, next-word suggestions, and a right-click for Shift](docs/demo.gif)
 
 ## Features
 
@@ -27,7 +27,11 @@ It was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but 
 
 ## Themes
 
-The default is dark (above). Choose another under **Theme** in the tray menu. **System colors** uses your KDE color scheme and changes when you switch schemes.
+The default is dark:
+
+![vboard-rs, default dark theme](docs/screenshot.png)
+
+Choose another under **Theme** in the tray menu. **System colors** uses your KDE color scheme and changes when you switch schemes.
 
 <table>
 <tr>
