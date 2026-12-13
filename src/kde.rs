@@ -1,10 +1,14 @@
 //! Desktop state over D-Bus: the active keyboard layout (KDE's org.kde.keyboard;
 //! an unfocused client never receives the layout group on wl_keyboard) and the
-//! light/dark preference (xdg-desktop-portal).
+//! light/dark preference and the KDE colour scheme (xdg-desktop-portal).
 
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
+use crate::theme::{self, Scheme};
 use crate::Msg;
+
+/// The portal exposes kdeglobals' colour groups as these namespaces.
+const COLORS_PREFIX: &str = "org.kde.kdeglobals.Colors:";
 
 pub fn watch_layout(tx: Sender<Msg>) {
     std::thread::spawn(move || {
@@ -29,7 +33,8 @@ fn run(tx: &Sender<Msg>) -> zbus::Result<()> {
     Ok(())
 }
 
-/// Watch the desktop's light/dark preference (org.freedesktop.appearance color-scheme).
+/// Watch the desktop's light/dark preference (org.freedesktop.appearance
+/// color-scheme) and its KDE colour scheme.
 pub fn watch_color_scheme(tx: Sender<Msg>) {
     std::thread::spawn(move || {
         if let Err(err) = run_color_scheme(&tx) {
@@ -43,27 +48,73 @@ fn is_dark(value: zbus::zvariant::OwnedValue) -> Option<bool> {
     u32::try_from(value).ok().map(|scheme| scheme == 1)
 }
 
-fn run_color_scheme(tx: &Sender<Msg>) -> zbus::Result<()> {
-    let conn = zbus::blocking::Connection::session()?;
-    let proxy = zbus::blocking::Proxy::new(
-        &conn,
+fn settings_proxy(conn: &zbus::blocking::Connection) -> zbus::Result<zbus::blocking::Proxy<'static>> {
+    zbus::blocking::Proxy::new(
+        conn,
         "org.freedesktop.portal.Desktop",
         "/org/freedesktop/portal/desktop",
         "org.freedesktop.portal.Settings",
-    )?;
+    )
+}
+
+/// The KDE colour scheme as the portal reports it (empty outside KDE).
+fn read_scheme(proxy: &zbus::blocking::Proxy) -> Scheme {
+    type All = std::collections::HashMap<String, std::collections::HashMap<String, zbus::zvariant::OwnedValue>>;
+    let mut scheme = Scheme::new();
+    let all: All = proxy.call("ReadAll", &(vec![format!("{COLORS_PREFIX}*")],)).unwrap_or_default();
+    for (namespace, values) in all {
+        let Some(group) = namespace.strip_prefix(COLORS_PREFIX) else { continue };
+        for (key, value) in values {
+            if let Ok(value) = String::try_from(value) {
+                scheme.insert(format!("{group}/{key}"), value);
+            }
+        }
+    }
+    scheme
+}
+
+/// Settings whose change can mean new colours: switching schemes, the accent
+/// colour, or (with some portal versions) a single colour.
+fn is_scheme_change(namespace: &str, key: &str) -> bool {
+    namespace.starts_with(COLORS_PREFIX)
+        || (namespace == "org.kde.kdeglobals.General" && matches!(key, "ColorScheme" | "AccentColor"))
+        || (namespace == "org.freedesktop.appearance" && key == "accent-color")
+}
+
+/// Read the KDE colour scheme once (for --render-png).
+pub fn system_colors_now() -> Option<theme::Palette> {
+    let conn = zbus::blocking::Connection::session().ok()?;
+    let proxy = settings_proxy(&conn).ok()?;
+    theme::from_kde(&read_scheme(&proxy))
+}
+
+fn run_color_scheme(tx: &Sender<Msg>) -> zbus::Result<()> {
+    let conn = zbus::blocking::Connection::session()?;
+    let proxy = settings_proxy(&conn)?;
     let value: zbus::zvariant::OwnedValue = proxy.call("ReadOne", &("org.freedesktop.appearance", "color-scheme"))?;
     if let Some(dark) = is_dark(value) {
         let _ = tx.send(Msg::SystemDark(dark));
     }
+    let mut palette = theme::from_kde(&read_scheme(&proxy));
+    let _ = tx.send(Msg::SystemColors(palette));
     for signal in proxy.receive_signal("SettingChanged")? {
         let Ok((namespace, key, value)) = signal.body().deserialize::<(String, String, zbus::zvariant::OwnedValue)>() else {
             continue;
         };
-        if namespace == "org.freedesktop.appearance"
-            && key == "color-scheme"
-            && let Some(dark) = is_dark(value)
-            && tx.send(Msg::SystemDark(dark)).is_err()
-        {
+        let sent = if namespace == "org.freedesktop.appearance" && key == "color-scheme" {
+            is_dark(value).map(|dark| tx.send(Msg::SystemDark(dark)))
+        } else if is_scheme_change(&namespace, &key) {
+            // The portal reports a scheme switch as one change (ColorScheme),
+            // not one per colour, so read the whole scheme again.
+            let new = theme::from_kde(&read_scheme(&proxy));
+            (new != palette).then(|| {
+                palette = new;
+                tx.send(Msg::SystemColors(new))
+            })
+        } else {
+            None
+        };
+        if matches!(sent, Some(Err(_))) {
             break;
         }
     }

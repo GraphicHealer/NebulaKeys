@@ -9,16 +9,19 @@ pub enum ThemeChoice {
     Light,
     /// Follow the desktop's light/dark preference.
     System,
+    /// Use the desktop's KDE colour scheme (dark/light by preference without one).
+    SystemColors,
 }
 
 impl ThemeChoice {
-    pub const ALL: [ThemeChoice; 3] = [ThemeChoice::Dark, ThemeChoice::Light, ThemeChoice::System];
+    pub const ALL: [ThemeChoice; 4] = [ThemeChoice::Dark, ThemeChoice::Light, ThemeChoice::System, ThemeChoice::SystemColors];
 
     pub fn name(self) -> &'static str {
         match self {
             ThemeChoice::Dark => "dark",
             ThemeChoice::Light => "light",
             ThemeChoice::System => "system",
+            ThemeChoice::SystemColors => "system-colors",
         }
     }
 

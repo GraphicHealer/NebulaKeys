@@ -10,6 +10,7 @@ mod modifiers;
 mod predict;
 mod render;
 mod sink;
+mod theme;
 mod tray;
 mod typing;
 mod keys;
@@ -25,6 +26,8 @@ pub enum Msg {
     Theme(config::ThemeChoice),
     /// The desktop switched between dark (true) and light (false).
     SystemDark(bool),
+    /// The desktop's KDE colour scheme changed (None: not available).
+    SystemColors(Option<theme::Palette>),
     Group(u32),
 }
 
@@ -43,7 +46,7 @@ fn main() {
             // Hidden: draw the keyboard (default settings) to a PNG, e.g. for the README.
             let mut args = std::env::args().skip(2);
             let Some(path) = args.next() else {
-                eprintln!("usage: vboard-rs --render-png FILE [dark|light] [typed-word]");
+                eprintln!("usage: vboard-rs --render-png FILE [dark|light|system-colors] [typed-word]");
                 std::process::exit(2);
             };
             let theme = args.next().and_then(|t| config::ThemeChoice::parse(&t)).unwrap_or(config::ThemeChoice::Dark);

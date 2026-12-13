@@ -56,6 +56,7 @@ use crate::keymap::SystemKeymap;
 use crate::layout::{self, Key, Kind, Rect, Target, SUGGESTION_SLOTS};
 use crate::predict::{self, Predictor};
 use crate::render::{copy_to_argb, Renderer, Rgba};
+use crate::theme::{Palette, DARK, LIGHT};
 use crate::sink::{Notice, Sink};
 use crate::typing::{Output, Typing};
 use crate::keys::Keys;
@@ -86,49 +87,6 @@ enum Drag {
     /// unless `free`.
     Resize { start_local: (f64, f64), start_size: (u32, u32), free: bool },
 }
-
-struct Palette {
-    bg: Rgba,
-    key: Rgba,
-    key_special: Rgba,
-    key_hover: Rgba,
-    key_pressed: Rgba,
-    accent: Rgba,
-    command: Rgba,
-    text: Rgba,
-    text_dim: Rgba,
-    suggestion: Rgba,
-    /// Text on accent/command-coloured keys (active modifiers, Caps).
-    on_accent: Rgba,
-}
-
-const DARK: Palette = Palette {
-    bg: Rgba(18, 22, 29, 255),
-    key: Rgba(46, 54, 68, 255),
-    key_special: Rgba(36, 43, 55, 255),
-    key_hover: Rgba(62, 72, 90, 255),
-    key_pressed: Rgba(88, 101, 126, 255),
-    accent: Rgba(61, 123, 217, 255),
-    command: Rgba(194, 40, 40, 255),
-    text: Rgba(236, 240, 246, 255),
-    text_dim: Rgba(150, 160, 176, 255),
-    suggestion: Rgba(30, 36, 47, 255),
-    on_accent: Rgba(255, 255, 255, 255),
-};
-
-const LIGHT: Palette = Palette {
-    bg: Rgba(218, 223, 231, 255),
-    key: Rgba(252, 253, 255, 255),
-    key_special: Rgba(236, 240, 245, 255),
-    key_hover: Rgba(228, 236, 248, 255),
-    key_pressed: Rgba(196, 211, 235, 255),
-    accent: Rgba(46, 108, 204, 255),
-    command: Rgba(194, 40, 40, 255),
-    text: Rgba(28, 33, 41, 255),
-    text_dim: Rgba(98, 108, 124, 255),
-    suggestion: Rgba(232, 236, 242, 255),
-    on_accent: Rgba(255, 255, 255, 255),
-};
 
 pub struct App {
     conn: Connection,
@@ -202,6 +160,8 @@ pub struct App {
     hits: Vec<(Rect, Target)>,
     /// Desktop prefers dark (from the portal); used when the theme follows the system.
     system_dark: bool,
+    /// The desktop's KDE colour scheme, for the "System colors" theme.
+    system_colors: Option<Palette>,
     exit: bool,
 }
 
@@ -440,6 +400,7 @@ pub fn run(mode: Mode) -> bool {
         renderer: Renderer::new(),
         hits: Vec::new(),
         system_dark: true,
+        system_colors: if matches!(mode, Mode::Render { theme: ThemeChoice::SystemColors, .. }) { kde::system_colors_now() } else { None },
         exit: false,
     };
     let force_visible = match mode {
@@ -537,6 +498,10 @@ impl App {
             }
             Msg::SystemDark(dark) => {
                 self.system_dark = dark;
+                self.dirty = true;
+            }
+            Msg::SystemColors(palette) => {
+                self.system_colors = palette;
                 self.dirty = true;
             }
             Msg::FunctionRow(on) => {
@@ -867,12 +832,13 @@ impl App {
 
     // ------------------------------------------------------------ drawing
 
-    fn palette(&self) -> &'static Palette {
+    fn palette(&self) -> Palette {
+        let by_preference = if self.system_dark { DARK } else { LIGHT };
         match self.config.theme {
-            ThemeChoice::Dark => &DARK,
-            ThemeChoice::Light => &LIGHT,
-            ThemeChoice::System if self.system_dark => &DARK,
-            ThemeChoice::System => &LIGHT,
+            ThemeChoice::Dark => DARK,
+            ThemeChoice::Light => LIGHT,
+            ThemeChoice::System => by_preference,
+            ThemeChoice::SystemColors => self.system_colors.unwrap_or(by_preference),
         }
     }
 

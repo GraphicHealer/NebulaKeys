@@ -38,7 +38,7 @@ It was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but 
 | Resize the keyboard | Drag the arrow grip in the bottom-right corner. The top-left corner stays in place, and the keys stay square. To resize freely, drag the grip with the right mouse button. |
 | Hide the keyboard | Click `×` (top-right corner), use the tray icon, or run `vboard-rs --toggle`. |
 | Use another monitor | The keyboard opens on the monitor with the pointer, and can't be dragged to another one. Hide it, move the pointer to the other monitor, and show it again. |
-| Change the theme | Open **Theme** in the tray menu: Dark (default), Light, or Follow system (follows KDE's light or dark setting). |
+| Change the theme | Open **Theme** in the tray menu: Dark (default), Light, Follow system (follows KDE's light or dark setting), or System colors (uses the colors of your KDE color scheme, and changes when you switch schemes). |
 | Show the function row (F1–F12, Home, End, Del) | Turn on **Function row** in the tray menu (off by default). The other rows get smaller to make room. |
 
 **On a touch screen,** a tap works like a left-click, a long press like a long press, and dragging with a finger like dragging with the left button. There is no right-click, so arm Shift (long-press it) to type a shifted character. One finger is followed at a time.
@@ -139,10 +139,11 @@ Your settings and learned words are kept. To remove them too, delete `~/.config/
 | `src/modifiers.rs` | Armed and locked modifiers (changed by long-press or right-click) |
 | `src/predict.rs` | Word suggestions ranked by frequency, next-word suggestions, and learning |
 | `src/render.rs` | Rounded rectangles, icons, glyph cache |
+| `src/theme.rs` | The dark and light colors, and the System colors theme made from the KDE color scheme. If a scheme puts keys too close to the panel color or makes text hard to read, it adjusts them |
 | `src/keys.rs` | Sends key presses through KWin's fake-input protocol, or through `uinput.rs` if KWin doesn't offer it |
 | `src/uinput.rs` | Virtual keyboard device through `/dev/uinput`. If it can't be opened, it tries again when a key needs it |
 | `src/tray.rs` | Tray icon and menu; About dialog (with kdialog) |
-| `src/kde.rs` | Follows KDE's keyboard layout and light or dark setting; sends notifications |
+| `src/kde.rs` | Follows KDE's keyboard layout, light or dark setting, and color scheme; sends notifications |
 | `src/ipc.rs` | Socket that makes sure only one copy runs, and handles `--toggle`, `--show`, `--hide`, `--quit` |
 | `src/config.rs` | Settings file |
 | `data/words.txt` | Word list with frequencies, for suggestions |
@@ -151,7 +152,7 @@ Your settings and learned words are kept. To remove them too, delete `~/.config/
 | `packaging/arch/` | PKGBUILD for Arch Linux (system-wide install with pacman) |
 | `install/` | `install.sh` (installs and registers with KWin), the optional uinput udev rule, and `package.sh` (builds the release tarball) |
 
-`vboard-rs --render-png FILE [dark|light] [typed-word]` draws the keyboard with default settings to a PNG file. `docs/screenshot.png` was made with `--render-png docs/screenshot.png dark hel`.
+`vboard-rs --render-png FILE [dark|light|system-colors] [typed-word]` draws the keyboard with default settings to a PNG file. `docs/screenshot.png` was made with `--render-png docs/screenshot.png dark hel`.
 
 `cargo test` types every character through real XKB layouts and checks the result: US, US-International, German (with and without dead keys), French, Swedish, Russian, and setups with more than one layout, each with Caps Lock on and off. It also checks which layouts get the extra key left of Z. Finally, it simulates clicks through `src/typing.rs` on real layouts: Shift and Shift lock, Caps Lock, Ctrl shortcuts, AltGr, Backspace, dead keys, suggestions, next words, and what gets learned.
 
