@@ -39,7 +39,7 @@ use smithay_client_toolkit::{
     shm::{slot::SlotPool, Shm, ShmHandler},
 };
 use std::sync::Arc;
-use tiny_skia::Pixmap;
+use tiny_skia::{Pixmap, PixmapMut};
 use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::ZwpRelativePointerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
@@ -55,7 +55,7 @@ use crate::config::{data_dir, Config, ThemeChoice};
 use crate::keymap::SystemKeymap;
 use crate::layout::{self, Key, Kind, Rect, Target, SUGGESTION_SLOTS};
 use crate::predict::{self, Predictor};
-use crate::render::{copy_to_argb, Renderer, Rgba};
+use crate::render::{rgba_to_argb, Renderer, Rgba};
 use crate::theme::{Palette, DARK, LIGHT};
 use crate::sink::{Notice, Sink};
 use crate::typing::{Output, Typing};
@@ -460,7 +460,9 @@ fn render_to_file(app: &mut App, event_loop: &mut EventLoop<App>, path: &str, wo
     app.config.height = layout::proportional_height(1000.0, app.config.function_row).round() as u32;
     app.typing.set_word(word);
     app.update_suggestions();
-    let Some(pixmap) = app.render_pixmap(1.0) else { return false };
+    let (pw, ph) = app.buffer_size(1.0);
+    let Some(mut pixmap) = Pixmap::new(pw as u32, ph as u32) else { return false };
+    app.paint(&mut pixmap.as_mut(), 1.0);
     match pixmap.save_png(path) {
         Ok(()) => {
             eprintln!("vboard: wrote {path} ({}x{})", app.config.width, app.config.height);
@@ -862,21 +864,34 @@ impl App {
         }
         let fractional = self.fractional.is_some() && self.scale120 > 0;
         let f = if fractional { self.scale120 as f32 / 120.0 } else { self.scale.max(1) as f32 };
-        let Some(pixmap) = self.render_pixmap(f) else { return };
-        let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
-
-        let pool = match self.pool.as_mut() {
+        let (pw, ph) = self.buffer_size(f);
+        if pw <= 0 || ph <= 0 {
+            return;
+        }
+        // Draw straight into the shared buffer: no second full-size image,
+        // which matters on a 4K screen at 200% (four times the pixels).
+        let mut pool = match self.pool.take() {
             Some(pool) => pool,
             None => match SlotPool::new((pw * ph * 4) as usize, &self.shm) {
-                Ok(pool) => self.pool.insert(pool),
+                Ok(pool) => pool,
                 Err(err) => {
                     eprintln!("vboard: shm pool: {err}");
                     return;
                 }
             },
         };
-        let Ok((buffer, canvas)) = pool.create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888) else { return };
-        copy_to_argb(&pixmap, canvas);
+        let Ok((buffer, canvas)) = pool.create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888) else {
+            self.pool = Some(pool);
+            return;
+        };
+        canvas.fill(0); // a reused slot still holds an older frame
+        let Some(mut pixmap) = PixmapMut::from_bytes(canvas, pw as u32, ph as u32) else {
+            self.pool = Some(pool);
+            return;
+        };
+        self.paint(&mut pixmap, f);
+        rgba_to_argb(canvas);
+        self.pool = Some(pool);
         let surface = layer.wl_surface();
         match &self.fractional {
             Some((_, viewport)) if fractional => {
@@ -895,16 +910,20 @@ impl App {
         self.dirty = false;
     }
 
-    /// Paint the whole keyboard at scale `f` (buffer pixels per surface unit).
-    fn render_pixmap(&mut self, f: f32) -> Option<Pixmap> {
+    /// Buffer size in pixels at scale `f` (buffer pixels per surface unit).
+    fn buffer_size(&self, f: f32) -> (i32, i32) {
+        ((self.config.width as f32 * f).round() as i32, (self.config.height as f32 * f).round() as i32)
+    }
+
+    /// Paint the whole keyboard, at scale `f`, into a cleared `pixmap`.
+    fn paint(&mut self, pixmap: &mut PixmapMut, f: f32) {
         self.layout_hits();
         let p = self.palette();
-        let (pw, ph) = ((self.config.width as f32 * f).round() as i32, (self.config.height as f32 * f).round() as i32);
-        let mut pixmap = Pixmap::new(pw as u32, ph as u32)?;
+        let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
 
         let alpha = (self.config.opacity * 255.0) as u8;
         let bg = Rgba(p.bg.0, p.bg.1, p.bg.2, alpha);
-        self.renderer.fill_round_rect(&mut pixmap, 0.0, 0.0, pw as f32, ph as f32, 12.0 * f, bg);
+        self.renderer.fill_round_rect(pixmap, 0.0, 0.0, pw as f32, ph as f32, 12.0 * f, bg);
 
         // Size text from a main-row key, not the shorter function row.
         let unit_h = self.hits.iter().find(|h| h.1 == Target::Key(1, 0)).map_or(40.0, |h| h.0.h);
@@ -993,29 +1012,28 @@ impl App {
             } else if hovered && !empty_suggestion && !keep_fill {
                 fill = p.key_hover;
             }
-            self.renderer.fill_round_rect(&mut pixmap, x, y, w, h, 6.0 * f, fill);
+            self.renderer.fill_round_rect(pixmap, x, y, w, h, 6.0 * f, fill);
             if locked_outline {
                 // Locked modifier: a bright ring inside the key.
                 let inset = 2.0 * f;
-                self.renderer.stroke_round_rect(&mut pixmap, x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, 5.0 * f, 2.0 * f, p.on_accent);
+                self.renderer.stroke_round_rect(pixmap, x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, 5.0 * f, 2.0 * f, p.on_accent);
             }
             if hovered && !empty_suggestion {
-                self.renderer.stroke_round_rect(&mut pixmap, x + 0.5, y + 0.5, w - 1.0, h - 1.0, 6.0 * f, 1.0 * f, p.accent);
+                self.renderer.stroke_round_rect(pixmap, x + 0.5, y + 0.5, w - 1.0, h - 1.0, 6.0 * f, 1.0 * f, p.accent);
             }
-            if self.draw_icon(&mut pixmap, &label, x, y, w, h, f) {
+            if self.draw_icon(pixmap, &label, x, y, w, h, f) {
                 continue;
             }
             if !label.is_empty() {
                 let px = if small { font_px * 0.72 } else { font_px };
-                self.renderer.text_centered(&mut pixmap, &label, x + w / 2.0, y + h / 2.0, w - 6.0 * f, px, text_color);
+                self.renderer.text_centered(pixmap, &label, x + w / 2.0, y + h / 2.0, w - 6.0 * f, px, text_color);
             }
         }
-        Some(pixmap)
     }
 
     /// Vector icons for labels the UI font may not have. True if drawn.
     #[allow(clippy::too_many_arguments)]
-    fn draw_icon(&self, pixmap: &mut Pixmap, label: &str, x: f32, y: f32, w: f32, h: f32, f: f32) -> bool {
+    fn draw_icon(&self, pixmap: &mut PixmapMut, label: &str, x: f32, y: f32, w: f32, h: f32, f: f32) -> bool {
         let (cx, cy) = (x + w / 2.0, y + h / 2.0);
         let r = (w.min(h) * 0.18).max(4.0 * f);
         let p = self.palette();

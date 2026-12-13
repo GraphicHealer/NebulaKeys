@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use fontdue::{Font, FontSettings, Metrics};
-use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
+use tiny_skia::{FillRule, Paint, PathBuilder, PixmapMut, Rect, Transform};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgba(pub u8, pub u8, pub u8, pub u8);
@@ -45,7 +45,7 @@ impl Renderer {
     }
 
     #[allow(clippy::too_many_arguments)] // drawing primitives: a rect is four numbers
-    pub fn fill_round_rect(&self, pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, color: Rgba) {
+    pub fn fill_round_rect(&self, pixmap: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, color: Rgba) {
         let Some(path) = round_rect(x, y, w, h, r) else { return };
         let mut paint = Paint::default();
         paint.set_color_rgba8(color.0, color.1, color.2, color.3);
@@ -54,7 +54,7 @@ impl Renderer {
     }
 
     #[allow(clippy::too_many_arguments)] // drawing primitives: a rect is four numbers
-    pub fn stroke_round_rect(&self, pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, color: Rgba) {
+    pub fn stroke_round_rect(&self, pixmap: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, color: Rgba) {
         let Some(path) = round_rect(x, y, w, h, r) else { return };
         let mut paint = Paint::default();
         paint.set_color_rgba8(color.0, color.1, color.2, color.3);
@@ -64,7 +64,7 @@ impl Renderer {
     }
 
     /// Filled polygon (used for arrow icons, which many UI fonts lack).
-    pub fn fill_polygon(&self, pixmap: &mut Pixmap, points: &[(f32, f32)], color: Rgba) {
+    pub fn fill_polygon(&self, pixmap: &mut PixmapMut, points: &[(f32, f32)], color: Rgba) {
         let mut pb = PathBuilder::new();
         for (i, &(x, y)) in points.iter().enumerate() {
             if i == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
@@ -77,7 +77,7 @@ impl Renderer {
         pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
     }
 
-    pub fn line(&self, pixmap: &mut Pixmap, from: (f32, f32), to: (f32, f32), width: f32, color: Rgba) {
+    pub fn line(&self, pixmap: &mut PixmapMut, from: (f32, f32), to: (f32, f32), width: f32, color: Rgba) {
         let mut pb = PathBuilder::new();
         pb.move_to(from.0, from.1);
         pb.line_to(to.0, to.1);
@@ -95,7 +95,7 @@ impl Renderer {
 
     /// Draw `text` centred in the given box, shrinking it to fit if needed.
     #[allow(clippy::too_many_arguments)] // drawing primitives: a rect is four numbers
-    pub fn text_centered(&mut self, pixmap: &mut Pixmap, text: &str, cx: f32, cy: f32, max_w: f32, px: f32, color: Rgba) {
+    pub fn text_centered(&mut self, pixmap: &mut PixmapMut, text: &str, cx: f32, cy: f32, max_w: f32, px: f32, color: Rgba) {
         if self.font.is_none() {
             return;
         }
@@ -149,7 +149,7 @@ fn round_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path>
 }
 
 /// Source-over blend a coverage mask in `color` onto the premultiplied pixmap.
-fn blend_coverage(pixmap: &mut Pixmap, x0: i32, y0: i32, w: usize, h: usize, coverage: &[u8], color: Rgba) {
+fn blend_coverage(pixmap: &mut PixmapMut, x0: i32, y0: i32, w: usize, h: usize, coverage: &[u8], color: Rgba) {
     let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
     let data = pixmap.data_mut();
     for row in 0..h as i32 {
@@ -177,12 +177,11 @@ fn blend_coverage(pixmap: &mut Pixmap, x0: i32, y0: i32, w: usize, h: usize, cov
     }
 }
 
-/// Copy a premultiplied RGBA pixmap into a Wayland ARGB8888 (little-endian BGRA) buffer.
-pub fn copy_to_argb(pixmap: &Pixmap, out: &mut [u8]) {
-    for (src, dst) in pixmap.data().as_chunks::<4>().0.iter().zip(out.as_chunks_mut::<4>().0.iter_mut()) {
-        dst[0] = src[2];
-        dst[1] = src[1];
-        dst[2] = src[0];
-        dst[3] = src[3];
+/// Turn premultiplied RGBA (tiny-skia's order) into Wayland ARGB8888
+/// (little-endian BGRA) in place, so the keyboard can be drawn straight into
+/// the shared buffer without a second full-size image.
+pub fn rgba_to_argb(buf: &mut [u8]) {
+    for px in buf.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
     }
 }
