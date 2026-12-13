@@ -152,6 +152,9 @@ pub struct App {
     predictor: Predictor,
     /// One entry per strip slot; words keep their slot while you type.
     suggestions: Vec<Option<String>>,
+    /// The strip as it was before a key that Backspace can undo (a misclicked
+    /// digit or symbol), so undoing it brings back the same order.
+    undo_slots: Option<Vec<Option<String>>>,
 
     /// Settings, and the panel's position and size (x, y, width, height).
     config: Config,
@@ -395,6 +398,7 @@ pub fn run(mode: Mode) -> bool {
         typing: Typing::new(),
         predictor,
         suggestions: vec![None; SUGGESTION_SLOTS],
+        undo_slots: None,
         config,
         tray,
         renderer: Renderer::new(),
@@ -678,7 +682,16 @@ impl App {
 
     fn perform_key(&mut self, row: usize, index: usize, right_click: bool) {
         let key = self.rows[row][index];
+        let shown = self.suggestions.clone();
         let out = self.typing.key(key, right_click, self.keymap.as_mut());
+        if self.typing.undid() {
+            // Arranging from the old slots keeps every word where it was.
+            if let Some(slots) = self.undo_slots.take() {
+                self.suggestions = slots;
+            }
+        } else {
+            self.undo_slots = self.typing.can_undo().then_some(shown);
+        }
         self.send(out);
     }
 

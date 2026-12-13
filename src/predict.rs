@@ -428,6 +428,21 @@ mod tests {
     }
 
     #[test]
+    fn arranging_from_the_shown_strip_changes_nothing() {
+        // What the app relies on to undo a misclick: arranging the same word
+        // again from the strip it showed gives that strip back.
+        let p = predictor();
+        let mut slots = vec![None; 5];
+        for typed in ["s", "sh", "sha", "shap"] {
+            slots = p.arrange(typed, Some("the"), &slots);
+        }
+        assert_eq!(p.arrange("shap", Some("the"), &slots), slots);
+        // Arranging "shap" from an empty strip can give a different order,
+        // which is why the shown strip is kept.
+        assert!(slots.iter().flatten().count() > 1);
+    }
+
+    #[test]
     fn typing_on_keeps_suggestions_in_place() {
         let p = predictor();
         let empty = vec![None; 5];

@@ -36,10 +36,21 @@ pub struct Typing {
     /// The last thing typed was an accepted suggestion and the space after
     /// it, so punctuation typed next replaces that space ("hello ." -> "hello.").
     auto_space: bool,
-    /// The previous word that a digit or symbol typed right after its space
-    /// ended: a Backspace as the very next key deletes that character and
-    /// brings the word back (undoing a misclick below the suggestion strip).
-    restorable: Option<String>,
+    /// What a digit or symbol ended (see `Undo`), until the next key.
+    restorable: Option<Undo>,
+    /// The last key undid a digit or symbol (see `Undo`).
+    undid: bool,
+}
+
+/// The state before a digit or symbol ended a word (or the chain after a
+/// word's space). If the very next key is Backspace, it deletes that one
+/// character and this comes back, undoing a misclick on the number row just
+/// below the suggestion strip. Learning the ended word waits for that key.
+struct Undo {
+    word: String,
+    previous: Option<String>,
+    /// Learn/LearnPair outputs held back; sent on any key but Backspace.
+    learn: Vec<Output>,
 }
 
 /// Punctuation that goes right after a word, without a space before it.
@@ -116,10 +127,9 @@ impl Typing {
     /// as the previous word for next-word suggestions.
     fn finish_word(&mut self, learn: bool, then_space: bool) -> Vec<Output> {
         self.auto_space = false;
-        self.restorable = None;
+        let mut out = self.flush_undo();
         let word = std::mem::take(&mut self.word);
         let previous = self.previous.take();
-        let mut out = Vec::new();
         if !learn || self.sensitive || word.is_empty() {
             return out;
         }
@@ -136,17 +146,52 @@ impl Typing {
         out
     }
 
+    /// A Backspace as the next key would undo the last key (see `Undo`).
+    pub fn can_undo(&self) -> bool {
+        self.restorable.is_some()
+    }
+
+    /// The last key was a Backspace that undid a digit or symbol.
+    pub fn undid(&self) -> bool {
+        self.undid
+    }
+
+    /// Give up the chance to undo: the held-back learning goes out.
+    fn flush_undo(&mut self) -> Vec<Output> {
+        self.restorable.take().map(|undo| undo.learn).unwrap_or_default()
+    }
+
     /// A click on `key`; `right_click` shifts a character key. A modifier
     /// gets the same click either way (see `modifier_click`).
     pub fn key(&mut self, key: Key, right_click: bool, keymap: Option<&mut SystemKeymap>) -> Vec<Output> {
         // Only the very next key can take back the space after a suggestion.
         let auto_space = std::mem::take(&mut self.auto_space);
-        // Likewise, only the very next key can bring back a previous word.
-        let restorable = self.restorable.take();
+        // Likewise, only the very next key can undo a digit or symbol.
+        self.undid = false;
+        let undo = self.restorable.take();
+        let undoing = undo.is_some()
+            && key.code == layout::KEY_BACKSPACE
+            && !self.command_active()
+            && !keymap.as_ref().is_some_and(|km| km.compose_pending());
         let mut out = Vec::new();
+        if let Some(undo) = undo {
+            if undoing {
+                // The misclicked character is about to be deleted.
+                self.word = undo.word;
+                self.previous = undo.previous;
+                self.undid = true;
+                out.push(Output::Key { code: key.code, held: self.mods.active() });
+                self.clear_mods();
+                return out;
+            }
+            out.extend(undo.learn);
+        }
         match key.kind {
             Kind::Resize => return out,
-            Kind::Modifier(_) => return self.modifier_click(key.code),
+            Kind::Modifier(_) => {
+                out.extend(self.modifier_click(key.code));
+                return out;
+            }
             Kind::Caps => {
                 self.caps = !self.caps;
                 if let Some(km) = keymap {
@@ -160,10 +205,7 @@ impl Typing {
                     match keymap {
                         Some(km) if km.compose_pending() => km.reset_compose(),
                         _ => {
-                            if restorable.is_some() {
-                                // The misclicked character is gone; the space is still there.
-                                self.previous = restorable;
-                            } else if self.word.pop().is_none() {
+                            if self.word.pop().is_none() {
                                 // The space after the previous word is gone.
                                 self.previous = None;
                             }
@@ -187,12 +229,14 @@ impl Typing {
                         }
                         if wordy {
                             self.word.push_str(&text);
+                        } else if text != " " && !replaced && text.chars().count() == 1 {
+                            // One Backspace deletes exactly this character, so
+                            // keep what it ended in case that comes next.
+                            let (word, previous) = (self.word.clone(), self.previous.clone());
+                            let learn = self.finish_word(true, false);
+                            self.restorable = Some(Undo { word, previous, learn });
                         } else {
-                            // Right after the space (not replacing it), so one
-                            // Backspace leaves the previous word and its space.
-                            let before = if self.word.is_empty() && !replaced { self.previous.clone() } else { None };
                             out.extend(self.finish_word(true, text == " "));
-                            self.restorable = before;
                         }
                     }
                 }
@@ -212,13 +256,13 @@ impl Typing {
 
     /// A click on a suggestion: complete the word and add a space.
     pub fn accept(&mut self, suggestion: &str) -> Vec<Output> {
-        self.restorable = None;
+        let mut out = self.flush_undo();
         let typed = std::mem::take(&mut self.word);
-        let mut out = vec![match suggestion.strip_prefix(typed.as_str()) {
+        out.push(match suggestion.strip_prefix(typed.as_str()) {
             Some(rest) => Output::Text(format!("{rest} ")),
             // e.g. "dont" -> "don't": replace the typed word.
             None => Output::Replace { delete: typed, text: format!("{suggestion} ") },
-        }];
+        });
         self.word = suggestion.to_string();
         out.extend(self.finish_word(true, true));
         self.auto_space = true;
@@ -246,6 +290,7 @@ mod tests {
     const KEY_O: u16 = 24;
     const KEY_R: u16 = 19;
     const KEY_W: u16 = 17;
+    const KEY_L: u16 = 38;
     const KEY_MINUS: u16 = 12;
     const KEY_SEMICOLON: u16 = 39;
     const KEY_COMMA: u16 = 51;
@@ -635,16 +680,51 @@ mod tests {
         t.click(KEY_BACKSPACE);
         t.click(KEY_BACKSPACE);
         assert_eq!(t.typing.previous(), None);
-        // A digit after a word (not after its space) ends it as before.
-        t.type_keys(&[KEY_H, KEY_I, KEY_SPACE, KEY_A, KEY_4]);
-        t.click(KEY_BACKSPACE);
-        assert_eq!(t.typing.previous(), None);
         // Punctuation that replaced a suggestion's space: the space is gone.
         t.type_keys(&[KEY_H, KEY_I, KEY_SPACE]);
         t.typing.accept("there");
         t.click(KEY_DOT);
         t.click(KEY_BACKSPACE);
         assert_eq!(t.typing.previous(), None);
+    }
+
+    #[test]
+    fn backspace_after_a_misclick_mid_word_brings_the_word_back() {
+        let mut t = Test::new("us");
+        // "how hel", then "5" instead of a suggestion, then Backspace.
+        t.type_keys(&[KEY_H, KEY_O, KEY_W, KEY_SPACE, KEY_H, KEY_E, KEY_L]);
+        let out = t.click(KEY_5);
+        assert_eq!(t.typing.word(), "");
+        // Nothing is learned yet: "hel" + "5" may be a misclick.
+        assert!(!out.iter().any(|o| matches!(o, Output::Learn(_) | Output::LearnPair(..))), "{out:?}");
+        assert_eq!(t.click(KEY_BACKSPACE), [Output::Key { code: KEY_BACKSPACE, held: vec![] }]);
+        assert_eq!(t.typing.word(), "hel");
+        assert_eq!(t.typing.previous(), Some("how"));
+        // Finishing the word learns it, and the pair, as if nothing happened.
+        t.type_keys(&[KEY_L, KEY_O]);
+        let out = t.click(KEY_SPACE);
+        assert!(out.contains(&Output::LearnPair("how".into(), "hello".into())), "{out:?}");
+        assert!(out.contains(&Output::Learn("hello".into())));
+    }
+
+    #[test]
+    fn a_word_ended_by_a_digit_or_symbol_is_learned_on_the_next_key() {
+        let mut t = Test::new("us");
+        // "well-known": the hyphen is meant, so the next key sends the learning.
+        t.type_keys(&[KEY_W, KEY_E, KEY_L, KEY_L]);
+        assert!(!t.click(KEY_MINUS).contains(&Output::Learn("well".into())));
+        let out = t.click(KEY_A);
+        assert!(out.contains(&Output::Learn("well".into())), "{out:?}");
+        assert_eq!(t.typing.word(), "a");
+        // Accepting a suggestion, or the word ending some other way, sends it too.
+        t.typing.end_word(false);
+        t.type_keys(&[KEY_W, KEY_E, KEY_L, KEY_L, KEY_4]);
+        assert!(t.typing.accept("are").contains(&Output::Learn("well".into())));
+        t.type_keys(&[KEY_W, KEY_E, KEY_L, KEY_L, KEY_4]);
+        assert!(t.typing.end_word(false).contains(&Output::Learn("well".into())));
+        // So does arming a modifier.
+        t.type_keys(&[KEY_W, KEY_E, KEY_L, KEY_L, KEY_4]);
+        assert!(t.click(MOD_CTRL_L).contains(&Output::Learn("well".into())));
     }
 
     #[test]
