@@ -2,6 +2,8 @@
 
 A small, fast on-screen keyboard for **KDE Plasma on Wayland**, written in Rust.
 
+**Website:** [dlnkd.github.io/vboard-rs](https://dlnkd.github.io/vboard-rs/), with a short guide for new users: what it needs, how to install it, and how to use it.
+
 It works with a **mouse** or a **touch screen**. It was designed for a mouse, and touch support is new, so feedback from touch screen users is welcome: please [open an issue](../../issues).
 
 It was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but it is a separate program.
