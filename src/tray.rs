@@ -113,6 +113,7 @@ const ABOUT_HTML: &str = concat!(
     env!("CARGO_PKG_DESCRIPTION"),
     ".</p><p>Copyright © 2026 dlnkd. MIT License.</p>",
     "<p><small>Word list: FrequencyWords by Hermit Dave, CC BY-SA 4.0.<br>",
+    "Next words: Tatoeba, CC BY 2.0 FR.<br>",
     "Inspired by vboard by mdev588 and Archisman Panigrahi.</small></p>",
 );
 
@@ -121,6 +122,9 @@ const ABOUT_TEXT: &str = concat!(
     ".\n",
     env!("CARGO_PKG_REPOSITORY"),
     "\nCopyright © 2026 dlnkd. MIT License.",
+    "\nWord list: FrequencyWords by Hermit Dave, CC BY-SA 4.0.",
+    "\nNext words: Tatoeba, CC BY 2.0 FR.",
+    "\nInspired by vboard by mdev588 and Archisman Panigrahi.",
 );
 
 /// KDE's kdialog draws the About box, so vboard-rs needs no window code of
