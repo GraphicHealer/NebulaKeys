@@ -13,7 +13,7 @@ const COLORS_PREFIX: &str = "org.kde.kdeglobals.Colors:";
 pub fn watch_layout(tx: Sender<Msg>) {
     std::thread::spawn(move || {
         if let Err(err) = run(&tx) {
-            eprintln!("vboard: not tracking KDE layout switches ({err})");
+            eprintln!("pointkeys: not tracking KDE layout switches ({err})");
         }
     });
 }
@@ -38,7 +38,7 @@ fn run(tx: &Sender<Msg>) -> zbus::Result<()> {
 pub fn watch_color_scheme(tx: Sender<Msg>) {
     std::thread::spawn(move || {
         if let Err(err) = run_color_scheme(&tx) {
-            eprintln!("vboard: not following the system color scheme ({err})");
+            eprintln!("pointkeys: not following the system color scheme ({err})");
         }
     });
 }
@@ -133,10 +133,10 @@ pub fn notify(summary: &'static str, body: &'static str) {
                 "org.freedesktop.Notifications",
             )?;
             let hints: std::collections::HashMap<&str, zbus::zvariant::Value> = std::collections::HashMap::new();
-            proxy.call("Notify", &("vboard-rs", 0u32, "input-keyboard-virtual", summary, body, Vec::<&str>::new(), hints, -1i32))
+            proxy.call("Notify", &("PointKeys", 0u32, "input-keyboard-virtual", summary, body, Vec::<&str>::new(), hints, -1i32))
         })();
         if let Err(err) = result {
-            eprintln!("vboard: could not show a notification ({err})");
+            eprintln!("pointkeys: could not show a notification ({err})");
         }
     });
 }

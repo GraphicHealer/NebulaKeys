@@ -1,29 +1,31 @@
-# vboard-rs
+# PointKeys
 
 A small, fast on-screen keyboard for **KDE Plasma on Wayland**, written in Rust.
 
-**Website:** [dlnkd.github.io/vboard-rs](https://dlnkd.github.io/vboard-rs/), with a short guide for new users: what it needs, how to install it, and how to use it.
+**Website:** [dlnkd.github.io/pointkeys](https://dlnkd.github.io/pointkeys/), with a short guide for new users: what it needs, how to install it, and how to use it.
 
 It works with a **mouse** or a **touch screen**. It was designed for a mouse, and touch support is new, so feedback from touch screen users is welcome: please [open an issue](../../issues).
 
 It was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but it is a separate program.
 
-> **AI disclosure:** all of the code in vboard-rs was written by an AI coding assistant (Claude). I designed and tested it.
+PointKeys was called **vboard-rs** until version 0.3.0. If you installed it under that name, install the new version the same way: it moves your settings and learned words, and removes the old files.
 
-![vboard-rs typing "Can you play some music?" with a mouse: words are clicked from the suggestion strip when offered, and typed for a letter or two when not](docs/demo.gif)
+> **AI disclosure:** all of the code in PointKeys was written by an AI coding assistant (Claude). I designed and tested it.
+
+![PointKeys typing "Can you play some music?" with a mouse: words are clicked from the suggestion strip when offered, and typed for a letter or two when not](docs/demo.gif)
 
 ## Features
 
 - **Light on resources:** about 20 to 25 MB of memory, a 3.5 MB binary, and no CPU use when idle. It uses no GUI toolkit: it talks to Wayland directly and draws with tiny-skia and fontdue.
 - **A floating panel** you can place anywhere. It stays on top, never takes focus from your app, and needs no window rules.
 - **Two ways to send keys:**
-  - When a text field has focus, text goes through KWin's **input method** (`zwp_input_method_v1`), if vboard-rs is KWin's virtual keyboard (see [What the install does](#what-the-install-does)). This way it can type any character, whatever your layout.
+  - When a text field has focus, text goes through KWin's **input method** (`zwp_input_method_v1`), if PointKeys is KWin's virtual keyboard (see [What the install does](#what-the-install-does)). This way it can type any character, whatever your layout.
   - Shortcuts (Ctrl, Alt or Super + a key), Enter, Backspace, Tab, Esc and the arrow keys are sent as **key presses**, like a real keyboard's. So is all typing in apps that don't support text input, such as games and XWayland apps. Key presses go through KWin's fake-input protocol, so no special permissions are needed. On other compositors they go through `/dev/uinput` instead.
 - **Follows your system layout.** Key labels come from your current XKB keymap, and they change when you switch layouts in KDE. Dead keys and AltGr work. Layouts that need the extra key left of Z (`< >` on German and French keyboards) get it. Layouts that use right Alt as AltGr get an AltGr key.
 - **Made for one pointer.** One pointer never needs two copies of a key, so there is no right Ctrl or right Super, and the space bar is wide. ↑ is directly above ↓, with right Shift next to it. The resize grip is in the bottom-right corner and × is in the top-right corner.
 - **Word suggestions,** ranked by how common the word is and by what you type. A suggestion keeps its place while you keep typing, so it doesn't move away from the pointer.
 - **Next-word suggestions.** After a word and a space, it shows words that often come next, such as "to", "many" and "much" after "how". It also learns which words you type after which. If none of them is the word you want, start typing it: completions that often follow the previous word come first.
-- Only dictionary words are learned, and nothing is learned in password fields (this needs vboard-rs to be KWin's virtual keyboard, so it can see the field type).
+- Only dictionary words are learned, and nothing is learned in password fields (this needs PointKeys to be KWin's virtual keyboard, so it can see the field type).
 - **Themes:** dark, light, and **Match system theme**, which uses your KDE color scheme and changes with it.
 - **A tray icon** (show or hide, settings, About). You can also bind `--toggle`, `--show`, `--hide` and `--quit` to keyboard shortcuts.
 
@@ -31,7 +33,7 @@ It was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but 
 
 The default is dark:
 
-![vboard-rs, default dark theme](docs/screenshot.png)
+![PointKeys, default dark theme](docs/screenshot.png)
 
 Choose another under **Theme** in the tray menu. **Match system theme** uses your KDE color scheme and changes when you switch schemes.
 
@@ -59,16 +61,16 @@ Choose another under **Theme** in the tray menu. **Match system theme** uses you
 | Accept a next word | After a word and a space, click one of the words in the strip. It types the word and a space, like a suggestion. Punctuation, Enter or Backspace clears the strip. |
 | Move the keyboard | Drag the dotted grip (top right) or any empty space (the border and the gaps between keys), or drag anywhere with the middle mouse button. |
 | Resize the keyboard | Drag the arrow grip in the bottom-right corner. The top-left corner stays in place, and the keys stay square. To resize freely, drag the grip with the right mouse button. |
-| Hide the keyboard | Click `×` (top-right corner), use the tray icon, or run `vboard-rs --toggle`. |
+| Hide the keyboard | Click `×` (top-right corner), use the tray icon, or run `pointkeys --toggle`. |
 | Use another monitor | The keyboard opens on the monitor with the pointer, and can't be dragged to another one. Hide it, move the pointer to the other monitor, and show it again. |
 | Change the theme | Open **Theme** in the tray menu: Dark (default), Light, or Match system theme (uses the colors of your KDE color scheme, and changes when you switch schemes). |
 | Show the function row (F1–F12, Home, End, Del) | Turn on **Function row** in the tray menu (off by default). The other rows get smaller to make room. |
 
 **On a touch screen,** a tap works like a left-click, a long press like a long press, and dragging with a finger like dragging with the left button. There is no right-click, so arm Shift (long-press it) to type a shifted character. One finger is followed at a time.
 
-Settings are saved in `~/.config/vboard-rs/config`: position, size, opacity, suggestions, function row, theme, and whether the keyboard was showing. If it was showing when you logged out, it shows again at login. It always shows the first time it runs.
+Settings are saved in `~/.config/pointkeys/config`: position, size, opacity, suggestions, function row, theme, and whether the keyboard was showing. If it was showing when you logged out, it shows again at login. It always shows the first time it runs.
 
-What it learns is saved in `~/.local/share/vboard-rs`: words you type in `learned.txt`, and pairs of words in `learned_next.txt`.
+What it learns is saved in `~/.local/share/pointkeys`: words you type in `learned.txt`, and pairs of words in `learned_next.txt`.
 
 If a monitor change leaves the keyboard off the screen, it moves back onto the screen, and gets smaller if needed.
 
@@ -82,12 +84,12 @@ Tested on Fedora 45 (KDE Plasma Desktop), openSUSE Tumbleweed, Arch Linux, Kubun
 
 This works on any distribution with Plasma 6 on Wayland, including Arch, Bazzite and SteamOS. It needs no Rust and no root: everything goes in your home folder.
 
-1. Download `vboard-rs-<version>-x86_64-linux.tar.gz` from the [latest release](../../releases/latest).
+1. Download `pointkeys-<version>-x86_64-linux.tar.gz` from the [latest release](../../releases/latest).
 2. Unpack it, and run the installer in the unpacked folder:
 
 ```sh
-tar xzf vboard-rs-*-x86_64-linux.tar.gz
-cd vboard-rs-*-x86_64-linux
+tar xzf pointkeys-*-x86_64-linux.tar.gz
+cd pointkeys-*-x86_64-linux
 ./install/install.sh   # installs to ~/.local; see "What the install does" below
 ```
 
@@ -110,21 +112,21 @@ Then run `./install/install.sh` in the source folder. It builds the program firs
 
 ### What the install does
 
-`install.sh` copies the program and its word lists to `~/.local`, and installs `vboard-rs.desktop`, which asks KWin for its fake-input protocol. It doesn't change your keyboard layout or how your real keyboard types.
+`install.sh` copies the program and its word lists to `~/.local`, and installs `pointkeys.desktop`, which asks KWin for its fake-input protocol. It doesn't change your keyboard layout or how your real keyboard types.
 
-KWin has one **virtual keyboard** slot (System Settings → Keyboard → Virtual Keyboard). On-screen keyboards use it, and so do input methods such as Fcitx5 and IBus. vboard-rs works best in that slot, but it doesn't need it:
+KWin has one **virtual keyboard** slot (System Settings → Keyboard → Virtual Keyboard). On-screen keyboards use it, and so do input methods such as Fcitx5 and IBus. PointKeys works best in that slot, but it doesn't need it:
 
-- **If the slot is empty** (None), still has your distribution's default, or already has vboard-rs, `install.sh` puts vboard-rs there. KWin then starts vboard-rs when you log in and restarts it if it crashes. After `vboard-rs --quit`, it stays closed until you log out and back in.
-- **If you chose something else for the slot**, such as Fcitx5 or Maliit, `install.sh` leaves it alone. vboard-rs then starts at login from `~/.config/autostart` and types everything as key presses.
+- **If the slot is empty** (None), still has your distribution's default, or already has PointKeys, `install.sh` puts PointKeys there. KWin then starts PointKeys when you log in and restarts it if it crashes. After `pointkeys --quit`, it stays closed until you log out and back in.
+- **If you chose something else for the slot**, such as Fcitx5 or Maliit, `install.sh` leaves it alone. PointKeys then starts at login from `~/.config/autostart` and types everything as key presses.
 - To keep the slot free even when it's empty, run `./install/install.sh --no-input-method`.
 
-What you lose without the slot: vboard-rs can't tell when you are in a password field, so it doesn't pause learning there (it learns only dictionary words, but a password made of words could be learned). It also can't tell when you move to another text field, so a suggestion can carry over from the last one. Everything else works the same.
+What you lose without the slot: PointKeys can't tell when you are in a password field, so it doesn't pause learning there (it learns only dictionary words, but a password made of words could be learned). It also can't tell when you move to another text field, so a suggestion can carry over from the last one. Everything else works the same.
 
-You can change this later in System Settings → Keyboard → Virtual Keyboard: choose vboard-rs to put it in the slot, or choose something else to give the slot back. If you give it back, run `install.sh` again so that vboard-rs still starts at login.
+You can change this later in System Settings → Keyboard → Virtual Keyboard: choose PointKeys to put it in the slot, or choose something else to give the slot back. If you give it back, run `install.sh` again so that PointKeys still starts at login.
 
 #### Only if key presses don't work
 
-If KWin doesn't give vboard-rs its fake-input protocol (on another compositor, for example), vboard-rs uses `/dev/uinput`, which needs a udev rule. vboard-rs shows a notification when this is the case: letters still type, but Enter, Backspace, Tab, Esc, the arrow keys and shortcuts don't. Install the rule with:
+If KWin doesn't give PointKeys its fake-input protocol (on another compositor, for example), PointKeys uses `/dev/uinput`, which needs a udev rule. PointKeys shows a notification when this is the case: letters still type, but Enter, Backspace, Tab, Esc, the arrow keys and shortcuts don't. Install the rule with:
 
 ```sh
 sudo ./install/install.sh --system   # lets your user use /dev/uinput
@@ -138,21 +140,21 @@ The release works on Arch too. If you'd rather have pacman track the files, `pac
 
 ```sh
 sudo pacman -S --needed git base-devel
-git clone https://github.com/dlnkd/vboard-rs
-cd vboard-rs/packaging/arch
+git clone https://github.com/dlnkd/pointkeys
+cd pointkeys/packaging/arch
 makepkg -si
 ```
 
-Then choose vboard-rs in System Settings → Keyboard → Virtual Keyboard. To remove it, run `sudo pacman -R vboard-rs`.
+Then choose PointKeys in System Settings → Keyboard → Virtual Keyboard. To remove it, run `sudo pacman -R pointkeys`.
 
 ### Uninstalling
 
 ```sh
-./install/install.sh --uninstall                # stops and removes vboard-rs; empties the virtual keyboard slot if vboard-rs was in it
+./install/install.sh --uninstall                # stops and removes PointKeys; empties the virtual keyboard slot if PointKeys was in it
 sudo ./install/install.sh --system --uninstall  # removes the uinput rule, if you installed it
 ```
 
-Your settings and learned words are kept. To remove them too, delete `~/.config/vboard-rs` and `~/.local/share/vboard-rs`.
+Your settings and learned words are kept. To remove them too, delete `~/.config/pointkeys` and `~/.local/share/pointkeys`.
 
 ## Layout of the code
 
@@ -180,7 +182,7 @@ Your settings and learned words are kept. To remove them too, delete `~/.config/
 | `packaging/arch/` | PKGBUILD for Arch Linux (system-wide install with pacman) |
 | `install/` | `install.sh` (installs and registers with KWin), the optional uinput udev rule, and `package.sh` (builds the release tarball) |
 
-`vboard-rs --render-png FILE [dark|light|system-colors] [typed-word]` draws the keyboard with default settings to a PNG file. `docs/screenshot.png` was made with `--render-png docs/screenshot.png dark hel`, and the `docs/theme-*.png` images the same way with `light` or `system-colors` (with that color scheme active).
+`pointkeys --render-png FILE [dark|light|system-colors] [typed-word]` draws the keyboard with default settings to a PNG file. `docs/screenshot.png` was made with `--render-png docs/screenshot.png dark hel`, and the `docs/theme-*.png` images the same way with `light` or `system-colors` (with that color scheme active).
 
 `cargo test` types every character through real XKB layouts and checks the result: US, US-International, German (with and without dead keys), French, Swedish, Russian, and setups with more than one layout, each with Caps Lock on and off. It also checks which layouts get the extra key left of Z. Finally, it simulates clicks through `src/typing.rs` on real layouts: Shift and Shift lock, Caps Lock, Ctrl shortcuts, AltGr, Backspace, dead keys, suggestions, next words, and what gets learned.
 

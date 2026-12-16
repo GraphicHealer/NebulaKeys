@@ -173,7 +173,7 @@ pub struct App {
 struct ImData;
 struct ImContextData;
 
-/// User data for protocol objects that send no events vboard-rs needs.
+/// User data for protocol objects that send no events PointKeys needs.
 struct ProtocolData;
 
 impl Dispatch2<OrgKdeKwinFakeInput, App> for ProtocolData {
@@ -271,7 +271,7 @@ pub fn run(mode: Mode) -> bool {
     let conn = match Connection::connect_to_env() {
         Ok(conn) => conn,
         Err(err) => {
-            eprintln!("vboard-rs: cannot connect to a Wayland compositor ({err}). It runs in a KDE Plasma Wayland session.");
+            eprintln!("pointkeys: cannot connect to a Wayland compositor ({err}). It runs in a KDE Plasma Wayland session.");
             return false;
         }
     };
@@ -283,7 +283,7 @@ pub fn run(mode: Mode) -> bool {
 
     let compositor = CompositorState::bind(&globals, &qh).expect("wl_compositor");
     let Ok(layer_shell) = LayerShell::bind(&globals, &qh) else {
-        eprintln!("vboard-rs: this compositor lacks layer-shell (zwlr_layer_shell_v1); KWin 6 has it.");
+        eprintln!("pointkeys: this compositor lacks layer-shell (zwlr_layer_shell_v1); KWin 6 has it.");
         return false;
     };
     let shm = Shm::bind(&globals, &qh).expect("wl_shm");
@@ -291,14 +291,14 @@ pub fn run(mode: Mode) -> bool {
     if keyboard {
         let input_method = globals.bind::<ZwpInputMethodV1, App, ImData>(&qh, 1..=1, ImData).ok();
         eprintln!(
-            "vboard: input method {}",
+            "pointkeys: input method {}",
             if input_method.is_some() { "available (launched by KWin)" } else { "not available; sending all text as key presses" }
         );
     }
     // Key presses through KWin, without /dev/uinput (see keys.rs).
     let fake_input = if keyboard { globals.bind::<OrgKdeKwinFakeInput, App, ProtocolData>(&qh, 4..=5, ProtocolData).ok() } else { None };
     if keyboard {
-        eprintln!("vboard: key presses through {}", if fake_input.is_some() { "KWin fake input" } else { "/dev/uinput" });
+        eprintln!("pointkeys: key presses through {}", if fake_input.is_some() { "KWin fake input" } else { "/dev/uinput" });
     }
 
     let (tx, rx): (channel::Sender<Msg>, Channel<Msg>) = channel::channel();
@@ -329,7 +329,7 @@ pub fn run(mode: Mode) -> bool {
         ..config
     };
     let data_file = |name: &str| {
-        [data_dir().join(name), std::path::PathBuf::from("/usr/share/vboard-rs").join(name)]
+        [data_dir().join(name), std::path::PathBuf::from("/usr/share/pointkeys").join(name)]
             .into_iter()
             .chain(std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("../../data").join(name))))
             .find(|path| path.exists())
@@ -343,7 +343,7 @@ pub fn run(mode: Mode) -> bool {
         learned_next: learned("learned_next.txt"),
     });
     if predictor.is_empty() {
-        eprintln!("vboard: no words.txt found; suggestions disabled");
+        eprintln!("pointkeys: no words.txt found; suggestions disabled");
     }
     let tray = if keyboard {
         tray::spawn(tx, config.start_visible, config.suggestions, config.function_row, config.theme)
@@ -420,14 +420,14 @@ pub fn run(mode: Mode) -> bool {
         // works through the input method, but Enter, Backspace and the rest
         // silently wouldn't, and the log is somewhere nobody looks.
         kde::notify(
-            "vboard-rs can't send key presses",
-            "KWin didn't allow its fake-input protocol and /dev/uinput isn't accessible, so Enter, Backspace, arrows, Tab, Esc and shortcuts won't work. In the vboard-rs folder, run: sudo ./install/install.sh --system. The keys work right after, without logging out.",
+            "PointKeys can't send key presses",
+            "KWin didn't allow its fake-input protocol and /dev/uinput isn't accessible, so Enter, Backspace, arrows, Tab, Esc and shortcuts won't work. In the PointKeys folder, run: sudo ./install/install.sh --system. The keys work right after, without logging out.",
         );
     }
 
     while !app.exit {
         if let Err(err) = event_loop.dispatch(None, &mut app) {
-            eprintln!("vboard: event loop error: {err}");
+            eprintln!("pointkeys: event loop error: {err}");
             break;
         }
         if app.config_dirty && app.drag.is_none() {
@@ -453,7 +453,7 @@ fn render_to_file(app: &mut App, event_loop: &mut EventLoop<App>, path: &str, wo
         }
     }
     if app.keymap.is_none() {
-        eprintln!("vboard: no keymap received; can't render labels");
+        eprintln!("pointkeys: no keymap received; can't render labels");
         return false;
     }
     app.config.width = 1000;
@@ -465,11 +465,11 @@ fn render_to_file(app: &mut App, event_loop: &mut EventLoop<App>, path: &str, wo
     app.paint(&mut pixmap.as_mut(), 1.0);
     match pixmap.save_png(path) {
         Ok(()) => {
-            eprintln!("vboard: wrote {path} ({}x{})", app.config.width, app.config.height);
+            eprintln!("pointkeys: wrote {path} ({}x{})", app.config.width, app.config.height);
             true
         }
         Err(err) => {
-            eprintln!("vboard: could not write {path}: {err}");
+            eprintln!("pointkeys: could not write {path}: {err}");
             false
         }
     }
@@ -557,7 +557,7 @@ impl App {
                 viewporter.get_viewport(&surface, &self.qh, ProtocolData),
             ));
         }
-        let layer = self.layer_shell.create_layer_surface(&self.qh, surface, Layer::Overlay, Some("vboard"), None);
+        let layer = self.layer_shell.create_layer_surface(&self.qh, surface, Layer::Overlay, Some("pointkeys"), None);
         layer.set_anchor(Anchor::TOP | Anchor::LEFT);
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
@@ -874,7 +874,7 @@ impl App {
             None => match SlotPool::new((pw * ph * 4) as usize, &self.shm) {
                 Ok(pool) => pool,
                 Err(err) => {
-                    eprintln!("vboard: shm pool: {err}");
+                    eprintln!("pointkeys: shm pool: {err}");
                     return;
                 }
             },
@@ -1414,7 +1414,7 @@ impl KeyboardHandler for App {
                 self.keymap = Some(km);
                 self.refresh_rows();
             }
-            None => eprintln!("vboard: could not parse the system keymap"),
+            None => eprintln!("pointkeys: could not parse the system keymap"),
         }
         self.dirty = true;
     }

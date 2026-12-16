@@ -16,10 +16,10 @@ pub struct Tray {
 
 impl ksni::Tray for Tray {
     fn id(&self) -> String {
-        "vboard-rs".into()
+        "pointkeys".into()
     }
     fn title(&self) -> String {
-        "vboard".into()
+        "PointKeys".into()
     }
     fn icon_name(&self) -> String {
         "input-keyboard-virtual".into()
@@ -100,14 +100,14 @@ pub fn spawn(tx: Sender<Msg>, visible: bool, suggestions: bool, function_row: bo
     match tray.assume_sni_available(true).spawn() {
         Ok(handle) => Some(handle),
         Err(err) => {
-            eprintln!("vboard: no tray icon ({err})");
+            eprintln!("pointkeys: no tray icon ({err})");
             None
         }
     }
 }
 
 const ABOUT_HTML: &str = concat!(
-    "<h3>vboard-rs ",
+    "<h3>PointKeys ",
     env!("CARGO_PKG_VERSION"),
     "</h3><p>",
     env!("CARGO_PKG_DESCRIPTION"),
@@ -127,14 +127,14 @@ const ABOUT_TEXT: &str = concat!(
     "\nInspired by vboard by mdev588 and Archisman Panigrahi.",
 );
 
-/// KDE's kdialog draws the About box, so vboard-rs needs no window code of
+/// KDE's kdialog draws the About box, so PointKeys needs no window code of
 /// its own; it ships with Plasma. Without it, fall back to a notification.
 /// Its message box doesn't open links, so the website gets its own button.
 /// The keyboard sits on the overlay layer, above every window, so it steps
 /// aside while the dialog is open.
 fn show_about(tx: &Sender<Msg>, keyboard_visible: bool) {
     let child = std::process::Command::new("kdialog")
-        .args(["--title", "About vboard-rs", "--icon", "input-keyboard-virtual"])
+        .args(["--title", "About PointKeys", "--icon", "input-keyboard-virtual"])
         .args(["--yes-label", "Website", "--no-label", "Close", "--yesno", ABOUT_HTML])
         .spawn();
     match child {
@@ -154,6 +154,6 @@ fn show_about(tx: &Sender<Msg>, keyboard_visible: bool) {
                 }
             });
         }
-        Err(_) => crate::kde::notify(concat!("vboard-rs ", env!("CARGO_PKG_VERSION")), ABOUT_TEXT),
+        Err(_) => crate::kde::notify(concat!("PointKeys ", env!("CARGO_PKG_VERSION")), ABOUT_TEXT),
     }
 }

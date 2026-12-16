@@ -13,7 +13,7 @@ fn socket_path() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("vboard-rs.sock")
+        .join("pointkeys.sock")
 }
 
 /// Send a command to the running instance. Ok(false) if none is running.
@@ -45,7 +45,7 @@ pub fn quit_and_wait(timeout: Duration) {
 pub fn listen(tx: Sender<Msg>) {
     let path = socket_path();
     if UnixStream::connect(&path).is_ok() {
-        eprintln!("vboard: another instance is listening on {}", path.display());
+        eprintln!("pointkeys: another instance is listening on {}", path.display());
         return;
     }
     // Left behind by an instance that has exited.
@@ -53,7 +53,7 @@ pub fn listen(tx: Sender<Msg>) {
     let listener = match UnixListener::bind(&path) {
         Ok(listener) => listener,
         Err(err) => {
-            eprintln!("vboard: could not listen on {}: {err}", path.display());
+            eprintln!("pointkeys: could not listen on {}: {err}", path.display());
             return;
         }
     };

@@ -1,11 +1,11 @@
 [package]
-name = "vboard-rs"
+name = "pointkeys"
 version = "0.2.7"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
 description = "A small, fast on-screen keyboard for KDE Plasma on Wayland, for mouse and touch"
-repository = "https://github.com/dlnkd/vboard-rs"
+repository = "https://github.com/dlnkd/pointkeys"
 
 [dependencies]
 evdev = "0.13.2"

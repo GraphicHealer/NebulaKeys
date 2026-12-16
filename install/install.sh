@@ -1,7 +1,7 @@
 #!/bin/bash
-# Install vboard-rs for the current user.
+# Install PointKeys for the current user.
 # If KWin's virtual keyboard slot (System Settings > Virtual Keyboard) is empty,
-# a distro default, or already vboard-rs, it takes the slot. If another keyboard or input method
+# a distro default, or already PointKeys, it takes the slot. If another keyboard or input method
 # (Fcitx5, Maliit, ...) is there, it leaves it alone and starts at login instead.
 #   ./install/install.sh                        install for this user
 #   ./install/install.sh --no-input-method      never take the slot; start at login instead
@@ -24,17 +24,21 @@ for arg in "$@"; do
     esac
 done
 
-rules=/etc/udev/rules.d/70-vboard-rs-uinput.rules
-modules=/etc/modules-load.d/vboard-rs-uinput.conf
+rules=/etc/udev/rules.d/70-pointkeys-uinput.rules
+modules=/etc/modules-load.d/pointkeys-uinput.conf
+# PointKeys was called vboard-rs until 0.3.0.
+old_rules=/etc/udev/rules.d/70-vboard-rs-uinput.rules
+old_modules=/etc/modules-load.d/vboard-rs-uinput.conf
 
 if $system; then
+    rm -f "$old_rules" "$old_modules"
     if $uninstall; then
         rm -f "$rules" "$modules"
         udevadm control --reload-rules
         udevadm trigger --subsystem-match=misc --sysname-match=uinput --settle
         echo "uinput rule removed."
     else
-        install -m 0644 "$here/install/70-vboard-rs-uinput.rules" "$rules"
+        install -m 0644 "$here/install/70-pointkeys-uinput.rules" "$rules"
         echo uinput > "$modules"
         modprobe uinput
         udevadm control --reload-rules
@@ -44,17 +48,36 @@ if $system; then
     exit 0
 fi
 
-bin_dest="$HOME/.local/bin/vboard-rs"
-data_dir="$HOME/.local/share/vboard-rs"
-desktop="$HOME/.local/share/applications/vboard-rs.desktop"
-autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/vboard-rs.desktop"
+bin_dest="$HOME/.local/bin/pointkeys"
+data_dir="$HOME/.local/share/pointkeys"
+desktop="$HOME/.local/share/applications/pointkeys.desktop"
+autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/pointkeys.desktop"
+
+# Remove an install from before the rename (vboard-rs, until 0.3.0). PointKeys
+# moves its settings and learned words over when it starts.
+old_bin="$HOME/.local/bin/vboard-rs"
+old_desktop="$HOME/.local/share/applications/vboard-rs.desktop"
+old_autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/vboard-rs.desktop"
+old_data="$HOME/.local/share/vboard-rs"
+if [[ -e "$old_bin" || -e "$old_desktop" || -e "$old_autostart" ]]; then
+    # Free the slot first, so KWin doesn't restart the old program.
+    if [[ "$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod)" == "$old_desktop" ]]; then
+        kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
+    fi
+    "$old_bin" --quit 2>/dev/null || true
+    for _ in {1..20}; do pgrep -x vboard-rs >/dev/null || break; sleep 0.1; done
+    pkill -x vboard-rs 2>/dev/null || true
+    rm -f "$old_bin" "$old_desktop" "$old_autostart" "$old_data/words.txt" "$old_data/next.txt"
+    echo "Removed vboard-rs, the old name of PointKeys. Your settings and learned words move over."
+fi
+
 current_im="$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod)"
 # What the user chose themselves: a distro default (Fedora sets Plasma's own
 # keyboard in /usr/share/kde-settings) is not a choice, so it may be replaced.
 user_im="$(XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file kwinrc --group Wayland --key InputMethod)"
 
 if $uninstall; then
-    # Hand the input method back first, so KWin doesn't restart vboard-rs.
+    # Hand the input method back first, so KWin doesn't restart PointKeys.
     # Only if the slot is ours: another input method stays as it is.
     if [[ "$current_im" == "$desktop" ]]; then
         kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
@@ -67,7 +90,7 @@ if $uninstall; then
     rmdir --ignore-fail-on-non-empty "$data_dir" 2>/dev/null || true
     echo "Uninstalled."
     echo "Kept your settings and learned words; to delete them too:"
-    echo "  rm -r ~/.config/vboard-rs ~/.local/share/vboard-rs"
+    echo "  rm -r ~/.config/pointkeys ~/.local/share/pointkeys"
     if [[ -e "$rules" ]]; then
         echo "To remove the uinput rule: sudo $0 --system --uninstall"
     fi
@@ -75,11 +98,11 @@ if $uninstall; then
 fi
 
 # A release tarball ships a prebuilt binary next to install/; a checkout builds one.
-if [[ -x "$here/vboard-rs" ]]; then
-    bin="$here/vboard-rs"
+if [[ -x "$here/pointkeys" ]]; then
+    bin="$here/pointkeys"
 else
     (cd "$here" && cargo build --release)
-    bin="$here/target/release/vboard-rs"
+    bin="$here/target/release/pointkeys"
 fi
 install -Dm 0755 "$bin" "$bin_dest"
 install -Dm 0644 "$here/data/words.txt" "$data_dir/words.txt"
@@ -87,7 +110,7 @@ install -Dm 0644 "$here/data/next.txt" "$data_dir/next.txt"
 install -Dm 0644 /dev/stdin "$desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=vboard-rs
+Name=PointKeys
 Comment=On-screen keyboard for mouse and touch
 Exec=$bin_dest --show
 Icon=input-keyboard-virtual
@@ -106,12 +129,12 @@ fi
 
 if $use_slot; then
     rm -f "$autostart"
-    # Point KWin's input method at vboard-rs (toggling so KConfig notifies KWin).
+    # Point KWin's input method at PointKeys (toggling so KConfig notifies KWin).
     kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
     kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$desktop"
     kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled false
     kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled true
-    echo "Installed. KWin now runs vboard-rs as its virtual keyboard."
+    echo "Installed. KWin now runs PointKeys as its virtual keyboard."
     echo "To switch back, use System Settings > Keyboard > Virtual Keyboard."
 else
     if [[ "$current_im" == "$desktop" ]]; then
@@ -121,13 +144,13 @@ else
     install -Dm 0644 "$desktop" "$autostart"
     # Restart a running copy so the new binary is used.
     "$bin_dest" --quit 2>/dev/null || true
-    for _ in {1..20}; do pgrep -x vboard-rs >/dev/null || break; sleep 0.1; done
+    for _ in {1..20}; do pgrep -x pointkeys >/dev/null || break; sleep 0.1; done
     setsid -f "$bin_dest" --show >/dev/null 2>&1 < /dev/null
-    echo "Installed. vboard-rs now starts when you log in."
+    echo "Installed. PointKeys now starts when you log in."
     if [[ -n "$user_im" && "$user_im" != "$desktop" ]]; then
-        echo "KWin's virtual keyboard is set to $(basename "$user_im" .desktop), so vboard-rs left it alone."
+        echo "KWin's virtual keyboard is set to $(basename "$user_im" .desktop), so PointKeys left it alone."
     fi
-    echo "Without the virtual keyboard slot, vboard-rs types everything as key presses,"
+    echo "Without the virtual keyboard slot, PointKeys types everything as key presses,"
     echo "and it can't see password fields, so it doesn't pause learning there."
-    echo "To use the slot, choose vboard-rs in System Settings > Keyboard > Virtual Keyboard."
+    echo "To use the slot, choose PointKeys in System Settings > Keyboard > Virtual Keyboard."
 fi

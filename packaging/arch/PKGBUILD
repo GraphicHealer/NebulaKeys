@@ -1,15 +1,15 @@
 # Maintainer: dlnkd <git at dlnkd dot com>
-pkgname=vboard-rs
+pkgname=pointkeys
 pkgver=0.2.7
 pkgrel=1
 pkgdesc='Small, fast on-screen keyboard for KDE Plasma on Wayland, for mouse and touch'
 arch=('x86_64' 'aarch64')
-url='https://github.com/dlnkd/vboard-rs'
+url='https://github.com/dlnkd/pointkeys'
 license=('MIT' 'CC-BY-SA-4.0' 'LicenseRef-CC-BY-2.0-FR')
 depends=('kwin' 'libxkbcommon' 'fontconfig' 'libgcc' 'glibc')
 makedepends=('cargo')
 options=('!debug')
-install=vboard-rs.install
+install=pointkeys.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('245a953f9ae7a19bf1de6f41690fecab4b8fa725c3c6a99c3184de2ecbf93950')
 
@@ -34,15 +34,15 @@ check() {
 
 package() {
   cd "$pkgname-$pkgver"
-  install -Dm0755 target/release/vboard-rs "$pkgdir/usr/bin/vboard-rs"
-  install -Dm0644 data/words.txt "$pkgdir/usr/share/vboard-rs/words.txt"
-  install -Dm0644 data/next.txt "$pkgdir/usr/share/vboard-rs/next.txt"
-  install -Dm0644 /dev/stdin "$pkgdir/usr/share/applications/vboard-rs.desktop" <<DESKTOP
+  install -Dm0755 target/release/pointkeys "$pkgdir/usr/bin/pointkeys"
+  install -Dm0644 data/words.txt "$pkgdir/usr/share/pointkeys/words.txt"
+  install -Dm0644 data/next.txt "$pkgdir/usr/share/pointkeys/next.txt"
+  install -Dm0644 /dev/stdin "$pkgdir/usr/share/applications/pointkeys.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=vboard-rs
+Name=PointKeys
 Comment=On-screen keyboard for mouse and touch
-Exec=/usr/bin/vboard-rs --show
+Exec=/usr/bin/pointkeys --show
 Icon=input-keyboard-virtual
 Categories=Utility;Accessibility;
 X-KDE-Wayland-VirtualKeyboard=true
@@ -51,10 +51,10 @@ DESKTOP
   install -Dm0644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm0644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm0644 /dev/stdin "$pkgdir/usr/share/licenses/$pkgname/DATA-LICENSES" <<LICENSES
-/usr/share/vboard-rs/words.txt is from FrequencyWords by Hermit Dave,
+/usr/share/pointkeys/words.txt is from FrequencyWords by Hermit Dave,
 licensed CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/
 
-/usr/share/vboard-rs/next.txt was made from Tatoeba (https://tatoeba.org),
+/usr/share/pointkeys/next.txt was made from Tatoeba (https://tatoeba.org),
 licensed CC BY 2.0 FR: https://creativecommons.org/licenses/by/2.0/fr/deed.en
 LICENSES
 }

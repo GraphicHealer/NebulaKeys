@@ -1,7 +1,7 @@
-//! ~/.config/vboard-rs/config: simple `key = value` lines.
+//! ~/.config/pointkeys/config: simple `key = value` lines.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeChoice {
@@ -62,18 +62,55 @@ impl Default for Config {
     }
 }
 
-pub fn config_dir() -> PathBuf {
+fn xdg_config_home() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
-        .join("vboard-rs")
 }
 
-pub fn data_dir() -> PathBuf {
+fn xdg_data_home() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"))
-        .join("vboard-rs")
+}
+
+pub fn config_dir() -> PathBuf {
+    xdg_config_home().join("pointkeys")
+}
+
+pub fn data_dir() -> PathBuf {
+    xdg_data_home().join("pointkeys")
+}
+
+/// PointKeys was called vboard-rs until 0.3.0: move its settings and learned
+/// words to the new folders, so an upgrade keeps them.
+pub fn move_old_dirs() {
+    for base in [xdg_config_home(), xdg_data_home()] {
+        if let Err(err) = merge_dir(&base.join("vboard-rs"), &base.join("pointkeys")) {
+            eprintln!("pointkeys: could not move {}/vboard-rs: {err}", base.display());
+        }
+    }
+}
+
+/// Move `old` to `new`. If `new` already exists (install.sh puts the word
+/// lists there first), move only the files it doesn't have yet, and remove
+/// `old` once it's empty.
+fn merge_dir(old: &Path, new: &Path) -> std::io::Result<()> {
+    if !old.is_dir() {
+        return Ok(());
+    }
+    if !new.exists() {
+        return fs::rename(old, new);
+    }
+    for entry in fs::read_dir(old)? {
+        let entry = entry?;
+        let dest = new.join(entry.file_name());
+        if !dest.exists() {
+            fs::rename(entry.path(), dest)?;
+        }
+    }
+    let _ = fs::remove_dir(old);
+    Ok(())
 }
 
 /// Write via a temporary file and rename, so a crash or kill mid-write never
@@ -120,7 +157,56 @@ impl Config {
             self.x, self.y, self.width, self.height, self.opacity, self.suggestions, self.function_row, self.theme.name(), self.start_visible
         );
         if let Err(err) = write_atomic(&Self::path(), &text) {
-            eprintln!("vboard: could not save config: {err}");
+            eprintln!("pointkeys: could not save config: {err}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pointkeys-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn old_dir_is_renamed_when_new_is_missing() {
+        let dir = scratch("rename");
+        let (old, new) = (dir.join("vboard-rs"), dir.join("pointkeys"));
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("config"), "theme = light\n").unwrap();
+        merge_dir(&old, &new).unwrap();
+        assert!(!old.exists());
+        assert_eq!(fs::read_to_string(new.join("config")).unwrap(), "theme = light\n");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn learned_words_join_a_fresh_install() {
+        let dir = scratch("merge");
+        let (old, new) = (dir.join("vboard-rs"), dir.join("pointkeys"));
+        fs::create_dir(&old).unwrap();
+        fs::create_dir(&new).unwrap();
+        fs::write(old.join("learned.txt"), "shap\n").unwrap();
+        fs::write(old.join("words.txt"), "old list").unwrap();
+        fs::write(new.join("words.txt"), "new list").unwrap();
+        merge_dir(&old, &new).unwrap();
+        assert_eq!(fs::read_to_string(new.join("learned.txt")).unwrap(), "shap\n");
+        assert_eq!(fs::read_to_string(new.join("words.txt")).unwrap(), "new list");
+        // The stale word list stays behind, so the old folder isn't empty.
+        assert!(old.join("words.txt").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn nothing_to_move() {
+        let dir = scratch("none");
+        merge_dir(&dir.join("vboard-rs"), &dir.join("pointkeys")).unwrap();
+        assert!(!dir.join("pointkeys").exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

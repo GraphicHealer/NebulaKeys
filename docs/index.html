@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>vboard-rs: an on-screen keyboard for KDE Plasma on Wayland</title>
+<title>PointKeys: an on-screen keyboard for KDE Plasma on Wayland</title>
 <meta name="description" content="A small, fast on-screen keyboard for KDE Plasma on Wayland. Works with a mouse or a touch screen, has Ctrl, Alt, Super and arrow keys, follows your layout, and suggests words.">
-<meta property="og:title" content="vboard-rs">
+<meta property="og:title" content="PointKeys">
 <meta property="og:description" content="A small, fast on-screen keyboard for KDE Plasma on Wayland, for mouse and touch.">
-<meta property="og:image" content="https://dlnkd.github.io/vboard-rs/screenshot.png">
+<meta property="og:image" content="https://dlnkd.github.io/pointkeys/screenshot.png">
 <style>
   /* Atkinson Hyperlegible Next and Mono, SIL Open Font License (fonts/OFL.txt). */
   @font-face { font-family: "Atkinson"; src: url(fonts/atkinson-next.woff2) format("woff2"); font-weight: 200 800; font-display: swap; }
@@ -56,7 +56,7 @@
   code { font-family: var(--mono); font-size: .92em; }
   :focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
 
-  /* A key, drawn the way vboard-rs draws its keys: flat, small radius, no outline. */
+  /* A key, drawn the way PointKeys draws its keys: flat, small radius, no outline. */
   kbd {
     display: inline-block;
     font: 700 .8em/1 "Atkinson", system-ui, sans-serif;
@@ -281,14 +281,14 @@
 
 <header class="room">
   <div class="top">
-    <a class="brand" href="#">vboard-rs</a>
+    <a class="brand" href="#">PointKeys</a>
     <nav>
       <a href="#who">Who it's for</a>
       <a href="#keyboard">Features</a>
       <a class="keep" href="#install">Install</a>
       <a href="#use">How to use</a>
       <a class="keep" href="#faq">Questions</a>
-      <a class="keep" href="https://github.com/dlnkd/vboard-rs">GitHub</a>
+      <a class="keep" href="https://github.com/dlnkd/pointkeys">GitHub</a>
     </nav>
   </div>
 
@@ -298,14 +298,14 @@
       <p class="lede">Use it with a mouse or a touch screen. It has the keys the built-in keyboards leave out, such as <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Super</kbd> <kbd>Tab</kbd> and the arrows, and it suggests words as you type.</p>
       <div class="actions">
         <a class="go" href="#install">Install</a>
-        <a class="more" data-asset href="https://github.com/dlnkd/vboard-rs/releases/download/v0.2.7/vboard-rs-0.2.7-x86_64-linux.tar.gz">Download vboard-rs 0.2.7 →</a>
+        <a class="more" data-asset href="https://github.com/dlnkd/pointkeys/releases/download/v0.3.0/pointkeys-0.3.0-x86_64-linux.tar.gz">Download PointKeys 0.3.0 →</a>
       </div>
       <p class="req">Needs KDE Plasma 6 on Wayland. <a href="#check">How to check →</a></p>
       <p class="small">Free and open source (MIT). For regular PCs and the Steam Deck (x86_64). Installs in your home folder, without root.</p>
     </div>
     <figure class="tv">
       <div class="set">
-        <img src="demo.gif" width="720" height="551" alt="vboard-rs typing &quot;Can you play some music?&quot; with a mouse. Words are clicked from the suggestion strip when they appear.">
+        <img src="demo.gif" width="720" height="551" alt="PointKeys typing &quot;Can you play some music?&quot; with a mouse. Words are clicked from the suggestion strip when they appear.">
       </div>
       <figcaption>Typing “Can you play some music?” with a mouse. When the strip shows the word you want, click it.</figcaption>
     </figure>
@@ -349,7 +349,7 @@
   <div class="inner grid">
     <div>
       <h2>For a desktop you control from across the room</h2>
-      <p class="lede">The keyboards that come with Plasma are made for typing text. vboard-rs is a whole keyboard, so you can also use shortcuts, move around with the arrow keys, and type in apps and games that don't support text input.</p>
+      <p class="lede">The keyboards that come with Plasma are made for typing text. PointKeys is a whole keyboard, so you can also use shortcuts, move around with the arrow keys, and type in apps and games that don't support text input.</p>
       <div class="needs">
         <p class="yes">KDE Plasma 6, in a Wayland session</p>
         <p class="yes">An x86_64 PC, or build it from source</p>
@@ -373,7 +373,7 @@
     <p class="lede">It stays on top, never takes focus from the app you're typing in, and goes wherever you put&nbsp;it.</p>
 
     <div class="figure">
-      <img src="screenshot.png" width="1000" height="394" alt="vboard-rs in the default dark theme, with word suggestions help, hello, hell, he'll and helping in the top strip">
+      <img src="screenshot.png" width="1000" height="394" alt="PointKeys in the default dark theme, with word suggestions help, hello, hell, he'll and helping in the top strip">
       <div class="tag up" style="left:33%;--y:28px">Word suggestions<span>Click one to finish the word</span></div>
       <div class="tag up r" style="left:91%;--y:8px">Move<span>Drag the grip or any gap</span></div>
       <div class="tag up r" style="left:96.3%;--y:58px">Hide</div>
@@ -389,7 +389,7 @@
       <div><h3>Next-word suggestions</h3><p>After a word and a space, it shows words that often come next, such as “to”, “much” and “many” after “how”. It learns the pairs you use.</p></div>
       <div><h3>Follows your layout</h3><p>Key labels come from your keyboard layout and change when you switch layouts in KDE. Dead keys and AltGr work.</p></div>
       <div><h3>Function row</h3><p>Turn it on from the tray to add F1–F12, Home, End and Del. The other rows get smaller to make room.</p></div>
-      <div><h3>Tray icon and shortcuts</h3><p>Show, hide and change settings from the tray, or bind <code>vboard-rs --toggle</code> to a key.</p></div>
+      <div><h3>Tray icon and shortcuts</h3><p>Show, hide and change settings from the tray, or bind <code>pointkeys --toggle</code> to a key.</p></div>
     </div>
   </div>
 </section>
@@ -402,10 +402,10 @@
     </div>
   </div>
   <div class="themes">
-    <figure class="t-light"><img src="theme-light.png" width="1000" height="394" alt="vboard-rs in the light theme" loading="lazy"><figcaption>Light</figcaption></figure>
-    <figure class="t-ever"><img src="theme-everforest-dark.png" width="1000" height="394" alt="vboard-rs using the Everforest Dark color scheme" loading="lazy"><figcaption>Match system theme, with Everforest Dark</figcaption></figure>
-    <figure class="t-oxy"><img src="theme-oxygen.png" width="1000" height="394" alt="vboard-rs using the Oxygen color scheme" loading="lazy"><figcaption>Match system theme, with Oxygen</figcaption></figure>
-    <figure class="t-dark"><img src="screenshot.png" width="1000" height="394" alt="vboard-rs in the default dark theme" loading="lazy"><figcaption>Dark, the default</figcaption></figure>
+    <figure class="t-light"><img src="theme-light.png" width="1000" height="394" alt="PointKeys in the light theme" loading="lazy"><figcaption>Light</figcaption></figure>
+    <figure class="t-ever"><img src="theme-everforest-dark.png" width="1000" height="394" alt="PointKeys using the Everforest Dark color scheme" loading="lazy"><figcaption>Match system theme, with Everforest Dark</figcaption></figure>
+    <figure class="t-oxy"><img src="theme-oxygen.png" width="1000" height="394" alt="PointKeys using the Oxygen color scheme" loading="lazy"><figcaption>Match system theme, with Oxygen</figcaption></figure>
+    <figure class="t-dark"><img src="screenshot.png" width="1000" height="394" alt="PointKeys in the default dark theme" loading="lazy"><figcaption>Dark, the default</figcaption></figure>
   </div>
 </section>
 
@@ -425,15 +425,15 @@
         <li>
           <h3>Download</h3>
           <p>Most browsers save it in your Downloads folder.</p>
-          <a class="go" data-asset data-label="Download vboard-rs %v" href="https://github.com/dlnkd/vboard-rs/releases/download/v0.2.7/vboard-rs-0.2.7-x86_64-linux.tar.gz">Download vboard-rs 0.2.7</a>
-          <p class="fine-print">Older versions and checksums: <a href="https://github.com/dlnkd/vboard-rs/releases">all releases</a></p>
+          <a class="go" data-asset data-label="Download PointKeys %v" href="https://github.com/dlnkd/pointkeys/releases/download/v0.3.0/pointkeys-0.3.0-x86_64-linux.tar.gz">Download PointKeys 0.3.0</a>
+          <p class="fine-print">Older versions and checksums: <a href="https://github.com/dlnkd/pointkeys/releases">all releases</a></p>
         </li>
         <li>
           <h3>Unpack it and run the installer</h3>
           <p>Open a terminal (Konsole) and run:</p>
 <pre><code>cd ~/Downloads
-tar xzf vboard-rs-*-x86_64-linux.tar.gz
-cd vboard-rs-*-x86_64-linux
+tar xzf pointkeys-*-x86_64-linux.tar.gz
+cd pointkeys-*-x86_64-linux
 ./install/install.sh</code></pre>
         </li>
         <li>
@@ -461,8 +461,8 @@ sudo pacman -S --needed rust base-devel libxkbcommon</code></pre>
         <li>
           <h3>Get the code and install</h3>
           <p>The installer builds the program first.</p>
-<pre><code>git clone https://github.com/dlnkd/vboard-rs
-cd vboard-rs
+<pre><code>git clone https://github.com/dlnkd/pointkeys
+cd pointkeys
 ./install/install.sh</code></pre>
         </li>
       </ol>
@@ -475,14 +475,14 @@ cd vboard-rs
           <h3>Build and install the package</h3>
           <p>The release download works on Arch too. This is for when you'd rather have pacman track the files.</p>
 <pre><code>sudo pacman -S --needed git base-devel
-git clone https://github.com/dlnkd/vboard-rs
-cd vboard-rs/packaging/arch
+git clone https://github.com/dlnkd/pointkeys
+cd pointkeys/packaging/arch
 makepkg -si</code></pre>
         </li>
         <li>
           <h3>Turn it on</h3>
-          <p>Open <b>System Settings → Keyboard → Virtual Keyboard</b> and choose <b>vboard-rs</b>.</p>
-          <p>To remove it later: <code>sudo pacman -R vboard-rs</code></p>
+          <p>Open <b>System Settings → Keyboard → Virtual Keyboard</b> and choose <b>PointKeys</b>.</p>
+          <p>To remove it later: <code>sudo pacman -R pointkeys</code></p>
         </li>
       </ol>
     </div>
@@ -494,7 +494,7 @@ makepkg -si</code></pre>
 <section class="band use" id="use">
   <div class="inner">
     <h2>Everything works with one pointer</h2>
-    <p class="lede">On a touch screen, a tap is a click and a long press is a long press. The <a href="https://github.com/dlnkd/vboard-rs#how-to-use-it">README</a> has the full list.</p>
+    <p class="lede">On a touch screen, a tap is a click and a long press is a long press. The <a href="https://github.com/dlnkd/pointkeys#how-to-use-it">README</a> has the full list.</p>
     <dl class="moves">
       <div><dt>Click</dt><dd>Types the key. On a suggestion, it types the rest of the word and a space.</dd></div>
       <div><dt>Right-click</dt><dd>Types the shifted character, such as <kbd>!</kbd> on the <kbd>1</kbd> key.</dd></div>
@@ -513,7 +513,7 @@ makepkg -si</code></pre>
       <details>
         <summary>Letters type, but Enter, Backspace and shortcuts don't work</summary>
         <div>
-          <p>KWin didn't give vboard-rs its fake-input protocol, so it needs <code>/dev/uinput</code> instead. vboard-rs shows a notification when this happens. Run this in the folder you installed from:</p>
+          <p>KWin didn't give PointKeys its fake-input protocol, so it needs <code>/dev/uinput</code> instead. PointKeys shows a notification when this happens. Run this in the folder you installed from:</p>
 <pre><code>sudo ./install/install.sh --system</code></pre>
           <p>The keys work right away, without logging out.</p>
         </div>
@@ -521,32 +521,32 @@ makepkg -si</code></pre>
       <details>
         <summary>Will it replace my input method, like Fcitx5 or IBus?</summary>
         <div>
-          <p>No. KWin has one <b>virtual keyboard</b> slot. The installer only uses it if it's empty or still has your distribution's default. If you chose something else, vboard-rs starts from autostart instead and leaves your choice alone.</p>
-          <p>To keep the slot free in every case, install with <code>./install/install.sh --no-input-method</code>. Without the slot, vboard-rs can't tell when you're in a password field, so it can't pause learning there. Everything else works the same.</p>
+          <p>No. KWin has one <b>virtual keyboard</b> slot. The installer only uses it if it's empty or still has your distribution's default. If you chose something else, PointKeys starts from autostart instead and leaves your choice alone.</p>
+          <p>To keep the slot free in every case, install with <code>./install/install.sh --no-input-method</code>. Without the slot, PointKeys can't tell when you're in a password field, so it can't pause learning there. Everything else works the same.</p>
         </div>
       </details>
       <details>
         <summary>Does it send what I type anywhere?</summary>
         <div>
-          <p>No. vboard-rs never connects to the network. It learns the dictionary words you type, and which words you type after which, and saves them on your computer in <code>~/.local/share/vboard-rs</code>. It doesn't learn in password fields.</p>
+          <p>No. PointKeys never connects to the network. It learns the dictionary words you type, and which words you type after which, and saves them on your computer in <code>~/.local/share/pointkeys</code>. It doesn't learn in password fields.</p>
         </div>
       </details>
       <details>
         <summary>Can I show or hide it with a shortcut?</summary>
         <div>
-          <p>Yes. In <b>System Settings → Keyboard → Shortcuts</b>, add a command shortcut for <code>vboard-rs --toggle</code>. There are also <code>--show</code>, <code>--hide</code> and <code>--quit</code>.</p>
+          <p>Yes. In <b>System Settings → Keyboard → Shortcuts</b>, add a command shortcut for <code>pointkeys --toggle</code>. There are also <code>--show</code>, <code>--hide</code> and <code>--quit</code>.</p>
         </div>
       </details>
       <details>
         <summary>Why isn't it on the lock screen or the login screen?</summary>
         <div>
-          <p>The lock screen hides other programs' panels, and the login screen runs as a different user with its own settings. vboard-rs is installed for your user, so it can't appear on either one.</p>
+          <p>The lock screen hides other programs' panels, and the login screen runs as a different user with its own settings. PointKeys is installed for your user, so it can't appear on either one.</p>
         </div>
       </details>
       <details>
         <summary>I use a touch screen. Is that supported?</summary>
         <div>
-          <p>Yes. It was designed for a mouse, and touch support is new, so feedback from touch screen users is very welcome: please <a href="https://github.com/dlnkd/vboard-rs/issues">open an issue</a>. Touch has no right-click, so long-press <kbd>Shift</kbd> to type a shifted character.</p>
+          <p>Yes. It was designed for a mouse, and touch support is new, so feedback from touch screen users is very welcome: please <a href="https://github.com/dlnkd/pointkeys/issues">open an issue</a>. Touch has no right-click, so long-press <kbd>Shift</kbd> to type a shifted character.</p>
         </div>
       </details>
       <details>
@@ -554,7 +554,7 @@ makepkg -si</code></pre>
         <div>
 <pre><code>./install/install.sh --uninstall
 sudo ./install/install.sh --system --uninstall   <span class="c"># only if you installed the uinput rule</span></code></pre>
-          <p>Your settings and learned words are kept. To remove them too, delete <code>~/.config/vboard-rs</code> and <code>~/.local/share/vboard-rs</code>.</p>
+          <p>Your settings and learned words are kept. To remove them too, delete <code>~/.config/pointkeys</code> and <code>~/.local/share/pointkeys</code>.</p>
         </div>
       </details>
     </div>
@@ -566,12 +566,12 @@ sudo ./install/install.sh --system --uninstall   <span class="c"># only if you i
 <footer class="band">
   <div class="inner">
     <div>
-      <a class="brand" href="#">vboard-rs</a>
-      <p>Inspired by <a href="https://github.com/archisman-panigrahi/vboard">vboard</a> by mdev588 and Archisman Panigrahi. vboard-rs is a separate program and uses none of its code.</p>
-      <p><b>AI disclosure:</b> all of the code in vboard-rs was written by an AI coding assistant (Claude). I designed and tested it.</p>
+      <a class="brand" href="#">PointKeys</a>
+      <p>Inspired by <a href="https://github.com/archisman-panigrahi/vboard">vboard</a> by mdev588 and Archisman Panigrahi. PointKeys is a separate program and uses none of its code. Until version 0.3.0 it was called vboard-rs.</p>
+      <p><b>AI disclosure:</b> all of the code in PointKeys was written by an AI coding assistant (Claude). I designed and tested it.</p>
     </div>
     <div>
-      <p><a href="https://github.com/dlnkd/vboard-rs">Source code</a> · <a href="https://github.com/dlnkd/vboard-rs/releases">Releases</a> · <a href="https://github.com/dlnkd/vboard-rs/issues">Report a problem</a></p>
+      <p><a href="https://github.com/dlnkd/pointkeys">Source code</a> · <a href="https://github.com/dlnkd/pointkeys/releases">Releases</a> · <a href="https://github.com/dlnkd/pointkeys/issues">Report a problem</a></p>
       <p>Code: MIT License. Word lists: <a href="https://github.com/hermitdave/FrequencyWords">FrequencyWords</a> (CC BY-SA 4.0) and <a href="https://tatoeba.org">Tatoeba</a> (CC BY 2.0 FR). Typeface: Atkinson Hyperlegible (SIL OFL).</p>
     </div>
   </div>
@@ -608,8 +608,8 @@ sudo ./install/install.sh --system --uninstall   <span class="c"># only if you i
     });
     pre.appendChild(b);
   }
-  // Point download links at the newest release's tarball (the HTML has 0.2.7 as a fallback).
-  fetch('https://api.github.com/repos/dlnkd/vboard-rs/releases/latest')
+  // Point download links at the newest release's tarball (the HTML has 0.3.0 as a fallback).
+  fetch('https://api.github.com/repos/dlnkd/pointkeys/releases/latest')
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(rel => {
       const a = rel.assets.find(x => /x86_64-linux\.tar\.gz$/.test(x.name));
@@ -617,7 +617,7 @@ sudo ./install/install.sh --system --uninstall   <span class="c"># only if you i
       const v = rel.tag_name.replace(/^v/, '');
       for (const el of document.querySelectorAll('[data-asset]')) {
         el.href = a.browser_download_url;
-        el.textContent = (el.dataset.label || 'Download vboard-rs %v →').replace('%v', v);
+        el.textContent = (el.dataset.label || 'Download PointKeys %v →').replace('%v', v);
       }
     })
     .catch(() => {});

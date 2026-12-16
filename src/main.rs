@@ -1,4 +1,4 @@
-//! vboard-rs: a small on-screen keyboard for KDE Plasma (Wayland), for mouse and touch.
+//! PointKeys: a small on-screen keyboard for KDE Plasma (Wayland), for mouse and touch.
 
 mod app;
 mod config;
@@ -31,7 +31,7 @@ pub enum Msg {
     Group(u32),
 }
 
-const USAGE: &str = "Usage: vboard-rs [--toggle | --show | --hide | --quit]\n\
+const USAGE: &str = "Usage: pointkeys [--toggle | --show | --hide | --quit]\n\
 With no option, starts the keyboard (or shows it if already running).";
 
 fn main() {
@@ -46,7 +46,7 @@ fn main() {
             // Hidden: draw the keyboard (default settings) to a PNG, e.g. for the README.
             let mut args = std::env::args().skip(2);
             let Some(path) = args.next() else {
-                eprintln!("usage: vboard-rs --render-png FILE [dark|light|system-colors] [typed-word]");
+                eprintln!("usage: pointkeys --render-png FILE [dark|light|system-colors] [typed-word]");
                 std::process::exit(2);
             };
             let theme = args.next().and_then(|t| config::ThemeChoice::parse(&t)).unwrap_or(config::ThemeChoice::Dark);
@@ -58,10 +58,12 @@ fn main() {
             return;
         }
         Some(other) => {
-            eprintln!("vboard-rs: unknown option {other}\n{USAGE}");
+            eprintln!("pointkeys: unknown option {other}\n{USAGE}");
             std::process::exit(2);
         }
     };
+
+    config::move_old_dirs();
 
     if std::env::var_os("WAYLAND_SOCKET").is_some() {
         // Launched by KWin as the input method: take over from any manual
@@ -76,7 +78,7 @@ fn main() {
             Ok(true) => return,
             _ if command == "toggle" || command == "show" => {} // not running: start it
             _ => {
-                eprintln!("vboard-rs is not running");
+                eprintln!("PointKeys is not running");
                 std::process::exit(1);
             }
         }

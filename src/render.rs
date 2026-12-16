@@ -35,7 +35,7 @@ impl Renderer {
     pub fn new() -> Self {
         let font = find_font().and_then(|bytes| Font::from_bytes(bytes, FontSettings::default()).ok());
         if font.is_none() {
-            eprintln!("vboard: no font found; labels will be missing");
+            eprintln!("pointkeys: no font found; labels will be missing");
         }
         Renderer { font, glyphs: HashMap::new() }
     }

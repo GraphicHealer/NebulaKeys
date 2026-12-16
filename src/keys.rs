@@ -25,7 +25,7 @@ impl Keys {
     pub fn new(fake: Option<OrgKdeKwinFakeInput>) -> Self {
         match fake {
             Some(fake) => {
-                fake.authenticate("vboard-rs".into(), "On-screen keyboard: types the keys you click".into());
+                fake.authenticate("PointKeys".into(), "On-screen keyboard: types the keys you click".into());
                 Keys { fake: Some(fake), uinput: Uinput::disabled() }
             }
             None => Keys { fake: None, uinput: Uinput::new() },
