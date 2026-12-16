@@ -23,6 +23,7 @@ pub enum Msg {
     Quit,
     Suggestions(bool),
     FunctionRow(bool),
+    AutoShow(bool),
     Theme(config::ThemeChoice),
     /// The desktop switched between dark (true) and light (false).
     SystemDark(bool),

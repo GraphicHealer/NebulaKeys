@@ -41,6 +41,8 @@ pub struct Config {
     pub opacity: f32,
     pub suggestions: bool,
     pub function_row: bool,
+    /// Show when a text field gets focus, and hide again when it loses it.
+    pub auto_show: bool,
     pub theme: ThemeChoice,
     pub start_visible: bool,
 }
@@ -55,6 +57,7 @@ impl Default for Config {
             opacity: 0.88,
             suggestions: true,
             function_row: false,
+            auto_show: false,
             theme: ThemeChoice::Dark,
             // Shown on first run; after that, it starts as it was left.
             start_visible: true,
@@ -142,6 +145,7 @@ impl Config {
                 "opacity" => config.opacity = value.parse::<f32>().unwrap_or(config.opacity).clamp(0.3, 1.0),
                 "suggestions" => config.suggestions = value == "true",
                 "function_row" => config.function_row = value == "true",
+                "auto_show" => config.auto_show = value == "true",
                 "theme" => config.theme = ThemeChoice::parse(value).unwrap_or(config.theme),
                 "start_visible" => config.start_visible = value == "true",
                 _ => {}
@@ -153,8 +157,8 @@ impl Config {
     pub fn save(&self) {
         let _ = fs::create_dir_all(config_dir());
         let text = format!(
-            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nfunction_row = {}\ntheme = {}\nstart_visible = {}\n",
-            self.x, self.y, self.width, self.height, self.opacity, self.suggestions, self.function_row, self.theme.name(), self.start_visible
+            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nfunction_row = {}\nauto_show = {}\ntheme = {}\nstart_visible = {}\n",
+            self.x, self.y, self.width, self.height, self.opacity, self.suggestions, self.function_row, self.auto_show, self.theme.name(), self.start_visible
         );
         if let Err(err) = write_atomic(&Self::path(), &text) {
             eprintln!("pointkeys: could not save config: {err}");

@@ -85,6 +85,11 @@ impl Sink {
         self.keys.available()
     }
 
+    /// Whether a text field has focus (as far as the input method knows).
+    pub fn in_field(&self) -> bool {
+        self.context.is_some()
+    }
+
     /// A text field got focus.
     pub fn activate(&mut self, context: ZwpInputMethodContextV1) {
         self.context = Some(context);

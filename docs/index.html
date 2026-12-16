@@ -538,6 +538,13 @@ makepkg -si</code></pre>
         </div>
       </details>
       <details>
+        <summary>Can it open by itself when I click a text field?</summary>
+        <div>
+          <p>Yes. In the tray menu, turn on <b>Show when a text field is selected</b>. The keyboard then opens when a text field gets focus and closes when you leave it. If you opened it yourself, it stays open.</p>
+          <p>This works when PointKeys is KWin's virtual keyboard, in apps that support Wayland text input: most KDE, Qt and GTK apps, and Firefox. X11 apps don't tell KWin about their text fields.</p>
+        </div>
+      </details>
+      <details>
         <summary>Why isn't it on the lock screen or the login screen?</summary>
         <div>
           <p>The lock screen hides other programs' panels, and the login screen runs as a different user with its own settings. PointKeys is installed for your user, so it can't appear on either one.</p>

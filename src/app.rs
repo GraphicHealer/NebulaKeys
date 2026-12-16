@@ -70,6 +70,9 @@ const REPEAT_DELAY: Duration = Duration::from_millis(400);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(100);
 /// Holding a modifier this long arms it (or locks it, or turns it off).
 const LONG_PRESS: Duration = Duration::from_millis(500);
+/// How long the keyboard waits after a text field loses focus before an
+/// auto-hide, so moving to the next field doesn't make it flicker.
+const AUTO_HIDE_DELAY: Duration = Duration::from_millis(300);
 const MIN_W: u32 = 420;
 const MIN_H: u32 = 170;
 /// Upper bound for a saved size, before any output is known to fit it to.
@@ -140,6 +143,10 @@ pub struct App {
     repeat: Option<RegistrationToken>,
     /// A modifier being held: released before `LONG_PRESS` it's a click.
     hold: Option<(RegistrationToken, usize, usize)>,
+    /// Shown because a text field got focus (auto-show), not by the user.
+    auto_shown: bool,
+    /// A pending auto-hide, after the text field lost focus.
+    auto_hide: Option<RegistrationToken>,
 
     keymap: Option<SystemKeymap>,
     group: u32,
@@ -216,11 +223,13 @@ impl Dispatch2<ZwpInputMethodV1, App> for ImData {
                 app.sink.activate(id);
                 app.typing.sensitive = false;
                 app.end_word(false);
+                app.field_focused();
             }
             zwp_input_method_v1::Event::Deactivate { context } => {
                 let was_active = app.sink.deactivate(&context);
                 if was_active {
                     app.end_word(false);
+                    app.field_unfocused();
                 }
             }
             _ => {}
@@ -288,8 +297,8 @@ pub fn run(mode: Mode) -> bool {
     };
     let shm = Shm::bind(&globals, &qh).expect("wl_shm");
     let cursor_shapes = CursorShapeManager::bind(&globals, &qh).ok();
+    let input_method = if keyboard { globals.bind::<ZwpInputMethodV1, App, ImData>(&qh, 1..=1, ImData).ok() } else { None };
     if keyboard {
-        let input_method = globals.bind::<ZwpInputMethodV1, App, ImData>(&qh, 1..=1, ImData).ok();
         eprintln!(
             "pointkeys: input method {}",
             if input_method.is_some() { "available (launched by KWin)" } else { "not available; sending all text as key presses" }
@@ -346,7 +355,7 @@ pub fn run(mode: Mode) -> bool {
         eprintln!("pointkeys: no words.txt found; suggestions disabled");
     }
     let tray = if keyboard {
-        tray::spawn(tx, config.start_visible, config.suggestions, config.function_row, config.theme)
+        tray::spawn(tx, &config, input_method.is_some())
     } else {
         None
     };
@@ -391,6 +400,8 @@ pub fn run(mode: Mode) -> bool {
         drag: None,
         repeat: None,
         hold: None,
+        auto_shown: false,
+        auto_hide: None,
         keymap: None,
         group: 0,
         sink: Sink::new(if keyboard { Keys::new(fake_input) } else { Keys::disabled() }),
@@ -510,6 +521,16 @@ impl App {
                 self.system_colors = palette;
                 self.dirty = true;
             }
+            Msg::AutoShow(on) => {
+                self.config.auto_show = on;
+                self.config_dirty = true;
+                if !on {
+                    // Keep the keyboard where it is; it's the user's now.
+                    self.auto_shown = false;
+                    self.cancel_auto_hide();
+                }
+                self.update_tray();
+            }
             Msg::FunctionRow(on) => {
                 self.config.function_row = on;
                 self.config_dirty = true;
@@ -583,6 +604,8 @@ impl App {
     }
 
     fn hide(&mut self) {
+        self.auto_shown = false;
+        self.cancel_auto_hide();
         if self.layer.is_none() {
             return;
         }
@@ -602,10 +625,53 @@ impl App {
         self.update_tray();
     }
 
+    /// A text field got focus. With auto-show on, show the keyboard if it's hidden.
+    /// A field that loses focus and another that gains it right after (moving
+    /// between fields, or inside Kickoff) cancel the pending hide.
+    fn field_focused(&mut self) {
+        if !self.config.auto_show {
+            return;
+        }
+        self.cancel_auto_hide();
+        if self.layer.is_none() {
+            // Auto-show doesn't change whether the keyboard shows at login.
+            let start_visible = self.config.start_visible;
+            self.show();
+            self.config.start_visible = start_visible;
+            self.auto_shown = true;
+        }
+    }
+
+    /// A text field lost focus: hide the keyboard soon, if auto-show opened it.
+    fn field_unfocused(&mut self) {
+        if !self.auto_shown || self.auto_hide.is_some() {
+            return;
+        }
+        let timer = Timer::from_duration(AUTO_HIDE_DELAY);
+        self.auto_hide = self
+            .loop_handle
+            .insert_source(timer, |_, _, app: &mut App| {
+                app.auto_hide = None;
+                if app.auto_shown && !app.sink.in_field() {
+                    let start_visible = app.config.start_visible;
+                    app.hide();
+                    app.config.start_visible = start_visible;
+                }
+                TimeoutAction::Drop
+            })
+            .ok();
+    }
+
+    fn cancel_auto_hide(&mut self) {
+        if let Some(token) = self.auto_hide.take() {
+            self.loop_handle.remove(token);
+        }
+    }
+
     fn update_tray(&self) {
         if let Some(tray) = &self.tray {
-            let (visible, suggestions, function_row, theme) =
-                (self.layer.is_some(), self.config.suggestions, self.config.function_row, self.config.theme);
+            let (visible, suggestions, function_row, auto_show, theme) =
+                (self.layer.is_some(), self.config.suggestions, self.config.function_row, self.config.auto_show, self.config.theme);
             // ksni's blocking update() waits for the D-Bus round-trip; don't
             // stall the Wayland event loop on it.
             let tray = tray.clone();
@@ -614,6 +680,7 @@ impl App {
                     t.visible = visible;
                     t.suggestions = suggestions;
                     t.function_row = function_row;
+                    t.auto_show = auto_show;
                     t.theme = theme;
                 });
             });

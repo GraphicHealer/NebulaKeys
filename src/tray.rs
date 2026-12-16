@@ -3,13 +3,16 @@
 use ksni::blocking::{Handle, TrayMethods};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
-use crate::config::ThemeChoice;
+use crate::config::{Config, ThemeChoice};
 use crate::Msg;
 
 pub struct Tray {
     pub visible: bool,
     pub suggestions: bool,
     pub function_row: bool,
+    pub auto_show: bool,
+    /// Whether KWin runs us as its virtual keyboard: auto-show needs that.
+    pub input_method: bool,
     pub theme: ThemeChoice,
     tx: Sender<Msg>,
 }
@@ -56,6 +59,16 @@ impl ksni::Tray for Tray {
                 ..Default::default()
             }
             .into(),
+            CheckmarkItem {
+                label: "Show when a text field is selected".into(),
+                checked: self.auto_show && self.input_method,
+                enabled: self.input_method,
+                activate: Box::new(|tray: &mut Self| {
+                    let _ = tray.tx.send(Msg::AutoShow(!tray.auto_show));
+                }),
+                ..Default::default()
+            }
+            .into(),
             SubMenu {
                 label: "Theme".into(),
                 submenu: vec![RadioGroup {
@@ -93,10 +106,18 @@ impl ksni::Tray for Tray {
     }
 }
 
-pub fn spawn(tx: Sender<Msg>, visible: bool, suggestions: bool, function_row: bool, theme: ThemeChoice) -> Option<Handle<Tray>> {
+pub fn spawn(tx: Sender<Msg>, config: &Config, input_method: bool) -> Option<Handle<Tray>> {
     // KWin starts us before kded6 owns the StatusNotifierWatcher at login;
     // wait for it to appear instead of giving up on the icon.
-    let tray = Tray { visible, suggestions, function_row, theme, tx };
+    let tray = Tray {
+        visible: config.start_visible,
+        suggestions: config.suggestions,
+        function_row: config.function_row,
+        auto_show: config.auto_show,
+        input_method,
+        theme: config.theme,
+        tx,
+    };
     match tray.assume_sni_available(true).spawn() {
         Ok(handle) => Some(handle),
         Err(err) => {
