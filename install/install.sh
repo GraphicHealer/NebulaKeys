@@ -72,9 +72,37 @@ if $system; then
 fi
 
 bin_dest="$HOME/.local/bin/pointkeys"
-data_dir="$HOME/.local/share/pointkeys"
+# The same folder PointKeys itself reads its word lists from.
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/pointkeys"
 desktop="$HOME/.local/share/applications/pointkeys.desktop"
 autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/pointkeys.desktop"
+
+# Find or build the binary, and make sure it runs here, before changing
+# anything: a binary that can't start (built against a newer glibc than this
+# system has) must not take KWin's keyboard slot or replace a working install.
+if ! $uninstall; then
+    # A release tarball ships a prebuilt binary next to install/; a checkout builds one.
+    if [[ -x "$here/pointkeys" ]]; then
+        bin="$here/pointkeys"
+    else
+        (cd "$here" && cargo build --release)
+        bin="$here/target/release/pointkeys"
+    fi
+    if ! err="$("$bin" --help 2>&1 >/dev/null)"; then
+        echo "install: $bin does not run on this system:" >&2
+        echo "${err:-(no error message)}" >&2
+        echo "Nothing was changed." >&2
+        if [[ "$err" == *"cannot open shared object file"* ]]; then
+            # A library it needs isn't installed (libxkbcommon, normally there with Plasma).
+            lib="$(sed -n 's/.*: \([^:]*\): cannot open shared object file.*/\1/p' <<< "$err" | head -1)"
+            echo "Install ${lib:-the missing library} with your package manager, then run this again." >&2
+        else
+            echo "Build PointKeys from source instead:" >&2
+            echo "  https://github.com/dlnkd/pointkeys#from-source" >&2
+        fi
+        exit 1
+    fi
+fi
 
 # Remove an install from before the rename (vboard-rs, until 0.3.0). PointKeys
 # moves its settings and learned words over when it starts.
@@ -119,13 +147,6 @@ if $uninstall; then
     exit 0
 fi
 
-# A release tarball ships a prebuilt binary next to install/; a checkout builds one.
-if [[ -x "$here/pointkeys" ]]; then
-    bin="$here/pointkeys"
-else
-    (cd "$here" && cargo build --release)
-    bin="$here/target/release/pointkeys"
-fi
 install -Dm 0755 "$bin" "$bin_dest"
 install -Dm 0644 "$here/data/words.txt" "$data_dir/words.txt"
 install -Dm 0644 "$here/data/next.txt" "$data_dir/next.txt"
