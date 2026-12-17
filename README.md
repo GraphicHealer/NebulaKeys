@@ -25,7 +25,7 @@ PointKeys was called **vboard-rs** until version 0.3.0. If you installed it unde
 - **Made for one pointer.** One pointer never needs two copies of a key, so there is no right Ctrl or right Super, and the space bar is wide. ↑ is directly above ↓, with right Shift next to it. The resize grip is in the bottom-right corner and × is in the top-right corner.
 - **Word suggestions,** ranked by how common the word is and by what you type. A suggestion keeps its place while you keep typing, so it doesn't move away from the pointer.
 - **Next-word suggestions.** After a word and a space, it shows words that often come next, such as "to", "many" and "much" after "how". It also learns which words you type after which. If none of them is the word you want, start typing it: completions that often follow the previous word come first.
-- Only dictionary words are learned, and nothing is learned in password fields (this needs PointKeys to be KWin's virtual keyboard, so it can see the field type).
+- Only dictionary words are learned, and nothing is learned in password fields (this needs PointKeys to be KWin's virtual keyboard, so it can see the field type). With **Word suggestions** off, nothing is learned at all. To keep suggestions but stop learning, turn off **Learn from my typing** in the tray menu. **Forget learned words** clears what it has learned.
 - **Themes:** dark, light, and **Match system theme**, which uses your KDE color scheme and changes with it.
 - **A tray icon** (show or hide, settings, About). You can also bind `--toggle`, `--show`, `--hide` and `--quit` to keyboard shortcuts.
 
@@ -70,9 +70,9 @@ Choose another under **Theme** in the tray menu. **Match system theme** uses you
 
 **On a touch screen,** a tap works like a left-click, a long press like a long press, and dragging with a finger like dragging with the left button. There is no right-click, so arm Shift (long-press it) to type a shifted character. One finger is followed at a time.
 
-Settings are saved in `~/.config/pointkeys/config`: position, size, opacity, suggestions, function row, showing when a text field is selected, theme, and whether the keyboard was showing. If it was showing when you logged out, it shows again at login. It always shows the first time it runs.
+Settings are saved in `~/.config/pointkeys/config`: position, size, opacity, suggestions, learning, function row, showing when a text field is selected, theme, and whether the keyboard was showing. If it was showing when you logged out, it shows again at login. It always shows the first time it runs.
 
-What it learns is saved in `~/.local/share/pointkeys`: words you type in `learned.txt`, and pairs of words in `learned_next.txt`.
+What it learns is saved in `~/.local/share/pointkeys` (or `$XDG_DATA_HOME/pointkeys`): words you type in `learned.txt`, and pairs of words in `learned_next.txt`.
 
 If a monitor change leaves the keyboard off the screen, it moves back onto the screen, and gets smaller if needed.
 

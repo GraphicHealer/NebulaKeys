@@ -112,6 +112,30 @@ impl Typing {
         out
     }
 
+    /// Turn off modifiers whose key is no longer on the keyboard (AltGr after
+    /// a switch to a layout without it): nothing could turn them off again.
+    pub fn drop_mods(&mut self, present: impl Fn(u16) -> bool) {
+        self.mods.retain(present);
+    }
+
+    /// The text field changed under us (focus moved, the app reset its
+    /// content): forget the word, and a dead key waiting for its letter,
+    /// which the app never saw. Learns nothing.
+    pub fn field_reset(&mut self, keymap: Option<&mut SystemKeymap>) -> Vec<Output> {
+        if let Some(km) = keymap {
+            km.reset_compose();
+        }
+        self.end_word(false)
+    }
+
+    /// Drop learning held back for undo (see `Undo`), so it can't come back
+    /// after the learned words are cleared.
+    pub fn forget_pending_learning(&mut self) {
+        if let Some(undo) = self.restorable.as_mut() {
+            undo.learn.clear();
+        }
+    }
+
     /// A long press (or right click) on a modifier: off -> one key -> locked -> off.
     pub fn long_press(&mut self, code: u16) {
         self.mods.cycle(code);
@@ -200,20 +224,19 @@ impl Typing {
                 return out;
             }
             Kind::Special(_) => {
-                out.push(Output::Key { code: key.code, held: self.mods.active() });
-                if key.code == layout::KEY_BACKSPACE && !self.command_active() {
-                    match keymap {
-                        Some(km) if km.compose_pending() => km.reset_compose(),
-                        _ => {
-                            if self.word.pop().is_none() {
-                                // The space after the previous word is gone.
-                                self.previous = None;
-                            }
-                        }
-                    }
+                let backspace = key.code == layout::KEY_BACKSPACE && !self.command_active();
+                if backspace && let Some(km) = keymap && km.compose_pending() {
+                    // The accent is pending locally. The app has nothing to delete.
+                    km.reset_compose();
                 } else {
-                    let learn = matches!(key.code, layout::KEY_ENTER | layout::KEY_TAB);
-                    out.extend(self.end_word(learn));
+                    out.push(Output::Key { code: key.code, held: self.mods.active() });
+                    if !backspace {
+                        let learn = matches!(key.code, layout::KEY_ENTER | layout::KEY_TAB);
+                        out.extend(self.end_word(learn));
+                    } else if self.word.pop().is_none() {
+                        // The space after the previous word is gone.
+                        self.previous = None;
+                    }
                 }
             }
             Kind::Space | Kind::Char => match keymap {
@@ -538,6 +561,39 @@ mod tests {
         // The pending accent is dropped, not a letter of the word.
         assert_eq!(t.typing.word(), "ê");
         assert_eq!(t.type_keys(&[KEY_E]), "e");
+    }
+
+    #[test]
+    fn backspace_cancelling_a_dead_key_sends_nothing_to_the_app() {
+        let mut t = Test::new("de");
+        assert_eq!(t.click(KEY_E), [text("e")]);
+        assert!(t.click(KEY_GRAVE).is_empty());
+        assert!(t.km.compose_pending());
+        assert!(t.click(KEY_BACKSPACE).is_empty());
+        assert!(!t.km.compose_pending());
+        assert_eq!(t.typing.word(), "e");
+        // The next Backspace really does delete the letter.
+        assert_eq!(t.click(KEY_BACKSPACE), [Output::Key { code: KEY_BACKSPACE, held: vec![] }]);
+        assert_eq!(t.typing.word(), "");
+    }
+
+    #[test]
+    fn a_field_reset_cancels_a_pending_dead_key() {
+        let mut t = Test::new("de");
+        assert!(t.click(KEY_GRAVE).is_empty());
+        assert!(t.km.compose_pending());
+        t.typing.field_reset(Some(&mut t.km));
+        assert!(!t.km.compose_pending());
+        assert_eq!(t.click(KEY_E), [text("e")]);
+    }
+
+    #[test]
+    fn drop_mods_turns_off_a_vanished_modifier() {
+        let mut t = Test::new("de");
+        t.typing.long_press(MOD_ALT_R);
+        t.typing.long_press(MOD_ALT_R); // AltGr locked
+        t.typing.drop_mods(|code| code != MOD_ALT_R);
+        assert!(!t.typing.mods().is_active(MOD_ALT_R));
     }
 
     #[test]

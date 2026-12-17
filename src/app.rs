@@ -166,6 +166,8 @@ pub struct App {
     hold: Option<(RegistrationToken, usize, usize)>,
     /// Shown because a text field got focus (auto-show), not by the user.
     auto_shown: bool,
+    /// Hidden because the tray menu opened; shown again after a menu choice.
+    hidden_for_menu: bool,
     /// A pending auto-hide, after the text field lost focus.
     auto_hide: Option<RegistrationToken>,
     /// A pending auto-show, after a text field got focus.
@@ -251,13 +253,13 @@ impl Dispatch2<ZwpInputMethodV1, App> for ImData {
             zwp_input_method_v1::Event::Activate { id } => {
                 app.sink.activate(id);
                 app.typing.sensitive = false;
-                app.end_word(false);
+                app.reset_field();
                 app.field_focused();
             }
             zwp_input_method_v1::Event::Deactivate { context } => {
                 let was_active = app.sink.deactivate(&context);
                 if was_active {
-                    app.end_word(false);
+                    app.reset_field();
                     app.field_unfocused();
                 }
             }
@@ -283,8 +285,15 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
         _: &QueueHandle<App>,
     ) {
         match app.sink.context_event(ctx, event) {
-            Notice::WordReset => app.end_word(false),
+            Notice::WordReset => app.reset_field(),
             Notice::Sensitive(sensitive) => app.typing.sensitive = sensitive,
+            // A dead key waits for the next letter. The app never saw it, so
+            // once the cursor is somewhere else the accent no longer belongs.
+            Notice::MovedElsewhere => {
+                if let Some(km) = app.keymap.as_mut() {
+                    km.reset_compose();
+                }
+            }
             Notice::Nothing => {}
         }
     }
@@ -439,6 +448,7 @@ pub fn run(mode: Mode) -> bool {
         repeat: None,
         hold: None,
         auto_shown: false,
+        hidden_for_menu: false,
         auto_hide: None,
         auto_show_pending: None,
         keymap: None,
@@ -529,6 +539,24 @@ fn render_to_file(app: &mut App, event_loop: &mut EventLoop<App>, path: &str, wo
 
 impl App {
     fn handle_msg(&mut self, msg: Msg) {
+        // A setting chosen in the tray menu brings back a keyboard the menu
+        // hid. Show, Hide and Quit decide for themselves.
+        let menu_choice = matches!(
+            msg,
+            Msg::Suggestions(_) | Msg::Learning(_) | Msg::FunctionRow(_) | Msg::AutoShow(_) | Msg::Theme(_)
+        );
+        let restore = if menu_choice || matches!(msg, Msg::Toggle | Msg::Show | Msg::Hide | Msg::Quit) {
+            std::mem::take(&mut self.hidden_for_menu) && menu_choice
+        } else {
+            false
+        };
+        self.dispatch(msg);
+        if restore {
+            self.show();
+        }
+    }
+
+    fn dispatch(&mut self, msg: Msg) {
         match msg {
             Msg::Toggle => {
                 if self.layer.is_some() {
@@ -545,6 +573,16 @@ impl App {
                 self.config_dirty = true;
                 self.update_suggestions();
                 self.update_tray();
+            }
+            Msg::Learning(on) => {
+                self.config.learning = on;
+                self.config_dirty = true;
+                self.update_tray();
+            }
+            Msg::ForgetLearned => {
+                self.typing.forget_pending_learning();
+                self.predictor.forget();
+                self.update_suggestions();
             }
             Msg::Theme(theme) => {
                 self.config.theme = theme;
@@ -582,6 +620,16 @@ impl App {
                 self.dirty = true;
                 self.update_tray();
             }
+            Msg::HideForMenu => {
+                if self.layer.is_some() && !self.locked() {
+                    // Hiding for the menu doesn't change whether it shows at login.
+                    let start_visible = self.config.start_visible;
+                    // Before hide(), so the tray update it sends carries the flag.
+                    self.hidden_for_menu = true;
+                    self.hide();
+                    self.config.start_visible = start_visible;
+                }
+            }
             Msg::Group(group) => {
                 self.group = group;
                 if let Some(km) = self.keymap.as_mut() {
@@ -606,6 +654,10 @@ impl App {
             self.stop_repeat();
             self.dirty = true;
         }
+        // A modifier whose key just disappeared would stay held with no way
+        // to turn it off (AltGr locked on German, then a switch to US).
+        let rows = &self.rows;
+        self.typing.drop_mods(|code| rows.iter().flatten().any(|k| k.code == code));
     }
 
     /// The surface the keyboard is drawn on: the floating layer surface, or
@@ -852,15 +904,24 @@ impl App {
 
     fn update_tray(&self) {
         if let Some(tray) = &self.tray {
-            let (visible, suggestions, function_row, auto_show, theme) =
-                (self.layer.is_some(), self.config.suggestions, self.config.function_row, self.config.auto_show, self.config.theme);
+            let (visible, hidden_for_menu, suggestions, learning, function_row, auto_show, theme) = (
+                self.layer.is_some(),
+                self.hidden_for_menu,
+                self.config.suggestions,
+                self.config.learning,
+                self.config.function_row,
+                self.config.auto_show,
+                self.config.theme,
+            );
             // ksni's blocking update() waits for the D-Bus round-trip; don't
             // stall the Wayland event loop on it.
             let tray = tray.clone();
             std::thread::spawn(move || {
                 tray.update(move |t| {
                     t.visible = visible;
+                    t.hidden_for_menu = hidden_for_menu;
                     t.suggestions = suggestions;
+                    t.learning = learning;
                     t.function_row = function_row;
                     t.auto_show = auto_show;
                     t.theme = theme;
@@ -869,9 +930,16 @@ impl App {
         }
     }
 
-    fn end_word(&mut self, learn: bool) {
-        let out = self.typing.end_word(learn);
+    /// The focused field changed under us: drop the word and any pending dead key.
+    fn reset_field(&mut self) {
+        let out = self.typing.field_reset(self.keymap.as_mut());
         self.send(out);
+    }
+
+    /// Learning is on only while suggestions are: an empty strip shouldn't
+    /// keep recording what you type.
+    fn learning(&self) -> bool {
+        self.config.suggestions && self.config.learning
     }
 
     /// Send what a click typed, then refresh the suggestions.
@@ -879,12 +947,16 @@ impl App {
         for output in outputs {
             match output {
                 Output::Learn(word) => {
-                    self.predictor.learn(&word);
-                    self.schedule_learned_save();
+                    if self.learning() {
+                        self.predictor.learn(&word);
+                        self.schedule_learned_save();
+                    }
                 }
                 Output::LearnPair(previous, word) => {
-                    self.predictor.learn_pair(&previous, &word);
-                    self.schedule_learned_save();
+                    if self.learning() {
+                        self.predictor.learn_pair(&previous, &word);
+                        self.schedule_learned_save();
+                    }
                 }
                 output => self.sink.send(output, self.keymap.as_mut()),
             }

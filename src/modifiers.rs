@@ -42,6 +42,12 @@ impl Modifiers {
         self.locked.contains(&code)
     }
 
+    /// Turn off every modifier that `keep` rejects, e.g. one whose key is gone.
+    pub fn retain(&mut self, keep: impl Fn(u16) -> bool) {
+        self.one_shot.retain(|&m| keep(m));
+        self.locked.retain(|&m| keep(m));
+    }
+
     /// After a key press: one-shot modifiers end, locked ones stay.
     pub fn clear_one_shot(&mut self) {
         self.one_shot.clear();
@@ -88,6 +94,16 @@ mod tests {
         m.release(SHIFT);
         m.release(CTRL);
         assert!(m.active().is_empty());
+    }
+
+    #[test]
+    fn retain_drops_rejected_modifiers() {
+        let mut m = Modifiers::default();
+        m.cycle(SHIFT);
+        m.cycle(CTRL);
+        m.cycle(CTRL);
+        m.retain(|code| code != CTRL);
+        assert_eq!(m.active(), vec![SHIFT]);
     }
 
     #[test]

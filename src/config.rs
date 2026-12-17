@@ -40,6 +40,8 @@ pub struct Config {
     pub height: u32,
     pub opacity: f32,
     pub suggestions: bool,
+    /// Learn from typing to rank suggestions (only while suggestions are on).
+    pub learning: bool,
     pub function_row: bool,
     /// Show when a text field gets focus, and hide again when it loses it.
     pub auto_show: bool,
@@ -56,6 +58,7 @@ impl Default for Config {
             height: 343,
             opacity: 0.88,
             suggestions: true,
+            learning: true,
             function_row: false,
             auto_show: false,
             theme: ThemeChoice::Dark,
@@ -144,6 +147,7 @@ impl Config {
                 "height" => config.height = value.parse().unwrap_or(config.height),
                 "opacity" => config.opacity = value.parse::<f32>().unwrap_or(config.opacity).clamp(0.3, 1.0),
                 "suggestions" => config.suggestions = value == "true",
+                "learning" => config.learning = value == "true",
                 "function_row" => config.function_row = value == "true",
                 "auto_show" => config.auto_show = value == "true",
                 "theme" => config.theme = ThemeChoice::parse(value).unwrap_or(config.theme),
@@ -157,8 +161,8 @@ impl Config {
     pub fn save(&self) {
         let _ = fs::create_dir_all(config_dir());
         let text = format!(
-            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nfunction_row = {}\nauto_show = {}\ntheme = {}\nstart_visible = {}\n",
-            self.x, self.y, self.width, self.height, self.opacity, self.suggestions, self.function_row, self.auto_show, self.theme.name(), self.start_visible
+            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\ntheme = {}\nstart_visible = {}\n",
+            self.x, self.y, self.width, self.height, self.opacity, self.suggestions, self.learning, self.function_row, self.auto_show, self.theme.name(), self.start_visible
         );
         if let Err(err) = write_atomic(&Self::path(), &text) {
             eprintln!("pointkeys: could not save config: {err}");

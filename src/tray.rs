@@ -8,7 +8,10 @@ use crate::Msg;
 
 pub struct Tray {
     pub visible: bool,
+    /// The keyboard was hidden only because this menu opened.
+    pub hidden_for_menu: bool,
     pub suggestions: bool,
+    pub learning: bool,
     pub function_row: bool,
     pub auto_show: bool,
     /// Whether KWin runs us as its virtual keyboard: auto-show needs that.
@@ -26,6 +29,18 @@ impl ksni::Tray for Tray {
     }
     fn icon_name(&self) -> String {
         "input-keyboard-virtual".into()
+    }
+    /// The keyboard sits on the overlay layer, above Kickoff and fullscreen
+    /// windows, which also puts it over this menu: hide it while the menu is
+    /// open. ksni gets no word when the menu closes, so the app shows it
+    /// again after a menu choice; a dismissed menu leaves it hidden.
+    fn menu_about_to_show(&mut self) {
+        if self.visible {
+            // Set here, so the menu ksni sends next already says "Show".
+            self.visible = false;
+            self.hidden_for_menu = true;
+            let _ = self.tx.send(Msg::HideForMenu);
+        }
     }
     fn activate(&mut self, _x: i32, _y: i32) {
         let _ = self.tx.send(Msg::Toggle);
@@ -47,6 +62,24 @@ impl ksni::Tray for Tray {
                 activate: Box::new(|tray: &mut Self| {
                     let _ = tray.tx.send(Msg::Suggestions(!tray.suggestions));
                 }),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: "Learn from my typing".into(),
+                // Hidden suggestions learn nothing, so show it unticked.
+                checked: self.learning && self.suggestions,
+                enabled: self.suggestions,
+                activate: Box::new(|tray: &mut Self| {
+                    let _ = tray.tx.send(Msg::Learning(!tray.learning));
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "Forget learned words…".into(),
+                icon_name: "edit-clear-history".into(),
+                activate: Box::new(|tray: &mut Self| confirm_forget(&tray.tx, tray.visible || tray.hidden_for_menu)),
                 ..Default::default()
             }
             .into(),
@@ -89,7 +122,7 @@ impl ksni::Tray for Tray {
             StandardItem {
                 label: "About".into(),
                 icon_name: "help-about".into(),
-                activate: Box::new(|tray: &mut Self| show_about(&tray.tx, tray.visible)),
+                activate: Box::new(|tray: &mut Self| show_about(&tray.tx, tray.visible || tray.hidden_for_menu)),
                 ..Default::default()
             }
             .into(),
@@ -111,7 +144,9 @@ pub fn spawn(tx: Sender<Msg>, config: &Config, input_method: bool) -> Option<Han
     // wait for it to appear instead of giving up on the icon.
     let tray = Tray {
         visible: config.start_visible,
+        hidden_for_menu: false,
         suggestions: config.suggestions,
+        learning: config.learning,
         function_row: config.function_row,
         auto_show: config.auto_show,
         input_method,
@@ -153,6 +188,30 @@ const ABOUT_TEXT: &str = concat!(
 /// Its message box doesn't open links, so the website gets its own button.
 /// The keyboard sits on the overlay layer, above every window, so it steps
 /// aside while the dialog is open.
+/// Ask before clearing learned words: a stray click in the menu shouldn't
+/// throw away months of typing. Without kdialog, nothing is cleared.
+fn confirm_forget(tx: &Sender<Msg>, keyboard_visible: bool) {
+    let child = std::process::Command::new("kdialog")
+        .args(["--title", "PointKeys", "--icon", "input-keyboard-virtual"])
+        .args(["--yes-label", "Forget", "--no-label", "Cancel", "--warningyesno"])
+        .arg("Forget the words and word pairs PointKeys has learned from your typing?\n\nSuggestions go back to the built-in dictionary.")
+        .spawn();
+    let Ok(mut child) = child else { return };
+    // The keyboard sits above other windows; get it out of the dialog's way.
+    if keyboard_visible {
+        let _ = tx.send(Msg::Hide);
+    }
+    let tx = tx.clone();
+    std::thread::spawn(move || {
+        if child.wait().is_ok_and(|status| status.success()) {
+            let _ = tx.send(Msg::ForgetLearned);
+        }
+        if keyboard_visible {
+            let _ = tx.send(Msg::Show);
+        }
+    });
+}
+
 fn show_about(tx: &Sender<Msg>, keyboard_visible: bool) {
     let child = std::process::Command::new("kdialog")
         .args(["--title", "About PointKeys", "--icon", "input-keyboard-virtual"])

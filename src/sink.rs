@@ -21,6 +21,9 @@ pub enum Notice {
     WordReset,
     /// The field is (or isn't) a password or other sensitive field.
     Sensitive(bool),
+    /// The text or cursor changed, and not because of what we sent: the user
+    /// clicked elsewhere in the field, or the app changed it.
+    MovedElsewhere,
 }
 
 /// Whether a focused client still accepts input-method text.
@@ -37,6 +40,9 @@ struct Focus {
     /// Byte offset of the cursor in `text`.
     cursor: usize,
     use_keys: bool,
+    /// We sent something since the last surrounding text, so the next one
+    /// may be the app reporting it.
+    sent: bool,
 }
 
 impl Focus {
@@ -51,13 +57,18 @@ impl Focus {
         self.content = Some((hint, purpose));
     }
 
-    fn surrounding_text(&mut self, text: String, cursor: u32) {
+    /// Returns whether the text or cursor changed without our doing.
+    fn surrounding_text(&mut self, text: String, cursor: u32) -> bool {
         if self.text.as_ref().is_some_and(|t| *t != text) {
             // The text changed, so a text field has focus again.
             self.use_keys = false;
         }
+        let changed = self.text.as_ref().is_some_and(|t| *t != text || self.cursor != cursor as usize);
+        let elsewhere = changed && !self.sent;
+        self.sent = false;
         self.cursor = cursor as usize;
         self.text = Some(text);
+        elsewhere
     }
 
     /// Whether the client reported `s` right before the cursor. A client that
@@ -124,7 +135,11 @@ impl Sink {
                 self.focus.reset();
                 return Notice::WordReset;
             }
-            zwp_input_method_context_v1::Event::SurroundingText { text, cursor, .. } => self.focus.surrounding_text(text, cursor),
+            zwp_input_method_context_v1::Event::SurroundingText { text, cursor, .. } => {
+                if self.focus.surrounding_text(text, cursor) {
+                    return Notice::MovedElsewhere;
+                }
+            }
             _ => {}
         }
         Notice::Nothing
@@ -132,6 +147,9 @@ impl Sink {
 
     /// Send `output`. `Output::Learn` and `Output::LearnPair` are not for the sink and are ignored.
     pub fn send(&mut self, output: Output, keymap: Option<&mut SystemKeymap>) {
+        if !matches!(output, Output::Learn(_) | Output::LearnPair(..)) {
+            self.focus.sent = true;
+        }
         match output {
             Output::Text(text) => self.type_text(&text, keymap),
             Output::Key { code, held } => self.keys.tap(code, &held),
@@ -234,6 +252,17 @@ mod tests {
         // A cursor past the end, or inside a character, is ignored.
         f.surrounding_text("é".into(), 1);
         assert!(!f.before_cursor_ends_with(" "));
+    }
+
+    #[test]
+    fn only_changes_we_did_not_send_count_as_moved_elsewhere() {
+        let mut f = Focus::default();
+        assert!(!f.surrounding_text("ab".into(), 2)); // first report
+        assert!(!f.surrounding_text("ab".into(), 2)); // unchanged
+        f.sent = true;
+        assert!(!f.surrounding_text("abc".into(), 3)); // the app echoing our commit
+        assert!(f.surrounding_text("abc".into(), 0)); // a click moved the cursor
+        assert!(f.surrounding_text("xabc".into(), 1)); // the app edited the text
     }
 
     #[test]

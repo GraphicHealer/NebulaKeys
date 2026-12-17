@@ -22,6 +22,10 @@ pub enum Msg {
     Hide,
     Quit,
     Suggestions(bool),
+    /// Record typed words and pairs to rank suggestions.
+    Learning(bool),
+    /// Clear learned words and pairs, in memory and on disk.
+    ForgetLearned,
     FunctionRow(bool),
     AutoShow(bool),
     /// The screen was locked (true) or unlocked (false).
@@ -32,6 +36,8 @@ pub enum Msg {
     /// The desktop's KDE colour scheme changed (None: not available).
     SystemColors(Option<theme::Palette>),
     Group(u32),
+    /// The tray menu is opening: get out of its way.
+    HideForMenu,
 }
 
 const USAGE: &str = "Usage: pointkeys [--toggle | --show | --hide | --quit]\n\

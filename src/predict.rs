@@ -219,6 +219,15 @@ impl Predictor {
         }
     }
 
+    /// Forget every learned word and pair, and write the empty lists now, so
+    /// nothing learned survives on disk or in a later save.
+    pub fn forget(&mut self) {
+        self.learned.clear();
+        self.learned_next.clear();
+        self.dirty = true;
+        self.save();
+    }
+
     pub fn save(&mut self) {
         if !self.dirty {
             return;
