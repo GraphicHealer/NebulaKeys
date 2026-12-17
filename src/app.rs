@@ -59,7 +59,7 @@ use crate::layout::{self, Key, Kind, Rect, Target, SUGGESTION_SLOTS};
 use crate::predict::{self, Predictor};
 use crate::render::{rgba_to_argb, Renderer, Rgba};
 use crate::theme::{Palette, DARK, LIGHT};
-use crate::sink::{Notice, Sink};
+use crate::sink::{Notice, Sent, Sink};
 use crate::typing::{Output, Typing};
 use crate::keys::Keys;
 use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
@@ -952,7 +952,15 @@ impl App {
                         self.schedule_learned_save();
                     }
                 }
-                output => self.sink.send(output, self.keymap.as_mut()),
+                output => {
+                    if self.sink.send(output, self.keymap.as_mut()) == Sent::Cancelled {
+                        // The cursor moved off the word the suggestion was
+                        // for: start afresh where it is now.
+                        let out = self.typing.field_reset(self.keymap.as_mut());
+                        self.send(out);
+                        return;
+                    }
+                }
             }
         }
         self.update_suggestions();

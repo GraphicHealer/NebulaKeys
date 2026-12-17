@@ -32,17 +32,39 @@ pub enum Notice {
 /// active: a reset, then a new content type (Kickoff after Tab, or a hover
 /// over its categories). Such a client drops commits without a word, so keys,
 /// which follow focus like a real keyboard, are typed until its text changes.
+/// See `Focus::replace_plan`.
+#[derive(Debug, PartialEq, Eq)]
+enum Replace {
+    InputMethod,
+    Keys,
+    InsertOnly,
+    Cancel,
+}
+
+/// What became of an output.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Sent {
+    Done,
+    /// A replacement was dropped because the cursor had moved: the word it
+    /// belonged to is gone from under the cursor.
+    Cancelled,
+}
+
 #[derive(Default)]
 struct Focus {
     seen_reset: bool,
     content: Option<(u32, u32)>,
     text: Option<String>,
-    /// Byte offset of the cursor in `text`.
+    /// Byte offsets of the cursor and the selection's other end in `text`
+    /// (equal when nothing is selected).
     cursor: usize,
+    anchor: usize,
     use_keys: bool,
     /// We sent something since the last surrounding text, so the next one
     /// may be the app reporting it.
     sent: bool,
+    /// The text or cursor changed without our doing since we last typed.
+    moved: bool,
 }
 
 impl Focus {
@@ -58,17 +80,43 @@ impl Focus {
     }
 
     /// Returns whether the text or cursor changed without our doing.
-    fn surrounding_text(&mut self, text: String, cursor: u32) -> bool {
+    fn surrounding_text(&mut self, text: String, cursor: u32, anchor: u32) -> bool {
         if self.text.as_ref().is_some_and(|t| *t != text) {
             // The text changed, so a text field has focus again.
             self.use_keys = false;
         }
         let changed = self.text.as_ref().is_some_and(|t| *t != text || self.cursor != cursor as usize);
         let elsewhere = changed && !self.sent;
+        self.moved |= elsewhere;
         self.sent = false;
         self.cursor = cursor as usize;
+        self.anchor = anchor as usize;
         self.text = Some(text);
         elsewhere
+    }
+
+    /// How to replace `delete`, which we just typed, with new text.
+    ///
+    /// If the cursor moved without our doing since we last typed, `delete`
+    /// isn't before it any more, even if the text there happens to match (a
+    /// space): deleting would remove text the user didn't type here. If the
+    /// app has reported its text since our last edit, that report is
+    /// current: delete through the input method only if `delete` is right
+    /// before the cursor with nothing selected. Without a current report
+    /// (Konsole reports "" once; or the report of our last edit hasn't
+    /// arrived) nothing suggests the cursor moved, so Backspaces it is.
+    fn replace_plan(&self, delete: &str) -> Replace {
+        if !self.moved && (self.text.is_none() || self.sent) {
+            return Replace::Keys;
+        }
+        if !self.moved && self.anchor == self.cursor && self.before_cursor_ends_with(delete) {
+            Replace::InputMethod
+        } else if delete.trim().is_empty() {
+            // The space before punctuation: just add the mark.
+            Replace::InsertOnly
+        } else {
+            Replace::Cancel
+        }
     }
 
     /// Whether the client reported `s` right before the cursor. A client that
@@ -135,8 +183,8 @@ impl Sink {
                 self.focus.reset();
                 return Notice::WordReset;
             }
-            zwp_input_method_context_v1::Event::SurroundingText { text, cursor, .. } => {
-                if self.focus.surrounding_text(text, cursor) {
+            zwp_input_method_context_v1::Event::SurroundingText { text, cursor, anchor } => {
+                if self.focus.surrounding_text(text, cursor, anchor) {
                     return Notice::MovedElsewhere;
                 }
             }
@@ -146,18 +194,27 @@ impl Sink {
     }
 
     /// Send `output`. `Output::Learn` and `Output::LearnPair` are not for the sink and are ignored.
-    pub fn send(&mut self, output: Output, keymap: Option<&mut SystemKeymap>) {
-        if !matches!(output, Output::Learn(_) | Output::LearnPair(..)) {
-            self.focus.sent = true;
+    pub fn send(&mut self, output: Output, keymap: Option<&mut SystemKeymap>) -> Sent {
+        if matches!(output, Output::Learn(_) | Output::LearnPair(..)) {
+            return Sent::Done;
         }
+        // Decided before `sent` is set for this output.
+        let plan = match &output {
+            Output::Replace { delete, .. } => Some(self.focus.replace_plan(delete)),
+            _ => None,
+        };
+        self.focus.sent = true;
+        self.focus.moved = false;
         match output {
             Output::Text(text) => self.type_text(&text, keymap),
             Output::Key { code, held } => self.keys.tap(code, &held),
-            Output::Replace { delete, text } => match self.target() {
-                Some((context, serial)) if self.focus.before_cursor_ends_with(&delete) => {
+            Output::Replace { delete, text } => match (self.target(), plan) {
+                (Some((context, serial)), Some(Replace::InputMethod)) => {
                     context.delete_surrounding_text(-(delete.len() as i32), delete.len() as u32);
                     context.commit_string(serial, text);
                 }
+                (Some(_), Some(Replace::InsertOnly)) => self.type_text(&text, keymap),
+                (Some(_), Some(Replace::Cancel)) => return Sent::Cancelled,
                 // All as keys, so the Backspaces can't arrive after the text.
                 _ => {
                     for _ in delete.chars() {
@@ -168,6 +225,7 @@ impl Sink {
             },
             Output::Learn(_) | Output::LearnPair(..) => {}
         }
+        Sent::Done
     }
 
     /// The context to commit to, unless typing keys is safer.
@@ -208,7 +266,7 @@ impl Sink {
 
 #[cfg(test)]
 mod tests {
-    use super::Focus;
+    use super::{Focus, Replace};
 
     const TEXT: (u32, u32) = (0, 0);
     const OTHER: (u32, u32) = (0, 3);
@@ -217,7 +275,7 @@ mod tests {
     fn a_new_field_uses_the_input_method() {
         let mut f = Focus::default();
         f.content_type(TEXT.0, TEXT.1);
-        f.surrounding_text("".into(), 0);
+        f.surrounding_text("".into(), 0, 0);
         assert!(!f.use_keys);
     }
 
@@ -243,38 +301,81 @@ mod tests {
     fn deleting_needs_the_text_before_the_cursor() {
         let mut f = Focus::default();
         assert!(!f.before_cursor_ends_with(" "));
-        f.surrounding_text("".into(), 0); // Konsole
+        f.surrounding_text("".into(), 0, 0); // Konsole
         assert!(!f.before_cursor_ends_with(" "));
-        f.surrounding_text("hello there".into(), 6);
+        f.surrounding_text("hello there".into(), 6, 6);
         assert!(f.before_cursor_ends_with(" "));
-        f.surrounding_text("hello there".into(), 5);
+        f.surrounding_text("hello there".into(), 5, 5);
         assert!(!f.before_cursor_ends_with(" "));
         // A cursor past the end, or inside a character, is ignored.
-        f.surrounding_text("é".into(), 1);
+        f.surrounding_text("é".into(), 1, 1);
         assert!(!f.before_cursor_ends_with(" "));
     }
 
     #[test]
     fn only_changes_we_did_not_send_count_as_moved_elsewhere() {
         let mut f = Focus::default();
-        assert!(!f.surrounding_text("ab".into(), 2)); // first report
-        assert!(!f.surrounding_text("ab".into(), 2)); // unchanged
+        assert!(!f.surrounding_text("ab".into(), 2, 2)); // first report
+        assert!(!f.surrounding_text("ab".into(), 2, 2)); // unchanged
         f.sent = true;
-        assert!(!f.surrounding_text("abc".into(), 3)); // the app echoing our commit
-        assert!(f.surrounding_text("abc".into(), 0)); // a click moved the cursor
-        assert!(f.surrounding_text("xabc".into(), 1)); // the app edited the text
+        assert!(!f.surrounding_text("abc".into(), 3, 3)); // the app echoing our commit
+        assert!(f.surrounding_text("abc".into(), 0, 0)); // a click moved the cursor
+        assert!(f.surrounding_text("xabc".into(), 1, 1)); // the app edited the text
+    }
+
+    #[test]
+    fn replacing_deletes_only_what_is_still_before_the_cursor() {
+        let mut f = Focus::default();
+        // No report from the app yet: Backspaces.
+        assert_eq!(f.replace_plan(" "), Replace::Keys);
+        f.surrounding_text("hello ".into(), 6, 6);
+        assert_eq!(f.replace_plan(" "), Replace::InputMethod);
+        // Our last edit not reported back yet: nothing says the cursor moved.
+        f.sent = true;
+        assert_eq!(f.replace_plan(" "), Replace::Keys);
+        // The cursor moved to the start: add the mark, delete nothing.
+        f.surrounding_text("hello ".into(), 0, 0);
+        assert_eq!(f.replace_plan(" "), Replace::InsertOnly);
+        // A word replacement there is dropped.
+        f.surrounding_text("dont ".into(), 0, 0);
+        assert_eq!(f.replace_plan("dont"), Replace::Cancel);
+        // Text selected: deleting before the cursor isn't what was typed.
+        f.surrounding_text("hello ".into(), 6, 0);
+        assert_eq!(f.replace_plan(" "), Replace::InsertOnly);
+    }
+
+    #[test]
+    fn a_moved_cursor_never_deletes_even_after_a_matching_space() {
+        let mut f = Focus::default();
+        f.surrounding_text("keep this hello ".into(), 16, 16);
+        // A click right after "keep ": a space before the cursor again.
+        assert!(f.surrounding_text("keep this hello ".into(), 5, 5));
+        assert_eq!(f.replace_plan(" "), Replace::InsertOnly);
+        // Typing there makes it ours again.
+        f.moved = false;
+        f.sent = true;
+        f.surrounding_text("keep xthis hello ".into(), 6, 6);
+        assert_eq!(f.replace_plan("x"), Replace::InputMethod);
+    }
+
+    #[test]
+    fn konsole_keeps_the_backspace_fallback() {
+        let mut f = Focus::default();
+        f.surrounding_text("".into(), 0, 0); // reported once, never again
+        f.sent = true; // we typed the word and its space
+        assert_eq!(f.replace_plan(" "), Replace::Keys);
     }
 
     #[test]
     fn changed_text_returns_to_the_input_method() {
         let mut f = Focus::default();
         f.content_type(TEXT.0, TEXT.1);
-        f.surrounding_text("ab".into(), 2);
+        f.surrounding_text("ab".into(), 2, 2);
         f.reset();
         f.content_type(OTHER.0, OTHER.1);
-        f.surrounding_text("ab".into(), 2); // unchanged: still keys
+        f.surrounding_text("ab".into(), 2, 2); // unchanged: still keys
         assert!(f.use_keys);
-        f.surrounding_text("abc".into(), 3);
+        f.surrounding_text("abc".into(), 3, 3);
         assert!(!f.use_keys);
     }
 }
