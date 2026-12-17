@@ -49,6 +49,8 @@ use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_view
 use wayland_protocols::wp::input_method::zv1::client::{
     zwp_input_method_context_v1::{self, ZwpInputMethodContextV1},
     zwp_input_method_v1::{self, ZwpInputMethodV1},
+    zwp_input_panel_surface_v1::{self, ZwpInputPanelSurfaceV1},
+    zwp_input_panel_v1::ZwpInputPanelV1,
 };
 
 use crate::config::{data_dir, Config, ThemeChoice};
@@ -73,6 +75,8 @@ const LONG_PRESS: Duration = Duration::from_millis(500);
 /// How long the keyboard waits after a text field loses focus before an
 /// auto-hide, so moving to the next field doesn't make it flicker.
 const AUTO_HIDE_DELAY: Duration = Duration::from_millis(300);
+/// The most of the screen's height the keyboard takes on the lock screen.
+const LOCK_SCREEN_HEIGHT: f32 = 0.33;
 const MIN_W: u32 = 420;
 const MIN_H: u32 = 170;
 /// Upper bound for a saved size, before any output is known to fit it to.
@@ -105,6 +109,17 @@ pub struct App {
     loop_handle: LoopHandle<'static, App>,
 
     layer: Option<LayerSurface>,
+    /// KWin shows only input-method panels over the lock screen, not layer
+    /// surfaces. While the screen is locked the keyboard is drawn on one of
+    /// these instead of the layer surface (only when KWin runs us as its
+    /// input method, so it can type into the password field).
+    input_panel: Option<ZwpInputPanelV1>,
+    lock_panel: Option<(wl_surface::WlSurface, ZwpInputPanelSurfaceV1)>,
+    /// The keyboard's size on the lock screen (smaller, so it doesn't cover
+    /// the password field). The saved size is left alone.
+    lock_size: (u32, u32),
+    /// Whether the floating keyboard was showing when the screen locked.
+    visible_before_lock: bool,
     pool: Option<SlotPool>,
     configured: bool,
     scale: i32,
@@ -188,6 +203,12 @@ impl Dispatch2<OrgKdeKwinFakeInput, App> for ProtocolData {
 }
 impl Dispatch2<WpFractionalScaleManagerV1, App> for ProtocolData {
     fn event(&self, _: &mut App, _: &WpFractionalScaleManagerV1, _: <WpFractionalScaleManagerV1 as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
+}
+impl Dispatch2<ZwpInputPanelV1, App> for ProtocolData {
+    fn event(&self, _: &mut App, _: &ZwpInputPanelV1, _: <ZwpInputPanelV1 as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
+}
+impl Dispatch2<ZwpInputPanelSurfaceV1, App> for ProtocolData {
+    fn event(&self, _: &mut App, _: &ZwpInputPanelSurfaceV1, _: <ZwpInputPanelSurfaceV1 as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
 }
 impl Dispatch2<WpViewporter, App> for ProtocolData {
     fn event(&self, _: &mut App, _: &WpViewporter, _: <WpViewporter as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
@@ -304,6 +325,7 @@ pub fn run(mode: Mode) -> bool {
             if input_method.is_some() { "available (launched by KWin)" } else { "not available; sending all text as key presses" }
         );
     }
+    let input_panel = if input_method.is_some() { globals.bind::<ZwpInputPanelV1, App, ProtocolData>(&qh, 1..=1, ProtocolData).ok() } else { None };
     // Key presses through KWin, without /dev/uinput (see keys.rs).
     let fake_input = if keyboard { globals.bind::<OrgKdeKwinFakeInput, App, ProtocolData>(&qh, 4..=5, ProtocolData).ok() } else { None };
     if keyboard {
@@ -323,6 +345,9 @@ pub fn run(mode: Mode) -> bool {
             ipc::listen(tx.clone());
             kde::watch_layout(tx.clone());
             kde::watch_color_scheme(tx.clone());
+            if input_panel.is_some() {
+                kde::watch_screen_lock(tx.clone());
+            }
             Config::load()
         }
         // Default settings, so the image doesn't depend on anyone's config.
@@ -373,6 +398,10 @@ pub fn run(mode: Mode) -> bool {
         cursor_device: None,
         loop_handle,
         layer: None,
+        input_panel,
+        lock_panel: None,
+        lock_size: (0, 0),
+        visible_before_lock: false,
         pool: None,
         configured: false,
         scale: 1,
@@ -531,6 +560,8 @@ impl App {
                 }
                 self.update_tray();
             }
+            Msg::ScreenLocked(true) => self.show_on_lock_screen(),
+            Msg::ScreenLocked(false) => self.leave_lock_screen(),
             Msg::FunctionRow(on) => {
                 self.config.function_row = on;
                 self.config_dirty = true;
@@ -566,8 +597,92 @@ impl App {
         }
     }
 
+    /// The surface the keyboard is drawn on: the floating layer surface, or
+    /// the lock-screen panel while the screen is locked.
+    fn surface(&self) -> Option<wl_surface::WlSurface> {
+        match &self.lock_panel {
+            Some((surface, _)) => Some(surface.clone()),
+            None => self.layer.as_ref().map(|l| l.wl_surface().clone()),
+        }
+    }
+
+    fn locked(&self) -> bool {
+        self.lock_panel.is_some()
+    }
+
+    /// The size the keyboard is drawn at, in surface units.
+    fn size(&self) -> (u32, u32) {
+        if self.locked() { self.lock_size } else { (self.config.width, self.config.height) }
+    }
+
+    /// The lock screen's password field sits a little below the middle, and
+    /// KWin puts the keyboard at the bottom: keep it to the bottom third of
+    /// the screen, with the same shape.
+    fn size_for_lock_screen(&self, output: &wl_output::WlOutput) -> (u32, u32) {
+        let (w, h) = (self.config.width as f32, self.config.height as f32);
+        let Some((ow, oh)) = self.output_state.info(output).and_then(|i| i.logical_size) else {
+            return (self.config.width, self.config.height);
+        };
+        let f = (ow as f32 / w).min(oh as f32 * LOCK_SCREEN_HEIGHT / h).min(1.0);
+        (((w * f).floor() as u32).max(MIN_W), ((h * f).floor() as u32).max(MIN_H))
+    }
+
+    /// The screen locked: hide the floating keyboard and offer the keyboard
+    /// to KWin as an input-method panel, which it shows over the lock screen
+    /// when the password field asks for it (a touch, or the lock screen's
+    /// Virtual Keyboard button). KWin places it at the bottom, centred.
+    fn show_on_lock_screen(&mut self) {
+        let Some(input_panel) = self.input_panel.clone() else { return };
+        if self.locked() {
+            return;
+        }
+        self.visible_before_lock = self.layer.is_some();
+        let start_visible = self.config.start_visible;
+        self.hide();
+        self.config.start_visible = start_visible;
+        let Some(output) = self.panel_output.clone().or_else(|| self.output_state.outputs().next()) else { return };
+        self.lock_size = self.size_for_lock_screen(&output);
+        let surface = self.compositor.create_surface(&self.qh);
+        if let (Some(manager), Some(viewporter)) = (&self.fractional_manager, &self.viewporter) {
+            self.fractional = Some((
+                manager.get_fractional_scale(&surface, &self.qh, ProtocolData),
+                viewporter.get_viewport(&surface, &self.qh, ProtocolData),
+            ));
+        }
+        let panel = input_panel.get_input_panel_surface(&surface, &self.qh, ProtocolData);
+        panel.set_toplevel(&output, zwp_input_panel_surface_v1::Position::CenterBottom as u32);
+        self.lock_panel = Some((surface, panel));
+        // An input panel gets no configure: its size is ours to choose.
+        self.configured = true;
+        self.frame_pending = false;
+        self.dirty = true;
+    }
+
+    /// The screen unlocked: remove the lock-screen panel and bring the
+    /// floating keyboard back if it was showing.
+    fn leave_lock_screen(&mut self) {
+        let Some((surface, _panel)) = self.lock_panel.take() else { return };
+        self.touch_cancel();
+        self.stop_repeat();
+        self.drag = None;
+        self.pressed = None;
+        self.hover = None;
+        self.drop_fractional();
+        // input_panel_surface has no destructor; destroying the surface ends it.
+        surface.destroy();
+        self.panel_output = None;
+        self.pool = None;
+        self.configured = false;
+        self.frame_pending = false;
+        if self.visible_before_lock {
+            let start_visible = self.config.start_visible;
+            self.show();
+            self.config.start_visible = start_visible;
+        }
+    }
+
     fn show(&mut self) {
-        if self.layer.is_some() {
+        if self.layer.is_some() || self.locked() {
             return;
         }
         self.fit_to_output();
@@ -606,7 +721,7 @@ impl App {
     fn hide(&mut self) {
         self.auto_shown = false;
         self.cancel_auto_hide();
-        if self.layer.is_none() {
+        if self.layer.is_none() || self.locked() {
             return;
         }
         self.stop_repeat();
@@ -629,7 +744,7 @@ impl App {
     /// A field that loses focus and another that gains it right after (moving
     /// between fields, or inside Kickoff) cancel the pending hide.
     fn field_focused(&mut self) {
-        if !self.config.auto_show {
+        if !self.config.auto_show || self.locked() {
             return;
         }
         self.cancel_auto_hide();
@@ -806,8 +921,14 @@ impl App {
     // ------------------------------------------------------------ geometry
 
     fn layout_hits(&mut self) {
-        let (w, h) = (self.config.width as f32, self.config.height as f32);
+        let (w, h) = self.size();
+        let (w, h) = (w as f32, h as f32);
         self.hits = layout::targets(w, h, self.config.function_row, &self.rows);
+        // On the lock screen KWin places the keyboard and shows or hides it,
+        // so the grip, × and the resize corner aren't drawn.
+        if self.locked() {
+            self.hits.retain(|&(_, target)| !matches!(target, Target::Move | Target::Hide | Target::Resize));
+        }
     }
 
     fn hit(&self, (px, py): (f64, f64)) -> Option<Target> {
@@ -836,7 +957,7 @@ impl App {
     }
 
     fn fit_to(&mut self, ow: i32, oh: i32) {
-        if self.drag.is_some() || ow <= 0 || oh <= 0 {
+        if self.drag.is_some() || self.locked() || ow <= 0 || oh <= 0 {
             return;
         }
         let (mut w, mut h) = (self.config.width, self.config.height);
@@ -924,7 +1045,7 @@ impl App {
     }
 
     fn draw(&mut self) {
-        let Some(layer) = self.layer.clone() else { return };
+        let Some(surface) = self.surface() else { return };
         if !self.configured {
             return;
         }
@@ -958,27 +1079,28 @@ impl App {
         self.paint(&mut pixmap, f);
         rgba_to_argb(canvas);
         self.pool = Some(pool);
-        let surface = layer.wl_surface();
         match &self.fractional {
             Some((_, viewport)) if fractional => {
                 surface.set_buffer_scale(1);
-                viewport.set_destination(self.config.width as i32, self.config.height as i32);
+                let (w, h) = self.size();
+                viewport.set_destination(w as i32, h as i32);
             }
             _ => surface.set_buffer_scale(self.scale.max(1)),
         }
         surface.damage_buffer(0, 0, pw, ph);
         surface.frame(&self.qh, FrameCallbackData(surface.clone()));
-        if buffer.attach_to(surface).is_err() {
+        if buffer.attach_to(&surface).is_err() {
             return;
         }
-        layer.commit();
+        surface.commit();
         self.frame_pending = true;
         self.dirty = false;
     }
 
     /// Buffer size in pixels at scale `f` (buffer pixels per surface unit).
     fn buffer_size(&self, f: f32) -> (i32, i32) {
-        ((self.config.width as f32 * f).round() as i32, (self.config.height as f32 * f).round() as i32)
+        let (w, h) = self.size();
+        ((w as f32 * f).round() as i32, (h as f32 * f).round() as i32)
     }
 
     /// Paint the whole keyboard, at scale `f`, into a cleared `pixmap`.
@@ -1149,15 +1271,22 @@ impl App {
         // A middle-drag anywhere, or a left-drag on empty space (the border
         // and the gaps between keys), moves the keyboard like the grip does.
         if button == BTN_MIDDLE {
-            self.start_move();
+            if !self.locked() {
+                self.start_move();
+            }
             return;
         }
         let Some(target) = self.hit(self.pointer_pos) else {
-            if button == BTN_LEFT {
+            if button == BTN_LEFT && !self.locked() {
                 self.start_move();
             }
             return;
         };
+        // On the lock screen KWin places the keyboard and shows or hides it:
+        // the grip, the resize corner and × do nothing there.
+        if self.locked() && matches!(target, Target::Move | Target::Resize | Target::Hide) {
+            return;
+        }
         self.pressed = Some(target);
         self.dirty = true;
         match target {
@@ -1344,7 +1473,7 @@ impl CompositorHandler for App {
         self.frame_pending = false;
     }
     fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: &wl_surface::WlSurface, output: &wl_output::WlOutput) {
-        if self.layer.as_ref().is_some_and(|l| l.wl_surface() == surface) {
+        if self.surface().is_some_and(|s| s == *surface) {
             self.panel_output = Some(output.clone());
             self.fit_to_output();
         }
@@ -1489,7 +1618,7 @@ impl KeyboardHandler for App {
 
 impl PointerHandler for App {
     fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
-        let Some(surface) = self.layer.as_ref().map(|l| l.wl_surface().clone()) else { return };
+        let Some(surface) = self.surface() else { return };
         for event in events {
             if event.surface != surface {
                 continue;
@@ -1520,7 +1649,7 @@ impl PointerHandler for App {
 /// is a long press, and dragging the grip or empty space moves the keyboard.
 impl TouchHandler for App {
     fn down(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch, _: u32, _: u32, surface: wl_surface::WlSurface, id: i32, position: (f64, f64)) {
-        let ours = self.layer.as_ref().is_some_and(|l| *l.wl_surface() == surface);
+        let ours = self.surface().is_some_and(|s| s == surface);
         if !ours || self.finger.is_some() || self.pressed.is_some() || self.drag.is_some() {
             return;
         }

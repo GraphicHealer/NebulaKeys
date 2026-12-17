@@ -33,6 +33,35 @@ fn run(tx: &Sender<Msg>) -> zbus::Result<()> {
     Ok(())
 }
 
+/// Watch the screen locker (org.freedesktop.ScreenSaver: Active means locked),
+/// so the keyboard can move to the lock screen.
+pub fn watch_screen_lock(tx: Sender<Msg>) {
+    std::thread::spawn(move || {
+        if let Err(err) = run_screen_lock(&tx) {
+            eprintln!("pointkeys: not following the screen lock ({err})");
+        }
+    });
+}
+
+fn run_screen_lock(tx: &Sender<Msg>) -> zbus::Result<()> {
+    let conn = zbus::blocking::Connection::session()?;
+    let proxy = zbus::blocking::Proxy::new(&conn, "org.freedesktop.ScreenSaver", "/ScreenSaver", "org.freedesktop.ScreenSaver")?;
+    // Subscribe first, so a lock between the two calls isn't missed.
+    let signals = proxy.receive_signal("ActiveChanged")?;
+    let active: bool = proxy.call("GetActive", &())?;
+    if active {
+        let _ = tx.send(Msg::ScreenLocked(true));
+    }
+    for signal in signals {
+        if let Ok(active) = signal.body().deserialize::<bool>()
+            && tx.send(Msg::ScreenLocked(active)).is_err()
+        {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Watch the desktop's light/dark preference (org.freedesktop.appearance
 /// color-scheme) and its KDE colour scheme.
 pub fn watch_color_scheme(tx: Sender<Msg>) {

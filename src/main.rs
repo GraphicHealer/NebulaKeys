@@ -24,6 +24,8 @@ pub enum Msg {
     Suggestions(bool),
     FunctionRow(bool),
     AutoShow(bool),
+    /// The screen was locked (true) or unlocked (false).
+    ScreenLocked(bool),
     Theme(config::ThemeChoice),
     /// The desktop switched between dark (true) and light (false).
     SystemDark(bool),
