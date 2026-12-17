@@ -166,8 +166,8 @@ pub struct App {
     hold: Option<(RegistrationToken, usize, usize)>,
     /// Shown because a text field got focus (auto-show), not by the user.
     auto_shown: bool,
-    /// Hidden because the tray menu opened; shown again after a menu choice.
-    hidden_for_menu: bool,
+    /// On the top layer, below the tray menu, until the pointer comes back.
+    below_menu: bool,
     /// A pending auto-hide, after the text field lost focus.
     auto_hide: Option<RegistrationToken>,
     /// A pending auto-show, after a text field got focus.
@@ -448,7 +448,7 @@ pub fn run(mode: Mode) -> bool {
         repeat: None,
         hold: None,
         auto_shown: false,
-        hidden_for_menu: false,
+        below_menu: false,
         auto_hide: None,
         auto_show_pending: None,
         keymap: None,
@@ -539,24 +539,6 @@ fn render_to_file(app: &mut App, event_loop: &mut EventLoop<App>, path: &str, wo
 
 impl App {
     fn handle_msg(&mut self, msg: Msg) {
-        // A setting chosen in the tray menu brings back a keyboard the menu
-        // hid. Show, Hide and Quit decide for themselves.
-        let menu_choice = matches!(
-            msg,
-            Msg::Suggestions(_) | Msg::Learning(_) | Msg::FunctionRow(_) | Msg::AutoShow(_) | Msg::Theme(_)
-        );
-        let restore = if menu_choice || matches!(msg, Msg::Toggle | Msg::Show | Msg::Hide | Msg::Quit) {
-            std::mem::take(&mut self.hidden_for_menu) && menu_choice
-        } else {
-            false
-        };
-        self.dispatch(msg);
-        if restore {
-            self.show();
-        }
-    }
-
-    fn dispatch(&mut self, msg: Msg) {
         match msg {
             Msg::Toggle => {
                 if self.layer.is_some() {
@@ -620,14 +602,17 @@ impl App {
                 self.dirty = true;
                 self.update_tray();
             }
-            Msg::HideForMenu => {
-                if self.layer.is_some() && !self.locked() {
-                    // Hiding for the menu doesn't change whether it shows at login.
-                    let start_visible = self.config.start_visible;
-                    // Before hide(), so the tray update it sends carries the flag.
-                    self.hidden_for_menu = true;
-                    self.hide();
-                    self.config.start_visible = start_visible;
+            // The overlay layer keeps the keyboard above Kickoff and
+            // fullscreen windows, but also above the tray menu. Drop it to
+            // the top layer while the menu is open; ksni doesn't say when the
+            // menu closes, so it goes back up on the next click or tap on it.
+            // Not on hover: KWin doesn't grab the pointer for the menu, so
+            // passing over the keyboard would cover the open menu again.
+            Msg::TrayMenuOpened => {
+                if let Some(layer) = &self.layer {
+                    layer.set_layer(Layer::Top);
+                    layer.commit();
+                    self.below_menu = true;
                 }
             }
             Msg::Group(group) => {
@@ -792,6 +777,7 @@ impl App {
         layer.set_size(self.config.width, self.config.height);
         layer.commit();
         self.layer = Some(layer);
+        self.below_menu = false;
         self.configured = false;
         self.frame_pending = false;
         // Saved right after this event: at logout KWin terminates the process,
@@ -799,6 +785,16 @@ impl App {
         self.config.start_visible = true;
         self.config_dirty = true;
         self.update_tray();
+    }
+
+    /// Back on the overlay layer after the tray menu (see `Msg::TrayMenuOpened`).
+    fn above_menu_again(&mut self) {
+        if std::mem::take(&mut self.below_menu)
+            && let Some(layer) = &self.layer
+        {
+            layer.set_layer(Layer::Overlay);
+            layer.commit();
+        }
     }
 
     /// Destroy the per-surface scaling objects (before the surface goes).
@@ -904,9 +900,8 @@ impl App {
 
     fn update_tray(&self) {
         if let Some(tray) = &self.tray {
-            let (visible, hidden_for_menu, suggestions, learning, function_row, auto_show, theme) = (
+            let (visible, suggestions, learning, function_row, auto_show, theme) = (
                 self.layer.is_some(),
-                self.hidden_for_menu,
                 self.config.suggestions,
                 self.config.learning,
                 self.config.function_row,
@@ -919,7 +914,6 @@ impl App {
             std::thread::spawn(move || {
                 tray.update(move |t| {
                     t.visible = visible;
-                    t.hidden_for_menu = hidden_for_menu;
                     t.suggestions = suggestions;
                     t.learning = learning;
                     t.function_row = function_row;
@@ -1801,7 +1795,10 @@ impl PointerHandler for App {
                     }
                 }
                 PointerEventKind::Motion { .. } => self.on_motion(),
-                PointerEventKind::Press { button, .. } => self.on_press(button),
+                PointerEventKind::Press { button, .. } => {
+                    self.above_menu_again();
+                    self.on_press(button);
+                }
                 PointerEventKind::Release { .. } => self.on_release(),
                 PointerEventKind::Axis { .. } => {}
             }
@@ -1818,6 +1815,7 @@ impl TouchHandler for App {
             return;
         }
         self.finger = Some(id);
+        self.above_menu_again();
         self.hover = None;
         self.pointer_pos = position;
         self.on_press(BTN_LEFT);

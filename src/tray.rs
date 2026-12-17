@@ -8,8 +8,6 @@ use crate::Msg;
 
 pub struct Tray {
     pub visible: bool,
-    /// The keyboard was hidden only because this menu opened.
-    pub hidden_for_menu: bool,
     pub suggestions: bool,
     pub learning: bool,
     pub function_row: bool,
@@ -31,16 +29,10 @@ impl ksni::Tray for Tray {
         "input-keyboard-virtual".into()
     }
     /// The keyboard sits on the overlay layer, above Kickoff and fullscreen
-    /// windows, which also puts it over this menu: hide it while the menu is
-    /// open. ksni gets no word when the menu closes, so the app shows it
-    /// again after a menu choice; a dismissed menu leaves it hidden.
+    /// windows, which also puts it over this menu: the app drops it below
+    /// the menu (see `Msg::TrayMenuOpened`).
     fn menu_about_to_show(&mut self) {
-        if self.visible {
-            // Set here, so the menu ksni sends next already says "Show".
-            self.visible = false;
-            self.hidden_for_menu = true;
-            let _ = self.tx.send(Msg::HideForMenu);
-        }
+        let _ = self.tx.send(Msg::TrayMenuOpened);
     }
     fn activate(&mut self, _x: i32, _y: i32) {
         let _ = self.tx.send(Msg::Toggle);
@@ -79,7 +71,7 @@ impl ksni::Tray for Tray {
             StandardItem {
                 label: "Forget learned words…".into(),
                 icon_name: "edit-clear-history".into(),
-                activate: Box::new(|tray: &mut Self| confirm_forget(&tray.tx, tray.visible || tray.hidden_for_menu)),
+                activate: Box::new(|tray: &mut Self| confirm_forget(&tray.tx, tray.visible)),
                 ..Default::default()
             }
             .into(),
@@ -122,7 +114,7 @@ impl ksni::Tray for Tray {
             StandardItem {
                 label: "About".into(),
                 icon_name: "help-about".into(),
-                activate: Box::new(|tray: &mut Self| show_about(&tray.tx, tray.visible || tray.hidden_for_menu)),
+                activate: Box::new(|tray: &mut Self| show_about(&tray.tx, tray.visible)),
                 ..Default::default()
             }
             .into(),
@@ -144,7 +136,6 @@ pub fn spawn(tx: Sender<Msg>, config: &Config, input_method: bool) -> Option<Han
     // wait for it to appear instead of giving up on the icon.
     let tray = Tray {
         visible: config.start_visible,
-        hidden_for_menu: false,
         suggestions: config.suggestions,
         learning: config.learning,
         function_row: config.function_row,

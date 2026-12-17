@@ -36,8 +36,8 @@ pub enum Msg {
     /// The desktop's KDE colour scheme changed (None: not available).
     SystemColors(Option<theme::Palette>),
     Group(u32),
-    /// The tray menu is opening: get out of its way.
-    HideForMenu,
+    /// The tray menu is opening: drop the keyboard below it.
+    TrayMenuOpened,
 }
 
 const USAGE: &str = "Usage: pointkeys [--toggle | --show | --hide | --quit]\n\
