@@ -1513,6 +1513,25 @@ impl App {
         self.dirty = true;
     }
 
+    /// The mouse went away mid-press (unplugged, or a suspend): no release
+    /// will come, so stop Backspace repeating and drop a pending long press
+    /// without the click a release would make. A finger's press is left alone.
+    fn pointer_cancel(&mut self) {
+        if self.finger.is_some() {
+            return;
+        }
+        if let Some((token, ..)) = self.hold.take() {
+            self.loop_handle.remove(token);
+        }
+        self.stop_repeat();
+        if self.drag.take().is_some() {
+            self.config_dirty = true;
+        }
+        self.pressed = None;
+        self.hover = None;
+        self.dirty = true;
+    }
+
     /// End a finger's press without the click a release would make.
     fn touch_cancel(&mut self) {
         if self.finger.take().is_none() {
@@ -1741,6 +1760,7 @@ impl SeatHandler for App {
             if let Some(relative) = self.relative_pointer.take() {
                 relative.destroy();
             }
+            self.pointer_cancel();
         }
         if capability == Capability::Touch {
             if let Some(touch) = self.touch.take() {

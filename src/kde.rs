@@ -10,27 +10,45 @@ use crate::Msg;
 /// The portal exposes kdeglobals' colour groups as these namespaces.
 const COLORS_PREFIX: &str = "org.kde.kdeglobals.Colors:";
 
+/// Follow KDE's active layout group. At login KWin starts the input method
+/// before kded provides org.kde.keyboard, and kded can restart: so, like the
+/// screen lock watcher, connect again until it works.
 pub fn watch_layout(tx: Sender<Msg>) {
     std::thread::spawn(move || {
-        if let Err(err) = run(&tx) {
-            eprintln!("pointkeys: not tracking KDE layout switches ({err})");
+        let mut logged = false;
+        loop {
+            match run_layout(&tx) {
+                Ok(true) => break, // the keyboard has quit
+                Ok(false) => {}    // the signal stream ended
+                Err(err) if !logged => {
+                    eprintln!("pointkeys: not tracking KDE layout switches yet ({err}); trying again");
+                    logged = true;
+                }
+                Err(_) => {}
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
         }
     });
 }
 
-fn run(tx: &Sender<Msg>) -> zbus::Result<()> {
+/// Returns Ok(true) once nobody is listening any more.
+fn run_layout(tx: &Sender<Msg>) -> zbus::Result<bool> {
     let conn = zbus::blocking::Connection::session()?;
     let proxy = zbus::blocking::Proxy::new(&conn, "org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts")?;
+    // Subscribe first, so a switch between the two calls isn't missed.
+    let signals = proxy.receive_signal("layoutChanged")?;
     let group: u32 = proxy.call("getLayout", &())?;
-    let _ = tx.send(Msg::Group(group));
-    for signal in proxy.receive_signal("layoutChanged")? {
+    if tx.send(Msg::Group(group)).is_err() {
+        return Ok(true);
+    }
+    for signal in signals {
         if let Ok(group) = signal.body().deserialize::<u32>()
             && tx.send(Msg::Group(group)).is_err()
         {
-            break;
+            return Ok(true);
         }
     }
-    Ok(())
+    Ok(false)
 }
 
 /// Watch the screen locker (org.freedesktop.ScreenSaver: Active means locked),
