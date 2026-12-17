@@ -118,8 +118,12 @@ pub struct App {
     /// The keyboard's size on the lock screen (smaller, so it doesn't cover
     /// the password field). The saved size is left alone.
     lock_size: (u32, u32),
-    /// Whether the floating keyboard was showing when the screen locked.
-    visible_before_lock: bool,
+    /// The screen is locked and the floating keyboard has stepped aside for
+    /// the lock-screen panel (which may be missing for a moment, while its
+    /// output is replaced).
+    screen_locked: bool,
+    /// The output the lock-screen panel was made for.
+    lock_output: Option<wl_output::WlOutput>,
     pool: Option<SlotPool>,
     configured: bool,
     scale: i32,
@@ -401,7 +405,8 @@ pub fn run(mode: Mode) -> bool {
         input_panel,
         lock_panel: None,
         lock_size: (0, 0),
-        visible_before_lock: false,
+        screen_locked: false,
+        lock_output: None,
         pool: None,
         configured: false,
         scale: 1,
@@ -607,7 +612,7 @@ impl App {
     }
 
     fn locked(&self) -> bool {
-        self.lock_panel.is_some()
+        self.screen_locked
     }
 
     /// The size the keyboard is drawn at, in surface units.
@@ -631,16 +636,23 @@ impl App {
     /// to KWin as an input-method panel, which it shows over the lock screen
     /// when the password field asks for it (a touch, or the lock screen's
     /// Virtual Keyboard button). KWin places it at the bottom, centred.
+    /// Whether the floating keyboard comes back afterwards is
+    /// `config.start_visible`, which nothing here changes.
     fn show_on_lock_screen(&mut self) {
-        let Some(input_panel) = self.input_panel.clone() else { return };
-        if self.locked() {
+        if self.input_panel.is_none() || self.locked() {
             return;
         }
-        self.visible_before_lock = self.layer.is_some();
+        // Read before hide(), which forgets the panel's output.
+        let Some(output) = self.panel_output.clone().or_else(|| self.output_state.outputs().next()) else { return };
         let start_visible = self.config.start_visible;
         self.hide();
         self.config.start_visible = start_visible;
-        let Some(output) = self.panel_output.clone().or_else(|| self.output_state.outputs().next()) else { return };
+        self.screen_locked = true;
+        self.create_lock_panel(output);
+    }
+
+    fn create_lock_panel(&mut self, output: wl_output::WlOutput) {
+        let Some(input_panel) = self.input_panel.clone() else { return };
         self.lock_size = self.size_for_lock_screen(&output);
         let surface = self.compositor.create_surface(&self.qh);
         if let (Some(manager), Some(viewporter)) = (&self.fractional_manager, &self.viewporter) {
@@ -652,15 +664,15 @@ impl App {
         let panel = input_panel.get_input_panel_surface(&surface, &self.qh, ProtocolData);
         panel.set_toplevel(&output, zwp_input_panel_surface_v1::Position::CenterBottom as u32);
         self.lock_panel = Some((surface, panel));
+        self.lock_output = Some(output);
         // An input panel gets no configure: its size is ours to choose.
         self.configured = true;
         self.frame_pending = false;
         self.dirty = true;
     }
 
-    /// The screen unlocked: remove the lock-screen panel and bring the
-    /// floating keyboard back if it was showing.
-    fn leave_lock_screen(&mut self) {
+    fn drop_lock_panel(&mut self) {
+        self.lock_output = None;
         let Some((surface, _panel)) = self.lock_panel.take() else { return };
         self.touch_cancel();
         self.stop_repeat();
@@ -674,15 +686,36 @@ impl App {
         self.pool = None;
         self.configured = false;
         self.frame_pending = false;
-        if self.visible_before_lock {
-            let start_visible = self.config.start_visible;
-            self.show();
-            self.config.start_visible = start_visible;
+    }
+
+    /// The screen unlocked: remove the lock-screen panel and bring the
+    /// floating keyboard back if it was showing, or if auto-show is on and a
+    /// text field already has focus (its activate can arrive before the
+    /// unlock does, and was ignored while locked).
+    fn leave_lock_screen(&mut self) {
+        if !self.locked() {
+            return;
         }
+        self.drop_lock_panel();
+        self.screen_locked = false;
+        let start_visible = self.config.start_visible;
+        if start_visible {
+            self.show();
+        } else if self.config.auto_show && self.sink.in_field() {
+            self.show();
+            self.auto_shown = true;
+        }
+        self.config.start_visible = start_visible;
     }
 
     fn show(&mut self) {
-        if self.layer.is_some() || self.locked() {
+        if self.locked() {
+            // Shown once the screen unlocks.
+            self.config.start_visible = true;
+            self.config_dirty = true;
+            return;
+        }
+        if self.layer.is_some() {
             return;
         }
         self.fit_to_output();
@@ -721,7 +754,13 @@ impl App {
     fn hide(&mut self) {
         self.auto_shown = false;
         self.cancel_auto_hide();
-        if self.layer.is_none() || self.locked() {
+        if self.locked() {
+            // Stays hidden once the screen unlocks.
+            self.config.start_visible = false;
+            self.config_dirty = true;
+            return;
+        }
+        if self.layer.is_none() {
             return;
         }
         self.stop_repeat();
@@ -954,7 +993,7 @@ impl App {
         if self.locked() {
             // The screen's size can arrive after the lock-screen panel is made
             // (when KWin starts us while the screen is locked): size it again.
-            if let Some(output) = self.panel_output.clone().or_else(|| self.output_state.outputs().next()) {
+            if let Some(output) = self.lock_output.clone() {
                 let size = self.size_for_lock_screen(&output);
                 if size != self.lock_size {
                     self.lock_size = size;
@@ -1502,7 +1541,11 @@ impl OutputHandler for App {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.output_state
     }
-    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
+        if self.locked() && self.lock_panel.is_none() {
+            self.create_lock_panel(output);
+            return;
+        }
         self.fit_to_output();
     }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
@@ -1511,6 +1554,14 @@ impl OutputHandler for App {
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
         if self.panel_output.as_ref() == Some(&output) {
             self.panel_output = None;
+        }
+        // The lock-screen panel's output went away (a dock unplugged while
+        // locked): make it again on an output that's left.
+        if self.locked() && self.lock_output.as_ref() == Some(&output) {
+            self.drop_lock_panel();
+            if let Some(other) = self.output_state.outputs().find(|o| *o != output) {
+                self.create_lock_panel(other);
+            }
         }
     }
 }

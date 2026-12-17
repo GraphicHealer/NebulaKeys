@@ -34,32 +34,46 @@ fn run(tx: &Sender<Msg>) -> zbus::Result<()> {
 }
 
 /// Watch the screen locker (org.freedesktop.ScreenSaver: Active means locked),
-/// so the keyboard can move to the lock screen.
+/// so the keyboard can move to the lock screen. KWin starts the input method
+/// early at login, possibly before the locker's service exists, and the
+/// locker can restart: so connect again until it works, and report the lock
+/// state each time.
 pub fn watch_screen_lock(tx: Sender<Msg>) {
     std::thread::spawn(move || {
-        if let Err(err) = run_screen_lock(&tx) {
-            eprintln!("pointkeys: not following the screen lock ({err})");
+        let mut logged = false;
+        loop {
+            match run_screen_lock(&tx) {
+                Ok(true) => break, // the keyboard has quit
+                Ok(false) => {}    // the signal stream ended
+                Err(err) if !logged => {
+                    eprintln!("pointkeys: not following the screen lock yet ({err}); trying again");
+                    logged = true;
+                }
+                Err(_) => {}
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
         }
     });
 }
 
-fn run_screen_lock(tx: &Sender<Msg>) -> zbus::Result<()> {
+/// Returns Ok(true) once nobody is listening any more.
+fn run_screen_lock(tx: &Sender<Msg>) -> zbus::Result<bool> {
     let conn = zbus::blocking::Connection::session()?;
     let proxy = zbus::blocking::Proxy::new(&conn, "org.freedesktop.ScreenSaver", "/ScreenSaver", "org.freedesktop.ScreenSaver")?;
     // Subscribe first, so a lock between the two calls isn't missed.
     let signals = proxy.receive_signal("ActiveChanged")?;
     let active: bool = proxy.call("GetActive", &())?;
-    if active {
-        let _ = tx.send(Msg::ScreenLocked(true));
+    if tx.send(Msg::ScreenLocked(active)).is_err() {
+        return Ok(true);
     }
     for signal in signals {
         if let Ok(active) = signal.body().deserialize::<bool>()
             && tx.send(Msg::ScreenLocked(active)).is_err()
         {
-            break;
+            return Ok(true);
         }
     }
-    Ok(())
+    Ok(false)
 }
 
 /// Watch the desktop's light/dark preference (org.freedesktop.appearance
