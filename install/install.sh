@@ -24,6 +24,29 @@ for arg in "$@"; do
     esac
 done
 
+# Give KWin's virtual keyboard slot back to the distribution's default
+# (Plasma Keyboard on Fedora and Bazzite, which the lock screen needs on a
+# system without a physical keyboard). An empty value, or kwriteconfig6
+# --delete (which writes a "deleted" marker), in the user's kwinrc would hide
+# that default. So: tell KWin to switch to the default now (it doesn't reload
+# a key that was removed), then remove our lines from the file.
+release_slot() {
+    local file="${XDG_CONFIG_HOME:-$HOME/.config}/kwinrc"
+    local im enabled empty
+    # Read the defaults with an empty user config folder. It has to exist and
+    # be writable: otherwise kreadconfig6 shows an error dialog and waits.
+    empty="$(mktemp -d)"
+    im="$(XDG_CONFIG_HOME="$empty" kreadconfig6 --file kwinrc --group Wayland --key InputMethod)"
+    enabled="$(XDG_CONFIG_HOME="$empty" kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled --default false)"
+    rm -rf "$empty"
+    kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
+    kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$im"
+    kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled "$enabled"
+    if [[ -f "$file" ]]; then
+        sed -i '/^\[Wayland\]/,/^\[/{/^InputMethod[=[]/d;/^VirtualKeyboardEnabled[=[]/d}' "$file"
+    fi
+}
+
 rules=/etc/udev/rules.d/70-pointkeys-uinput.rules
 modules=/etc/modules-load.d/pointkeys-uinput.conf
 # PointKeys was called vboard-rs until 0.3.0.
@@ -62,7 +85,7 @@ old_data="$HOME/.local/share/vboard-rs"
 if [[ -e "$old_bin" || -e "$old_desktop" || -e "$old_autostart" ]]; then
     # Free the slot first, so KWin doesn't restart the old program.
     if [[ "$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod)" == "$old_desktop" ]]; then
-        kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
+        release_slot
     fi
     "$old_bin" --quit 2>/dev/null || true
     for _ in {1..20}; do pgrep -x vboard-rs >/dev/null || break; sleep 0.1; done
@@ -80,8 +103,7 @@ if $uninstall; then
     # Hand the input method back first, so KWin doesn't restart PointKeys.
     # Only if the slot is ours: another input method stays as it is.
     if [[ "$current_im" == "$desktop" ]]; then
-        kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
-        kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled false
+        release_slot
     fi
     if [[ -x "$bin_dest" ]]; then
         "$bin_dest" --quit 2>/dev/null || true
@@ -139,7 +161,7 @@ if $use_slot; then
 else
     if [[ "$current_im" == "$desktop" ]]; then
         # --no-input-method on a system where the slot was ours: free it.
-        kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
+        release_slot
     fi
     install -Dm 0644 "$desktop" "$autostart"
     # Restart a running copy so the new binary is used.
