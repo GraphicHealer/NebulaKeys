@@ -951,6 +951,19 @@ impl App {
     /// a smaller monitor, the saved position (or size) may no longer fit, and a
     /// panel whose move handle is off-screen can't be dragged back.
     fn fit_to_output(&mut self) {
+        if self.locked() {
+            // The screen's size can arrive after the lock-screen panel is made
+            // (when KWin starts us while the screen is locked): size it again.
+            if let Some(output) = self.panel_output.clone().or_else(|| self.output_state.outputs().next()) {
+                let size = self.size_for_lock_screen(&output);
+                if size != self.lock_size {
+                    self.lock_size = size;
+                    self.pool = None;
+                    self.dirty = true;
+                }
+            }
+            return;
+        }
         if let Some((ow, oh)) = self.output_size() {
             self.fit_to(ow, oh);
         }
