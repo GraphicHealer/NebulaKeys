@@ -75,6 +75,8 @@ const LONG_PRESS: Duration = Duration::from_millis(500);
 /// How long the keyboard waits after a text field loses focus before an
 /// auto-hide, so moving to the next field doesn't make it flicker.
 const AUTO_HIDE_DELAY: Duration = Duration::from_millis(300);
+/// How long a text field has to keep focus before auto-show opens the keyboard.
+const AUTO_SHOW_DELAY: Duration = Duration::from_millis(150);
 /// The most of the screen's height the keyboard takes on the lock screen.
 const LOCK_SCREEN_HEIGHT: f32 = 0.33;
 const MIN_W: u32 = 420;
@@ -166,6 +168,8 @@ pub struct App {
     auto_shown: bool,
     /// A pending auto-hide, after the text field lost focus.
     auto_hide: Option<RegistrationToken>,
+    /// A pending auto-show, after a text field got focus.
+    auto_show_pending: Option<RegistrationToken>,
 
     keymap: Option<SystemKeymap>,
     group: u32,
@@ -436,6 +440,7 @@ pub fn run(mode: Mode) -> bool {
         hold: None,
         auto_shown: false,
         auto_hide: None,
+        auto_show_pending: None,
         keymap: None,
         group: 0,
         sink: Sink::new(if keyboard { Keys::new(fake_input) } else { Keys::disabled() }),
@@ -562,6 +567,7 @@ impl App {
                     // Keep the keyboard where it is; it's the user's now.
                     self.auto_shown = false;
                     self.cancel_auto_hide();
+                    self.cancel_auto_show();
                 }
                 self.update_tray();
             }
@@ -754,6 +760,7 @@ impl App {
     fn hide(&mut self) {
         self.auto_shown = false;
         self.cancel_auto_hide();
+        self.cancel_auto_show();
         if self.locked() {
             // Stays hidden once the screen unlocks.
             self.config.start_visible = false;
@@ -787,17 +794,38 @@ impl App {
             return;
         }
         self.cancel_auto_hide();
-        if self.layer.is_none() {
-            // Auto-show doesn't change whether the keyboard shows at login.
-            let start_visible = self.config.start_visible;
-            self.show();
-            self.config.start_visible = start_visible;
-            self.auto_shown = true;
+        if self.layer.is_some() || self.auto_show_pending.is_some() {
+            return;
+        }
+        // Wait a moment: some apps report a field as focused and then, a few
+        // milliseconds later, not (System Monitor when its window gets focus
+        // back), which would flash the keyboard.
+        let timer = Timer::from_duration(AUTO_SHOW_DELAY);
+        self.auto_show_pending = self
+            .loop_handle
+            .insert_source(timer, |_, _, app: &mut App| {
+                app.auto_show_pending = None;
+                if app.config.auto_show && !app.locked() && app.layer.is_none() && app.sink.in_field() {
+                    // Auto-show doesn't change whether the keyboard shows at login.
+                    let start_visible = app.config.start_visible;
+                    app.show();
+                    app.config.start_visible = start_visible;
+                    app.auto_shown = true;
+                }
+                TimeoutAction::Drop
+            })
+            .ok();
+    }
+
+    fn cancel_auto_show(&mut self) {
+        if let Some(token) = self.auto_show_pending.take() {
+            self.loop_handle.remove(token);
         }
     }
 
     /// A text field lost focus: hide the keyboard soon, if auto-show opened it.
     fn field_unfocused(&mut self) {
+        self.cancel_auto_show();
         if !self.auto_shown || self.auto_hide.is_some() {
             return;
         }
