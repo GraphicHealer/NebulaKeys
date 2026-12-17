@@ -354,7 +354,7 @@
         <p class="yes">KDE Plasma 6, in a Wayland session</p>
         <p class="yes">An x86_64 PC, or build it from source</p>
         <p class="no">Not for Plasma 5, GNOME or other desktops</p>
-        <p class="no">Not on the login or lock screen</p>
+        <p class="no">Not on the login screen</p>
         <p class="check" id="check">Not sure what you have? Open <b>System Settings → About this System</b>. <b>KDE Plasma Version</b> should start with 6, and <b>Graphics Platform</b> should say Wayland.</p>
       </div>
     </div>
@@ -545,9 +545,10 @@ makepkg -si</code></pre>
         </div>
       </details>
       <details>
-        <summary>Why isn't it on the lock screen or the login screen?</summary>
+        <summary>Does it work on the lock screen and the login screen?</summary>
         <div>
-          <p>The lock screen hides other programs' panels, and the login screen runs as a different user with its own settings. PointKeys is installed for your user, so it can't appear on either one.</p>
+          <p><b>The lock screen:</b> yes, when PointKeys is KWin's virtual keyboard. Click <b>Virtual Keyboard</b> at the bottom left of the lock screen, or touch the password field, and PointKeys opens below it.</p>
+          <p><b>The login screen:</b> no. It runs as a different user with its own settings, and PointKeys is installed for your user.</p>
         </div>
       </details>
       <details>

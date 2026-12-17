@@ -65,6 +65,7 @@ Choose another under **Theme** in the tray menu. **Match system theme** uses you
 | Use another monitor | The keyboard opens on the monitor with the pointer, and can't be dragged to another one. Hide it, move the pointer to the other monitor, and show it again. |
 | Change the theme | Open **Theme** in the tray menu: Dark (default), Light, or Match system theme (uses the colors of your KDE color scheme, and changes when you switch schemes). |
 | Show the function row (F1–F12, Home, End, Del) | Turn on **Function row** in the tray menu (off by default). The other rows get smaller to make room. |
+| Unlock the screen | Click **Virtual Keyboard** at the bottom left of the lock screen, or touch the password field: PointKeys opens below it. This needs PointKeys to be KWin's virtual keyboard. It doesn't appear on the login screen, which runs as a different user. |
 | Open it when you select a text field | Turn on **Show when a text field is selected** in the tray menu (off by default). The keyboard opens when a text field gets focus and closes when you leave it. If you opened it yourself, it stays open. This needs PointKeys to be KWin's virtual keyboard, and works in apps that support Wayland text input (most KDE, Qt and GTK apps, and Firefox), not in X11 apps. |
 
 **On a touch screen,** a tap works like a left-click, a long press like a long press, and dragging with a finger like dragging with the left button. There is no right-click, so arm Shift (long-press it) to type a shifted character. One finger is followed at a time.
@@ -121,7 +122,7 @@ KWin has one **virtual keyboard** slot (System Settings → Keyboard → Virtual
 - **If you chose something else for the slot**, such as Fcitx5 or Maliit, `install.sh` leaves it alone. PointKeys then starts at login from `~/.config/autostart` and types everything as key presses.
 - To keep the slot free even when it's empty, run `./install/install.sh --no-input-method`.
 
-What you lose without the slot: PointKeys can't tell when you are in a password field, so it doesn't pause learning there (it learns only dictionary words, but a password made of words could be learned). It also can't tell when you move to another text field, so a suggestion can carry over from the last one, and it can't open by itself when you select a text field. Everything else works the same.
+What you lose without the slot: PointKeys can't tell when you are in a password field, so it doesn't pause learning there (it learns only dictionary words, but a password made of words could be learned). It also can't tell when you move to another text field, so a suggestion can carry over from the last one, it can't open by itself when you select a text field, and it can't appear on the lock screen (your distribution's own on-screen keyboard can, if it's in the slot). Everything else works the same.
 
 You can change this later in System Settings → Keyboard → Virtual Keyboard: choose PointKeys to put it in the slot, or choose something else to give the slot back. If you give it back, run `install.sh` again so that PointKeys still starts at login.
 
