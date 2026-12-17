@@ -298,7 +298,7 @@
       <p class="lede">Use it with a mouse or a touch screen. It has the keys the built-in keyboards leave out, such as <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Super</kbd> <kbd>Tab</kbd> and the arrows, and it suggests words as you type.</p>
       <div class="actions">
         <a class="go" href="#install">Install</a>
-        <a class="more" data-asset href="https://github.com/dlnkd/pointkeys/releases/download/v0.3.1/pointkeys-0.3.1-x86_64-linux.tar.gz">Download PointKeys 0.3.1 →</a>
+        <a class="more" data-asset href="https://github.com/dlnkd/pointkeys/releases/download/v0.4.0/pointkeys-0.4.0-x86_64-linux.tar.gz">Download PointKeys 0.4.0 →</a>
       </div>
       <p class="req">Needs KDE Plasma 6 on Wayland. <a href="#check">How to check →</a></p>
       <p class="small">Free and open source (MIT). For regular PCs and the Steam Deck (x86_64). Installs in your home folder, without root.</p>
@@ -425,7 +425,7 @@
         <li>
           <h3>Download</h3>
           <p>Most browsers save it in your Downloads folder.</p>
-          <a class="go" data-asset data-label="Download PointKeys %v" href="https://github.com/dlnkd/pointkeys/releases/download/v0.3.1/pointkeys-0.3.1-x86_64-linux.tar.gz">Download PointKeys 0.3.1</a>
+          <a class="go" data-asset data-label="Download PointKeys %v" href="https://github.com/dlnkd/pointkeys/releases/download/v0.4.0/pointkeys-0.4.0-x86_64-linux.tar.gz">Download PointKeys 0.4.0</a>
           <p class="fine-print">Older versions and checksums: <a href="https://github.com/dlnkd/pointkeys/releases">all releases</a></p>
         </li>
         <li>
@@ -616,7 +616,7 @@ sudo ./install/install.sh --system --uninstall   <span class="c"># only if you i
     });
     pre.appendChild(b);
   }
-  // Point download links at the newest release's tarball (the HTML has 0.3.1 as a fallback).
+  // Point download links at the newest release's tarball (the HTML has 0.4.0 as a fallback).
   fetch('https://api.github.com/repos/dlnkd/pointkeys/releases/latest')
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(rel => {
