@@ -1,6 +1,6 @@
 # Maintainer: dlnkd <git at dlnkd dot com>
 pkgname=pointkeys
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc='Small, fast on-screen keyboard for KDE Plasma on Wayland, for mouse and touch'
 arch=('x86_64' 'aarch64')
@@ -11,7 +11,7 @@ makedepends=('cargo')
 options=('!debug')
 install=pointkeys.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('9b5f90dca5d4caf01f103b23556562c537fc8adf6187cf19353de227076447c8')
+sha256sums=('57d8406d661a4e8d87ffbc15b69576a659f42367f7bb639e80cc7b09ec558d24')
 
 prepare() {
   cd "$pkgname-$pkgver"
