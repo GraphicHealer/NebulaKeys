@@ -61,8 +61,8 @@ enum Edit {
     Insert(String),
     /// `delete`, right before the cursor, replaced with `text`.
     Replace { delete: String, text: String },
-    /// A plain Backspace. Only replay it when validating a report, never
-    /// assume it deleted a character when deciding what to delete next.
+    /// A plain Backspace with nothing selected: it deletes the character
+    /// before the cursor, as far as we know until it's reported.
     Backspace,
     /// Text typed as keys: what the app makes of it can't be known.
     Keys,
@@ -113,11 +113,26 @@ impl Focus {
         self.content = Some((hint, purpose));
     }
 
-    /// Whether a report is the same as the last one. Firefox repeats its
-    /// last report before it reports what we typed, so a repeat is not that
-    /// report.
+    /// Whether a report says nothing new. Firefox repeats its last report
+    /// before it reports what we typed, so a repeat is not that report. And
+    /// halfway through a replacement it reports the same text with the
+    /// cursor before the part it is about to delete: not a click there,
+    /// which would come after the replacement and show it.
     fn repeats(&self, text: &str, cursor: u32, anchor: u32) -> bool {
-        self.text.as_deref() == Some(text) && self.cursor == cursor as usize && self.anchor == anchor as usize
+        let (cursor, anchor) = (cursor as usize, anchor as usize);
+        if self.text.as_deref() != Some(text) {
+            return false;
+        }
+        let halfway = match self.unanswered.front() {
+            Some(Edit::Replace { delete, .. }) => {
+                cursor == anchor
+                    && self.cursor == self.anchor
+                    && cursor + delete.len() == self.cursor
+                    && text.get(cursor..).is_some_and(|rest| rest.starts_with(delete.as_str()))
+            }
+            _ => false,
+        };
+        halfway || (self.cursor == cursor && self.anchor == anchor)
     }
 
     /// If the app kept the same surrounding-text window, replay our edits
@@ -277,7 +292,12 @@ impl Focus {
                     text.truncate(text.strip_suffix(delete.as_str())?.len());
                     text += inserted;
                 }
-                Edit::Backspace | Edit::Keys => return None,
+                // The fallback, Backspaces for the whole word, would take
+                // this one to have worked too, without checking anything.
+                Edit::Backspace => {
+                    text.pop()?;
+                }
+                Edit::Keys => return None,
             }
         }
         Some(text)
@@ -698,7 +718,6 @@ mod tests {
         f.surrounding_text("still ilx".into(), 9, 9);
         f.sent(Edit::Backspace);
         f.sent(insert("l"));
-        assert!(f.expected_before().is_none());
         // Both positions end in "ill", but the user clicked after "still".
         assert!(f.surrounding_text("still ill".into(), 5, 5));
         assert_eq!(f.replace_plan("ill"), Replace::Cancel);
@@ -717,6 +736,27 @@ mod tests {
             assert!(!f.surrounding_text("still ill".into(), 9, 9));
             assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
         }
+    }
+
+    #[test]
+    fn a_correction_after_an_unreported_backspace_uses_the_input_method() {
+        let mut f = Focus::default();
+        // Firefox on Fedora, one report behind: "x", Backspace, "l", then
+        // the correction, whose last state comes after the next key only.
+        f.surrounding_text("still ilx".into(), 9, 9);
+        f.sent(Edit::Backspace);
+        f.sent(insert("l"));
+        assert_eq!(f.expected_before().as_deref(), Some("still ill"));
+        assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
+        f.sent(Edit::Replace { delete: "ill".into(), text: "I'll ".into() });
+        assert!(!f.surrounding_text("still ill".into(), 9, 9));
+        assert_eq!(f.replace_plan(" "), Replace::InputMethod);
+        // Nothing left to delete: no guess.
+        let mut f = Focus::default();
+        f.surrounding_text("a".into(), 1, 1);
+        f.sent(Edit::Backspace);
+        f.sent(Edit::Backspace);
+        assert_eq!(f.expected_before(), None);
     }
 
     #[test]
@@ -857,6 +897,32 @@ mod tests {
         f.sent(insert("l"));
         assert!(f.surrounding_text("thank you".into(), 0, 0));
         assert!(f.unanswered.is_empty());
+    }
+
+    #[test]
+    fn a_word_after_a_period_after_a_suggestion_is_kept() {
+        let mut f = Focus::default();
+        f.surrounding_text("still I'll ".into(), 11, 11);
+        f.sent(Edit::Replace { delete: " ".into(), text: ".".into() });
+        // Firefox on Fedora: the last report again, then the cursor before
+        // the space it deletes, and the result only after " " and "k".
+        assert!(!f.surrounding_text("still I'll ".into(), 11, 11));
+        f.sent(insert(" "));
+        assert!(!f.surrounding_text("still I'll ".into(), 10, 10));
+        assert_eq!(f.expected_before().as_deref(), Some("still I'll. "));
+        f.sent(insert("k"));
+        assert!(!f.surrounding_text("still I'll. ".into(), 12, 12));
+        assert_eq!(f.unanswered, [insert("k")]);
+        assert!(!f.moved);
+        // With no replacement pending, the same report is a click.
+        let mut f = Focus::default();
+        f.surrounding_text("still I'll ".into(), 11, 11);
+        assert!(f.surrounding_text("still I'll ".into(), 10, 10));
+        // So is one at any other place while one is pending.
+        let mut f = Focus::default();
+        f.surrounding_text("still I'll ".into(), 11, 11);
+        f.sent(Edit::Replace { delete: " ".into(), text: ".".into() });
+        assert!(f.surrounding_text("still I'll ".into(), 5, 5));
     }
 
     #[test]
