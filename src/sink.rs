@@ -75,6 +75,9 @@ struct Focus {
 impl Focus {
     fn reset(&mut self) {
         self.seen_reset = true;
+        // Another field can report the same content type. Require fresh
+        // evidence that it reports text before allowing learning there.
+        self.shows_text = false;
     }
 
     fn content_type(&mut self, hint: u32, purpose: u32) {
@@ -92,8 +95,9 @@ impl Focus {
             // The text changed, so a text field has focus again.
             self.use_keys = false;
         }
-        let changed = self.text.as_ref().is_some_and(|t| *t != text || self.cursor != cursor as usize);
-        let elsewhere = changed && !self.sent;
+        let changed = self.text.as_ref().is_some_and(|t| *t != text || self.cursor != cursor as usize || self.anchor != anchor as usize);
+        // A selection may have changed even when its cursor end stayed put.
+        let elsewhere = changed && (!self.sent || cursor != anchor);
         self.moved |= elsewhere;
         self.sent = false;
         self.shows_text |= !text.is_empty();
@@ -337,6 +341,28 @@ mod tests {
         assert!(!f.surrounding_text("abc".into(), 3, 3)); // the app echoing our commit
         assert!(f.surrounding_text("abc".into(), 0, 0)); // a click moved the cursor
         assert!(f.surrounding_text("xabc".into(), 1, 1)); // the app edited the text
+    }
+
+    #[test]
+    fn selecting_a_prefix_ends_the_current_completion() {
+        let mut f = Focus::default();
+        f.surrounding_text("hel".into(), 3, 3);
+        assert!(f.surrounding_text("hel".into(), 3, 0));
+        assert!(!f.surrounding_text("hel".into(), 3, 0));
+        assert!(f.surrounding_text("hel".into(), 3, 3));
+    }
+
+    #[test]
+    fn a_reset_needs_new_text_even_if_the_field_type_did_not_change() {
+        let mut f = Focus::default();
+        f.content_type(TEXT.0, TEXT.1);
+        f.surrounding_text("old".into(), 3, 3);
+        f.reset();
+        f.content_type(TEXT.0, TEXT.1);
+        f.surrounding_text("".into(), 0, 0);
+        assert!(!f.shows_text);
+        f.surrounding_text("a".into(), 1, 1);
+        assert!(f.shows_text);
     }
 
     #[test]

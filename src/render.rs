@@ -19,25 +19,31 @@ pub struct Renderer {
     glyph_bytes: usize,
 }
 
-/// Ask fontconfig for a UI font file once at startup.
-fn find_font() -> Option<Vec<u8>> {
-    let path = std::process::Command::new("fc-match")
-        .args(["-f", "%{file}", "sans-serif:weight=medium"])
+/// Try the system's preferred UI fonts in order. A readable font file
+/// may still use a format that fontdue cannot decode.
+fn find_font() -> Option<Font> {
+    let paths = std::process::Command::new("fc-match")
+        .args(["-s", "-f", "%{file}\n", "sans-serif:weight=medium"])
         .output()
         .ok()
         .and_then(|out| String::from_utf8(out.stdout).ok())
-        .filter(|path| !path.is_empty());
+        .unwrap_or_default();
     let fallbacks = [
         "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
         "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     ];
-    path.into_iter().chain(fallbacks.iter().map(|s| s.to_string())).find_map(|path| std::fs::read(path).ok())
+    paths.lines().chain(fallbacks).find_map(|path| {
+        let bytes = std::fs::read(path).ok()?;
+        Font::from_bytes(bytes, FontSettings::default()).ok()
+    })
 }
 
 impl Renderer {
     pub fn new() -> Self {
-        let font = find_font().and_then(|bytes| Font::from_bytes(bytes, FontSettings::default()).ok());
+        let font = find_font();
         if font.is_none() {
             eprintln!("pointkeys: no font found; labels will be missing");
         }

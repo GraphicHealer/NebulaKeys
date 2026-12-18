@@ -48,6 +48,11 @@ impl Modifiers {
         self.locked.retain(|&m| keep(m));
     }
 
+    /// Repeating a press after consuming a one-shot would type a different key.
+    pub fn has_one_shot(&self) -> bool {
+        !self.one_shot.is_empty()
+    }
+
     /// After a key press: one-shot modifiers end, locked ones stay.
     pub fn clear_one_shot(&mut self) {
         self.one_shot.clear();
@@ -60,6 +65,21 @@ mod tests {
 
     const SHIFT: u16 = 42;
     const CTRL: u16 = 29;
+
+    #[test]
+    fn only_a_pending_one_shot_blocks_repeat() {
+        let mut m = Modifiers::default();
+        assert!(!m.has_one_shot());
+        m.cycle(CTRL);
+        assert!(m.has_one_shot());
+        m.cycle(CTRL);
+        assert!(!m.has_one_shot());
+        m.cycle(SHIFT);
+        assert!(m.has_one_shot());
+        m.clear_one_shot();
+        assert!(!m.has_one_shot());
+        assert!(m.is_locked(CTRL));
+    }
 
     #[test]
     fn first_cycle_is_one_shot() {

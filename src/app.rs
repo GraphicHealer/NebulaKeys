@@ -325,7 +325,9 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
         _: &QueueHandle<App>,
     ) {
         match app.sink.context_event(ctx, event) {
-            Notice::WordReset => app.reset_field(),
+            // A suffix completion ("hel" + "lo ") is sent as plain text.
+            // Drop it, along with any pending accent, when its prefix is gone.
+            Notice::WordReset | Notice::MovedElsewhere => app.reset_field(),
             Notice::Sensitive(sensitive) => {
                 app.typing.sensitive = sensitive;
                 if sensitive {
@@ -333,13 +335,6 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
                     app.reset_field();
                 } else {
                     app.update_suggestions();
-                }
-            }
-            // A dead key waits for the next letter. The app never saw it, so
-            // once the cursor is somewhere else the accent no longer belongs.
-            Notice::MovedElsewhere => {
-                if let Some(km) = app.keymap.as_mut() {
-                    km.reset_compose();
                 }
             }
             Notice::Nothing => {}
@@ -1525,8 +1520,11 @@ impl App {
                 if right && kind != Kind::Char {
                     return;
                 }
+                // Check before perform_key consumes one-shot modifiers.
+                // A held Ctrl+C must not turn into a stream of plain c's.
+                let repeat = !right && !self.typing.mods().has_one_shot() && matches!(kind, Kind::Char | Kind::Space | Kind::Special(_));
                 self.perform_key(r, i, right);
-                if !right && matches!(kind, Kind::Char | Kind::Space | Kind::Special(_)) {
+                if repeat {
                     self.start_repeat(r, i);
                 }
             }
