@@ -594,6 +594,8 @@ impl App {
             Msg::Suggestions(on) => {
                 self.config.suggestions = on;
                 self.config_dirty = true;
+                // A word typed before the switch mustn't pair with one after it.
+                self.reset_field();
                 self.update_suggestions();
                 self.update_tray();
             }
@@ -601,12 +603,19 @@ impl App {
                 self.config.learning = on;
                 self.config_dirty = true;
                 self.predictor.set_use_learned(on);
+                // A word typed before the switch mustn't pair with one after it.
+                self.reset_field();
                 self.update_suggestions();
                 self.update_tray();
             }
             Msg::ForgetLearned => {
                 self.typing.forget_pending_learning();
-                self.predictor.forget();
+                if let Err(err) = self.predictor.forget() {
+                    kde::notify(
+                        "PointKeys couldn't forget everything",
+                        format!("It couldn't clear {err}. It will try again the next time it saves."),
+                    );
+                }
                 self.update_suggestions();
             }
             Msg::Theme(theme) => {

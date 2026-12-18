@@ -230,17 +230,25 @@ impl Predictor {
 
     /// Forget every learned word and pair, and write the empty lists now, so
     /// nothing learned survives on disk or in a later save.
-    pub fn forget(&mut self) {
+    ///
+    /// If a file can't be written, the error names it. The lists stay
+    /// empty in memory, and the next save tries again.
+    pub fn forget(&mut self) -> Result<(), String> {
         self.learned.clear();
         self.learned_next.clear();
         self.dirty = true;
-        self.save();
+        self.write()?;
+        self.dirty = false;
+        Ok(())
     }
 
     pub fn save(&mut self) {
-        if !self.dirty {
-            return;
+        if self.dirty && self.write().is_ok() {
+            self.dirty = false;
         }
+    }
+
+    fn write(&self) -> Result<(), String> {
         if let Some(dir) = self.paths.learned.parent() {
             let _ = fs::create_dir_all(dir);
         }
@@ -251,11 +259,10 @@ impl Predictor {
             self.learned_next.iter().flat_map(|(a, next)| next.iter().map(move |(b, c)| (a, b, c))).collect();
         pairs.sort();
         let pairs: String = pairs.iter().map(|(a, b, c)| format!("{a} {b} {c}\n")).collect();
-        let saved = crate::config::write_atomic(&self.paths.learned, &words).is_ok()
-            && crate::config::write_atomic(&self.paths.learned_next, &pairs).is_ok();
-        if saved {
-            self.dirty = false;
+        for (path, text) in [(&self.paths.learned, words), (&self.paths.learned_next, pairs)] {
+            crate::config::write_atomic(path, &text).map_err(|err| format!("{}: {err}", path.display()))?;
         }
+        Ok(())
     }
 }
 
@@ -316,6 +323,32 @@ mod tests {
             learned: PathBuf::from("/nonexistent/learned.txt"),
             learned_next: PathBuf::from("/nonexistent/learned_next.txt"),
         })
+    }
+
+    #[test]
+    fn forget_clears_memory_and_names_a_file_it_could_not_write() {
+        let mut p = predictor();
+        p.learn("hello");
+        p.learn_pair("hello", "world");
+        let err = p.forget().unwrap_err();
+        assert!(err.contains("/nonexistent/learned.txt"), "{err}");
+        assert!(p.learned.is_empty() && p.learned_next.is_empty());
+        // Still to be saved, so a later save tries again.
+        assert!(p.dirty);
+
+        let dir = std::env::temp_dir().join(format!("pointkeys-forget-{}", std::process::id()));
+        let data = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/data"));
+        let mut p = Predictor::load(Paths {
+            words: Some(data.join("words.txt")),
+            next: Some(data.join("next.txt")),
+            learned: dir.join("learned.txt"),
+            learned_next: dir.join("learned_next.txt"),
+        });
+        p.learn("hello");
+        assert_eq!(p.forget(), Ok(()));
+        assert!(!p.dirty);
+        assert_eq!(fs::read_to_string(dir.join("learned_next.txt")).unwrap(), "");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

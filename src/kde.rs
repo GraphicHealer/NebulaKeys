@@ -178,7 +178,8 @@ fn run_color_scheme(tx: &Sender<Msg>) -> zbus::Result<()> {
 }
 
 /// Show a desktop notification (org.freedesktop.Notifications), off the main thread.
-pub fn notify(summary: &'static str, body: &'static str) {
+pub fn notify(summary: impl Into<String>, body: impl Into<String>) {
+    let (summary, body) = (summary.into(), body.into());
     std::thread::spawn(move || {
         let result = (|| -> zbus::Result<u32> {
             let conn = zbus::blocking::Connection::session()?;
@@ -189,7 +190,7 @@ pub fn notify(summary: &'static str, body: &'static str) {
                 "org.freedesktop.Notifications",
             )?;
             let hints: std::collections::HashMap<&str, zbus::zvariant::Value> = std::collections::HashMap::new();
-            proxy.call("Notify", &("PointKeys", 0u32, "input-keyboard-virtual", summary, body, Vec::<&str>::new(), hints, -1i32))
+            proxy.call("Notify", &("PointKeys", 0u32, "input-keyboard-virtual", &summary, &body, Vec::<&str>::new(), hints, -1i32))
         })();
         if let Err(err) = result {
             eprintln!("pointkeys: could not show a notification ({err})");

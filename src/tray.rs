@@ -182,14 +182,25 @@ const ABOUT_TEXT: &str = concat!(
 /// The keyboard sits on the overlay layer, above every window, so it steps
 /// aside while the dialog is open.
 /// Ask before clearing learned words: a stray click in the menu shouldn't
-/// throw away months of typing. Without kdialog, nothing is cleared.
+/// throw away months of typing. Without kdialog, nothing is cleared, and a
+/// notification says what to do instead.
 fn confirm_forget(tx: &Sender<Msg>, keyboard_visible: bool) {
     let child = std::process::Command::new("kdialog")
         .args(["--title", "PointKeys", "--icon", "input-keyboard-virtual"])
         .args(["--yes-label", "Forget", "--no-label", "Cancel", "--warningyesno"])
         .arg("Forget the words and word pairs PointKeys has learned from your typing?\n\nSuggestions go back to the built-in dictionary.")
         .spawn();
-    let Ok(mut child) = child else { return };
+    let Ok(mut child) = child else {
+        let dir = crate::config::data_dir();
+        crate::kde::notify(
+            "Forget learned words needs kdialog",
+            format!(
+                "Install kdialog to confirm it here. Or quit PointKeys, delete learned.txt and learned_next.txt in {}, and start it again.",
+                dir.display()
+            ),
+        );
+        return;
+    };
     // The keyboard sits above other windows; get it out of the dialog's way.
     if keyboard_visible {
         let _ = tx.send(Msg::Hide);
