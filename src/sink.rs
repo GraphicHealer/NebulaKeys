@@ -220,12 +220,16 @@ impl Focus {
     /// through the input method only if it ends with `delete`, with nothing
     /// selected. If we don't (Konsole reports "" once; or a key or a
     /// replacement isn't reported yet), nothing suggests the cursor moved,
-    /// so Backspaces it is.
+    /// so Backspaces it is, except for the space before punctuation in a
+    /// field that shows its text: it can stay, and a Backspace there could
+    /// land where a click moved the cursor.
     fn replace_plan(&self, delete: &str) -> Replace {
         if !self.moved {
-            let Some(before) = self.expected_before() else { return Replace::Keys };
-            if self.anchor == self.cursor && before.ends_with(delete) {
-                return Replace::InputMethod;
+            match self.expected_before() {
+                Some(before) if self.anchor == self.cursor && before.ends_with(delete) => return Replace::InputMethod,
+                Some(_) => {}
+                None if self.shows_text && delete.trim().is_empty() => {}
+                None => return Replace::Keys,
             }
         }
         if delete.trim().is_empty() {
@@ -686,6 +690,18 @@ mod tests {
     }
 
     #[test]
+    fn a_space_is_never_deleted_blindly() {
+        let mut f = Focus::default();
+        f.surrounding_text("keep ill".into(), 8, 8);
+        f.sent(Edit::Replace { delete: "ill".into(), text: "I'll ".into() });
+        // A report in another text window, with the cursor after "keep":
+        // it can't be replayed, so it passes for a step of the replacement.
+        assert!(!f.surrounding_text("other line\nkeep I'll ".into(), 15, 15));
+        // What is before the cursor is unknown, so the period only adds itself.
+        assert_eq!(f.replace_plan(" "), Replace::InsertOnly);
+    }
+
+    #[test]
     fn split_replacement_with_the_right_cursor_still_takes_the_space() {
         let mut f = Focus::default();
         f.surrounding_text("é ill!".into(), 6, 6);
@@ -822,9 +838,12 @@ mod tests {
         // Our last edit not reported back yet: it is before the cursor.
         f.sent(insert(" "));
         assert_eq!(f.replace_plan(" "), Replace::InputMethod);
-        // After a key that isn't reported yet, we can't know.
+        // After a key that isn't reported yet, we can't know: a word goes
+        // with Backspaces, but a space before punctuation is never deleted
+        // blindly in a field that shows its text.
         f.keys = 1;
-        assert_eq!(f.replace_plan(" "), Replace::Keys);
+        assert_eq!(f.replace_plan("hello "), Replace::Keys);
+        assert_eq!(f.replace_plan(" "), Replace::InsertOnly);
         f.keys = 0;
         // The cursor moved to the start: add the mark, delete nothing.
         f.surrounding_text("hello ".into(), 0, 0);
