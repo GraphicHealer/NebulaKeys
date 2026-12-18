@@ -89,16 +89,23 @@ config_dir="$(xdg_dir "${XDG_CONFIG_HOME-}" "$HOME/.config")"
 autostart="$config_dir/autostart/pointkeys.desktop"
 # Whether desktop file $1 (such as KWin's input method setting) is PointKeys
 # from this install or an earlier one, which may have used another
-# XDG_DATA_HOME, in the home folder or not: one of ours runs $bin_dest. A
-# package's (/usr/bin/pointkeys) or another program's is left alone.
+# XDG_DATA_HOME, in the home folder or not: one of ours runs $bin_dest, also
+# after an edit (an environment variable before it, say). A package's
+# (/usr/bin/pointkeys) or another program's is left alone.
 ours() {
+    local line
     [[ "${1##*/}" == pointkeys.desktop ]] || return 1
-    if [[ -f "$1" ]]; then
-        grep -qxF "Exec=$bin_dest --show" "$1"
-    else
-        # We can still repair a missing entry at a known location.
-        [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" ]]
+    if [[ ! -f "$1" ]]; then
+        # Gone, so there is nothing to protect: ours if one of ours went there.
+        [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" || "$1" == "$HOME"/*/applications/pointkeys.desktop ]]
+        return
     fi
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" == Exec=* ]] || continue
+        line=" ${line#Exec=} "
+        [[ "${line//\"/ }" == *" $bin_dest "* ]] && return 0
+    done < "$1"
+    return 1
 }
 
 # Before restarting, wait for the old process with this command line.
@@ -155,13 +162,26 @@ take_slot() {
     return 1
 }
 
+# Put KWin's settings back as they were before take_slot. A distribution's
+# default must not come back as the user's own choice, or the next install
+# would leave it alone.
+restore_slot() {
+    if [[ "$current_im" == "$user_im" ]]; then
+        set_slot "$current_im" "$old_enabled" || true
+    else
+        release_slot || true
+    fi
+    slot_matches "$current_im" "$old_enabled"
+}
+
 # Find or build the binary, and make sure it runs here, before changing
 # anything: a binary that can't start (built against a newer glibc than this
 # system has) must not take KWin's keyboard slot or replace a working install.
 if ! $uninstall; then
     for path in "$desktop" "$autostart"; do
         if [[ -e "$path" ]] && ! ours "$path"; then
-            echo "install: $path belongs to a different installation. Leaving it unchanged." >&2
+            echo "install: $path starts another program, not $bin_dest." >&2
+            echo "Rename or remove it, then run this again. Nothing was changed." >&2
             exit 1
         fi
     done
@@ -272,10 +292,8 @@ if $use_slot; then
     else
         echo "install: couldn't set PointKeys as KWin's virtual keyboard." >&2
         # Retain the old desktop file and autostart entry on failure.
-        if ! slot_matches "$current_im" "$old_enabled"; then
-            if ! set_slot "$current_im" "$old_enabled" || ! slot_matches "$current_im" "$old_enabled"; then
-                echo "Couldn't restore the previous settings. Check System Settings > Keyboard > Virtual Keyboard." >&2
-            fi
+        if ! restore_slot; then
+            echo "Couldn't restore the previous settings. Check System Settings > Keyboard > Virtual Keyboard." >&2
         fi
         exit 1
     fi

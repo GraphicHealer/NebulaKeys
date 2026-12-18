@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
     case $1 in --notify) ;; --file) file=$2; shift ;; --group) group=$2; shift ;; --key) key=$2; shift ;; *) value=$1 ;; esac
     shift
 done
-if [[ "$key" == InputMethod && -n "$value" && -n "${FAKE_REJECT_IM:-}" ]]; then
+if [[ "$key" == InputMethod && "$value" == *"${FAKE_REJECT_IM:-no such path}"* ]]; then
     exit 1
 fi
 path="${XDG_CONFIG_HOME:-$HOME/.config}/$file"
@@ -173,11 +173,57 @@ check "reports unverified startup" 'grep -q "confirm the new PointKeys" "$work/o
 
 echo "KWin setting cannot be written"
 setup good
-export FAKE_REJECT_IM=1
+export FAKE_REJECT_IM=pointkeys.desktop
 install_sh; status=$?
 check "fails when configuration fails" '[ $status != 0 ]'
 check "no startup claim for failed configuration" '! grep -q "Installed" "$work/out"'
 check "reports a configuration problem" 'grep -q "set PointKeys as KWin" "$work/out"'
+
+echo "KWin setting cannot be written: what was there before comes back"
+setup good
+printf '[Wayland]\nInputMethod=/usr/share/applications/default.desktop\nVirtualKeyboardEnabled=true\n' > "$work/system/kwinrc"
+export FAKE_REJECT_IM=pointkeys.desktop
+install_sh
+check "the distribution's default is still not a choice of the user's" '[ "$(im)" = /usr/share/applications/default.desktop ] && [ -z "$(user_im)" ]'
+unset FAKE_REJECT_IM
+install_sh
+check "so the next install takes the slot" '[ "$(im)" = "$desktop" ]'
+setup good
+printf '[Wayland]\nInputMethod=/usr/share/applications/default.desktop\nVirtualKeyboardEnabled=true\n' > "$work/system/kwinrc"
+kwriteconfig6 --file kwinrc --group Wayland --key InputMethod ""
+kwriteconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled false
+export FAKE_REJECT_IM=pointkeys.desktop
+install_sh
+check "None, chosen by the user, stays None" '[ -z "$(im)" ] && [ "$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled)" = false ]'
+
+echo "PointKeys' own desktop file, edited: still ours"
+for exec in "env QT_SCALE_FACTOR=1 BIN --show" '"BIN" --show' "BIN"; do
+    setup good
+    install_sh
+    sed -i "s|^Exec=.*|Exec=${exec/BIN/$HOME/.local/bin/pointkeys}|" "$desktop"
+    good_bin "$pkg/pointkeys" "a newer build"
+    install_sh; status=$?
+    check "upgrade works ($exec)" '[ $status = 0 ] && [ "$(im)" = "$desktop" ] && kwin_runs_installed'
+    sed -i "s|^Exec=.*|Exec=${exec/BIN/$HOME/.local/bin/pointkeys}|" "$desktop"
+    install_sh --uninstall
+    check "uninstall frees the slot and removes it ($exec)" '[ -z "$(im)" ] && [ ! -e "$desktop" ]'
+done
+
+echo "Another program's launcher where ours goes: nothing changes"
+setup good
+mkdir -p "${desktop%/*}"
+printf '[Desktop Entry]\nExec=%s-old --show\n' "$HOME/.local/bin/pointkeys" > "$desktop"
+before="$(snapshot)"
+install_sh; status=$?
+check "exits non-zero" '[ $status != 0 ]'
+check "nothing changed" '[ "$(snapshot)" = "$before" ]'
+check "says what to do" 'grep -q "Rename or remove it" "$work/out"'
+
+echo "Slot set to a desktop file of ours that is gone: still freed"
+setup good
+kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$HOME/data/applications/pointkeys.desktop"
+install_sh; status=$?
+check "install takes the slot" '[ $status = 0 ] && [ "$(im)" = "$desktop" ]'
 
 echo "Custom launcher in a different directory under HOME"
 setup good
