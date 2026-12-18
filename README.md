@@ -2,7 +2,7 @@
 
 A small, fast on-screen keyboard for **KDE Plasma on Wayland**, written in Rust.
 
-**Website:** [dlnkd.github.io/pointkeys](https://dlnkd.github.io/pointkeys/), with a short guide for new users: what it needs, how to install it, and how to use it.
+**Website:** [dlnkd.com/pointkeys](https://dlnkd.com/pointkeys/), with a short guide for new users: what it needs, how to install it, and how to use it.
 
 It works with a **mouse** or a **touch screen**. It was designed for a mouse, and touch support is new, so feedback from touch screen users is welcome: please [open an issue](../../issues).
 
