@@ -2,6 +2,8 @@
 //! focused, key presses (keys.rs) otherwise. Hides which path is used, and the
 //! workaround for clients that drop input-method text without saying so.
 
+use std::collections::VecDeque;
+
 use wayland_protocols::wp::input_method::zv1::client::zwp_input_method_context_v1::{self, ZwpInputMethodContextV1};
 
 use crate::keymap::{self, SystemKeymap};
@@ -24,6 +26,8 @@ pub enum Notice {
     /// The text or cursor changed, and not because of what we sent: the user
     /// clicked elsewhere in the field, or the app changed it.
     MovedElsewhere,
+    /// The field reported its text, changed only by what we sent if at all.
+    Reported,
 }
 
 /// Whether a focused client still accepts input-method text.
@@ -50,6 +54,17 @@ pub enum Sent {
     Cancelled,
 }
 
+/// Something we sent that the app hasn't reported yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Edit {
+    /// Text committed at the cursor.
+    Insert(String),
+    /// `delete`, right before the cursor, replaced with `text`.
+    Replace { delete: String, text: String },
+    /// Text typed as keys: what the app makes of it can't be known.
+    Keys,
+}
+
 #[derive(Default)]
 struct Focus {
     seen_reset: bool,
@@ -60,9 +75,15 @@ struct Focus {
     cursor: usize,
     anchor: usize,
     use_keys: bool,
-    /// We sent something since the last surrounding text, so the next one
-    /// may be the app reporting it.
-    sent: bool,
+    /// Edits we sent that the app hasn't reported yet, oldest first. It
+    /// reports each with one change, in order, and can be slow: Firefox
+    /// reports one only when we send the next.
+    unanswered: VecDeque<Edit>,
+    /// Keys we sent whose effect can't be known (Enter, an arrow, a
+    /// shortcut, each repeat of a held Backspace), so a change may be the
+    /// app reporting one. Some change nothing (Ctrl+C), so none of them
+    /// count once the app reports text we sent after them.
+    keys: u32,
     /// The text or cursor changed without our doing since we last typed.
     moved: bool,
     /// The field has reported text, so what is typed in it shows. A
@@ -89,17 +110,59 @@ impl Focus {
         self.content = Some((hint, purpose));
     }
 
+    /// Whether a report is the same as the last one. Firefox repeats its
+    /// last report before it reports what we typed, so a repeat is not that
+    /// report.
+    fn repeats(&self, text: &str, cursor: u32, anchor: u32) -> bool {
+        self.text.as_deref() == Some(text) && self.cursor == cursor as usize && self.anchor == anchor as usize
+    }
+
     /// Returns whether the text or cursor changed without our doing.
     fn surrounding_text(&mut self, text: String, cursor: u32, anchor: u32) -> bool {
+        if self.repeats(&text, cursor, anchor) {
+            return false;
+        }
         if self.text.as_ref().is_some_and(|t| *t != text) {
             // The text changed, so a text field has focus again.
             self.use_keys = false;
         }
-        let changed = self.text.as_ref().is_some_and(|t| *t != text || self.cursor != cursor as usize || self.anchor != anchor as usize);
+        // Not a repeat, so anything reported before changed. The first
+        // report is how the field was when it got focus, not an answer.
+        let changed = self.text.is_some();
+        // What we sent is reported in order. A change that shows the text
+        // of an edit we sent, right before the cursor, answers it and all
+        // before it, keys included (they were handled, or changed nothing,
+        // as Ctrl+C does). One that doesn't can't answer a commit, which
+        // always ends up there: it answers a key, a step of a replacement
+        // (Firefox reports one in steps), or text typed as keys. Otherwise
+        // the user moved the cursor, and what we sent will never be reported.
+        let shown = text.get(..cursor as usize).and_then(|before| {
+            self.unanswered.iter().position(|edit| match edit {
+                Edit::Insert(sent) | Edit::Replace { text: sent, .. } => before.ends_with(sent.as_str()),
+                Edit::Keys => false,
+            })
+        });
+        let ours = changed
+            && match (shown, self.unanswered.front()) {
+                (Some(i), _) => {
+                    self.unanswered.drain(..=i);
+                    self.keys = 0;
+                    true
+                }
+                (None, Some(Edit::Replace { .. })) => true,
+                (None, Some(Edit::Keys)) => self.unanswered.pop_front().is_some(),
+                (None, _) if self.keys > 0 => {
+                    self.keys -= 1;
+                    true
+                }
+                (None, _) => {
+                    self.unanswered.clear();
+                    false
+                }
+            };
         // A selection may have changed even when its cursor end stayed put.
-        let elsewhere = changed && (!self.sent || cursor != anchor);
+        let elsewhere = changed && (!ours || cursor != anchor);
         self.moved |= elsewhere;
-        self.sent = false;
         self.shows_text |= !text.is_empty();
         self.cursor = cursor as usize;
         self.anchor = anchor as usize;
@@ -111,19 +174,20 @@ impl Focus {
     ///
     /// If the cursor moved without our doing since we last typed, `delete`
     /// isn't before it any more, even if the text there happens to match (a
-    /// space): deleting would remove text the user didn't type here. If the
-    /// app has reported its text since our last edit, that report is
-    /// current: delete through the input method only if `delete` is right
-    /// before the cursor with nothing selected. Without a current report
-    /// (Konsole reports "" once; or the report of our last edit hasn't
-    /// arrived) nothing suggests the cursor moved, so Backspaces it is.
+    /// space): deleting would remove text the user didn't type here. If we
+    /// know what is before the cursor (see `expected_before`), delete
+    /// through the input method only if it ends with `delete`, with nothing
+    /// selected. If we don't (Konsole reports "" once; or a key or a
+    /// replacement isn't reported yet), nothing suggests the cursor moved,
+    /// so Backspaces it is.
     fn replace_plan(&self, delete: &str) -> Replace {
-        if !self.moved && (self.text.is_none() || self.sent) {
-            return Replace::Keys;
+        if !self.moved {
+            let Some(before) = self.expected_before() else { return Replace::Keys };
+            if self.anchor == self.cursor && before.ends_with(delete) {
+                return Replace::InputMethod;
+            }
         }
-        if !self.moved && self.anchor == self.cursor && self.before_cursor_ends_with(delete) {
-            Replace::InputMethod
-        } else if delete.trim().is_empty() {
+        if delete.trim().is_empty() {
             // The space before punctuation: just add the mark.
             Replace::InsertOnly
         } else {
@@ -131,12 +195,88 @@ impl Focus {
         }
     }
 
-    /// Whether the client reported `s` right before the cursor. A client that
-    /// keeps this up to date also carries out requests to delete text; one
-    /// that doesn't (Konsole reports "" once) ignores them.
-    fn before_cursor_ends_with(&self, s: &str) -> bool {
-        self.text.as_deref().and_then(|t| t.get(..self.cursor)).is_some_and(|before| before.ends_with(s))
+    /// The text before the cursor: what the field last reported, and what
+    /// we committed since. Only for a field that shows its text: one that
+    /// keeps it up to date also carries out requests to delete text, and
+    /// one that doesn't (Konsole reports "" once) ignores them. Unknown
+    /// while a key or a replacement we sent isn't reported yet.
+    fn expected_before(&self) -> Option<String> {
+        if !self.shows_text || self.keys > 0 {
+            return None;
+        }
+        self.with_unanswered()
     }
+
+    /// The text before the cursor in the field's last report, with the
+    /// edits we sent since applied, unless one can't be known.
+    fn with_unanswered(&self) -> Option<String> {
+        let mut text = self.before_cursor()?.to_string();
+        for edit in &self.unanswered {
+            match edit {
+                Edit::Insert(inserted) => text += inserted,
+                Edit::Replace { delete, text: inserted } => {
+                    text.truncate(text.strip_suffix(delete.as_str())?.len());
+                    text += inserted;
+                }
+                Edit::Keys => return None,
+            }
+        }
+        Some(text)
+    }
+
+    /// Note an edit we sent, which the app will report.
+    fn sent(&mut self, edit: Edit) {
+        // A field that never answers (Konsole) needs no record.
+        if self.unanswered.len() >= 64 {
+            self.unanswered.clear();
+        }
+        self.unanswered.push_back(edit);
+    }
+
+    /// Whether the field shows `words` as the last words before the cursor
+    /// (see `field_shows`), with the edits we sent since its last report,
+    /// unless one can't be known. `reported`: the report just came, after
+    /// everything asked about was typed, so it counts on its own too.
+    fn shows_words(&self, words: &[&str], reported: bool) -> bool {
+        let Some(before) = self.before_cursor() else { return false };
+        self.with_unanswered().is_some_and(|expected| field_shows(before, &expected, words))
+            || (reported && field_shows(before, before, words))
+    }
+
+    fn before_cursor(&self) -> Option<&str> {
+        self.text.as_deref().and_then(|t| t.get(..self.cursor))
+    }
+}
+
+/// Whether a field shows `words` (a word, or the word before it and the
+/// word) as its last words: `before` is the text it reported before the
+/// cursor, and `expected` that with what we sent since. Its report must
+/// show at least the start of the last word: one typed entirely since might
+/// have gone somewhere else.
+pub fn field_shows(before: &str, expected: &str, words: &[&str]) -> bool {
+    last_word_start(expected, words).is_some_and(|start| start < before.len())
+}
+
+/// Where the last of `words` starts, if they are the last words of `text`:
+/// whole words, separated by whitespace, with nothing after the last one
+/// but spaces, punctuation or digits (what ended it).
+fn last_word_start(text: &str, words: &[&str]) -> Option<usize> {
+    let wordy = |c: char| c.is_alphabetic() || c == '\'';
+    let mut rest = text.trim_end_matches(|c: char| !wordy(c));
+    let mut start = None;
+    for (i, word) in words.iter().rev().enumerate() {
+        if i > 0 {
+            let spaced = rest.trim_end_matches(char::is_whitespace);
+            if spaced.len() == rest.len() {
+                return None;
+            }
+            rest = spaced;
+        }
+        let head = rest.strip_suffix(word).filter(|head| !word.is_empty() && !head.ends_with(wordy))?;
+        start.get_or_insert(head.len());
+        rest = head;
+    }
+    start
 }
 
 pub struct Sink {
@@ -167,6 +307,16 @@ impl Sink {
     /// keyboard slot no field does either.
     pub fn field_learnable(&self) -> bool {
         self.context.is_some() && self.focus.content.is_some() && self.focus.shows_text
+    }
+
+    /// Whether the focused field shows `words` (a word, or a word and the
+    /// one before it) as the last words before the cursor. A word is learned
+    /// only once its field shows it, so a field that never does, such as a
+    /// terminal behind a field that seemed to have focus, learns nothing.
+    ///
+    /// `reported`: the field just reported its text (see `Focus::shows_words`).
+    pub fn shows_words(&self, words: &[&str], reported: bool) -> bool {
+        self.context.is_some() && self.focus.shows_words(words, reported)
     }
 
     /// A text field got focus.
@@ -204,9 +354,10 @@ impl Sink {
                 return Notice::WordReset;
             }
             zwp_input_method_context_v1::Event::SurroundingText { text, cursor, anchor } => {
-                if self.focus.surrounding_text(text, cursor, anchor) {
-                    return Notice::MovedElsewhere;
+                if self.focus.repeats(&text, cursor, anchor) {
+                    return Notice::Nothing;
                 }
+                return if self.focus.surrounding_text(text, cursor, anchor) { Notice::MovedElsewhere } else { Notice::Reported };
             }
             _ => {}
         }
@@ -218,20 +369,23 @@ impl Sink {
         if matches!(output, Output::Learn(_) | Output::LearnPair(..)) {
             return Sent::Done;
         }
-        // Decided before `sent` is set for this output.
+        // Decided before this output is counted as sent.
         let plan = match &output {
             Output::Replace { delete, .. } => Some(self.focus.replace_plan(delete)),
             _ => None,
         };
-        self.focus.sent = true;
         self.focus.moved = false;
         match output {
             Output::Text(text) => self.type_text(&text, keymap),
-            Output::Key { code, held } => self.keys.tap(code, &held),
+            Output::Key { code, held } => {
+                self.focus.keys += 1;
+                self.keys.tap(code, &held);
+            }
             Output::Replace { delete, text } => match (self.target(), plan) {
                 (Some((context, serial)), Some(Replace::InputMethod)) => {
                     context.delete_surrounding_text(-(delete.len() as i32), delete.len() as u32);
-                    context.commit_string(serial, text);
+                    context.commit_string(serial, text.clone());
+                    self.focus.sent(Edit::Replace { delete, text });
                 }
                 (Some(_), Some(Replace::InsertOnly)) => self.type_text(&text, keymap),
                 (Some(_), Some(Replace::Cancel)) => return Sent::Cancelled,
@@ -259,14 +413,18 @@ impl Sink {
     fn type_text(&mut self, text: &str, keymap: Option<&mut SystemKeymap>) {
         if let Some((context, serial)) = self.target() {
             context.commit_string(serial, text.to_string());
+            self.focus.sent(Edit::Insert(text.to_string()));
             return;
         }
         self.type_keys(text, keymap);
     }
 
-    /// Type `text` as key presses on the system layout.
+    /// Type `text` as key presses on the system layout. The app may report
+    /// them in one change or several: counted as one, any more look like
+    /// changes we didn't make, which only ends the word.
     fn type_keys(&mut self, text: &str, keymap: Option<&mut SystemKeymap>) {
         let Some(km) = keymap else { return };
+        self.focus.sent(Edit::Keys);
         let level3 = km.level3_code();
         for ch in text.chars() {
             let Some((strokes, _)) = km.plan_char(ch, false) else { continue };
@@ -286,7 +444,93 @@ impl Sink {
 
 #[cfg(test)]
 mod tests {
-    use super::{Focus, Replace};
+    use super::{Edit, Focus, Replace, field_shows, last_word_start};
+
+    fn insert(text: &str) -> Edit {
+        Edit::Insert(text.into())
+    }
+
+    fn ends_with_words(text: &str, words: &[&str]) -> bool {
+        last_word_start(text, words).is_some()
+    }
+
+    #[test]
+    fn a_word_shows_when_it_is_the_last_before_the_cursor() {
+        // Ended by a space, punctuation, a digit, or not yet ended.
+        for before in ["hello", "hi hello", "hello ", "hello, ", "hello-", "hello5", "line\nhello\n"] {
+            assert!(ends_with_words(before, &["hello"]), "{before:?}");
+        }
+        // Not the last word, part of a longer one, or missing.
+        for before in ["", " ", "hello world", "shello", "hello's", "hell", "x"] {
+            assert!(!ends_with_words(before, &["hello"]), "{before:?}");
+        }
+        assert!(ends_with_words("I'm don't ", &["don't"]));
+        assert!(ends_with_words("café ", &["café"]));
+        assert!(!ends_with_words("", &[""]));
+    }
+
+    #[test]
+    fn a_pair_shows_when_only_a_space_is_between() {
+        assert!(ends_with_words("how are", &["how", "are"]));
+        assert!(ends_with_words("so how are ", &["how", "are"]));
+        assert!(!ends_with_words("how, are", &["how", "are"]));
+        assert!(!ends_with_words("howare", &["how", "are"]));
+        assert!(!ends_with_words("show are", &["how", "are"]));
+        assert!(!ends_with_words("are", &["how", "are"]));
+        assert!(!ends_with_words("how are you", &["how", "are"]));
+    }
+
+    #[test]
+    fn what_shows_is_the_text_before_the_cursor() {
+        let mut f = Focus::default();
+        assert!(!f.shows_words(&["hello"], false));
+        f.surrounding_text("hello world".into(), 5, 5);
+        assert!(f.shows_words(&["hello"], false));
+        f.surrounding_text("hello world".into(), 11, 11);
+        assert!(!f.shows_words(&["hello"], false));
+    }
+
+    #[test]
+    fn a_word_shows_if_the_field_reported_its_start() {
+        // Firefox on Fedora reports a commit only when the next one comes.
+        assert!(field_shows("very muc", "very much", &["much"]));
+        assert!(field_shows("very muc", "very much", &["very", "much"]));
+        assert!(field_shows("ver", "very ", &["very"]));
+        assert!(field_shows("nic", "nice ", &["nice"]));
+        // Typed entirely since the report: it may have gone elsewhere.
+        assert!(!field_shows("so ", "so hello ", &["hello"]));
+        assert!(!field_shows("", "hello", &["hello"]));
+        assert!(!field_shows("good ", "good night ", &["good", "night"]));
+        // Glued to what was there.
+        assert!(!field_shows("much", "muchnice ", &["nice"]));
+        // "dont" accepted as "don't": the field showed the start.
+        assert!(field_shows("don", "don't ", &["don't"]));
+    }
+
+    #[test]
+    fn a_report_and_what_it_has_yet_to_show() {
+        let mut f = Focus::default();
+        f.surrounding_text("thank you very much\n".into(), 20, 20); // when it got focus
+        for letter in ["v", "e"] {
+            f.sent(insert(letter));
+        }
+        // The report of the "v" comes after the "e" was sent.
+        assert!(!f.surrounding_text("v".into(), 1, 1));
+        f.sent(insert("r"));
+        assert!(!f.surrounding_text("ve".into(), 2, 2));
+        assert!(f.shows_words(&["ver"], false));
+        // Something whose result we can't know: wait for the report.
+        f.sent(Edit::Keys);
+        assert!(!f.shows_words(&["ver"], false));
+        assert!(!f.surrounding_text("ver".into(), 3, 3));
+        assert!(!f.shows_words(&["ver"], false));
+        assert!(!f.surrounding_text("ver ".into(), 4, 4));
+        assert!(f.shows_words(&["ver"], false));
+        // A report that comes after the word counts on its own.
+        f.sent(insert("x"));
+        assert!(!f.shows_words(&["ver"], false));
+        assert!(f.shows_words(&["ver"], true));
+    }
 
     const TEXT: (u32, u32) = (0, 0);
     const OTHER: (u32, u32) = (0, 3);
@@ -320,16 +564,21 @@ mod tests {
     #[test]
     fn deleting_needs_the_text_before_the_cursor() {
         let mut f = Focus::default();
-        assert!(!f.before_cursor_ends_with(" "));
+        assert_eq!(f.expected_before(), None);
         f.surrounding_text("".into(), 0, 0); // Konsole
-        assert!(!f.before_cursor_ends_with(" "));
+        assert_eq!(f.expected_before(), None);
         f.surrounding_text("hello there".into(), 6, 6);
-        assert!(f.before_cursor_ends_with(" "));
+        assert_eq!(f.expected_before().as_deref(), Some("hello "));
         f.surrounding_text("hello there".into(), 5, 5);
-        assert!(!f.before_cursor_ends_with(" "));
+        assert_eq!(f.expected_before().as_deref(), Some("hello"));
+        // What we committed since, as far as we know it.
+        f.sent(insert(" x"));
+        assert_eq!(f.expected_before().as_deref(), Some("hello x"));
+        f.sent(Edit::Keys);
+        assert_eq!(f.expected_before(), None);
         // A cursor past the end, or inside a character, is ignored.
         f.surrounding_text("é".into(), 1, 1);
-        assert!(!f.before_cursor_ends_with(" "));
+        assert_eq!(f.expected_before(), None);
     }
 
     #[test]
@@ -337,10 +586,105 @@ mod tests {
         let mut f = Focus::default();
         assert!(!f.surrounding_text("ab".into(), 2, 2)); // first report
         assert!(!f.surrounding_text("ab".into(), 2, 2)); // unchanged
-        f.sent = true;
+        f.sent(insert("c"));
         assert!(!f.surrounding_text("abc".into(), 3, 3)); // the app echoing our commit
         assert!(f.surrounding_text("abc".into(), 0, 0)); // a click moved the cursor
         assert!(f.surrounding_text("xabc".into(), 1, 1)); // the app edited the text
+    }
+
+    #[test]
+    fn a_repeated_report_is_not_the_report_of_what_we_typed() {
+        let mut f = Focus::default();
+        f.surrounding_text("thank you ver".into(), 13, 13);
+        f.sent(insert("a"));
+        // Firefox repeats its last report, then reports the "a".
+        assert!(!f.surrounding_text("thank you ver".into(), 13, 13));
+        assert_eq!(f.unanswered.len(), 1);
+        assert!(!f.surrounding_text("thank you vera".into(), 14, 14));
+        assert!(f.unanswered.is_empty() && !f.moved);
+        // A click elsewhere after that still counts.
+        assert!(f.surrounding_text("thank you vera".into(), 0, 0));
+    }
+
+    #[test]
+    fn a_report_that_comes_after_the_next_send_is_still_ours() {
+        let mut f = Focus::default();
+        f.surrounding_text("ver".into(), 3, 3);
+        // "y " from a suggestion, then "m", before the app reported the first.
+        f.sent(insert("y "));
+        f.sent(insert("m"));
+        assert!(!f.surrounding_text("very ".into(), 5, 5));
+        assert!(!f.surrounding_text("very m".into(), 6, 6));
+        assert!(!f.moved);
+        // Both answered: a click elsewhere counts again.
+        assert!(f.surrounding_text("very m".into(), 2, 2));
+    }
+
+    #[test]
+    fn a_key_may_change_the_text_once() {
+        let mut f = Focus::default();
+        f.surrounding_text("hel".into(), 3, 3);
+        // Backspace, then "p" before the app reported the Backspace.
+        f.keys = 1;
+        f.sent(insert("p"));
+        assert!(!f.surrounding_text("he".into(), 2, 2));
+        assert!(!f.surrounding_text("hep".into(), 3, 3));
+        assert!(f.surrounding_text("hep".into(), 0, 0));
+    }
+
+    #[test]
+    fn a_key_is_answered_before_the_text_after_it() {
+        let mut f = Focus::default();
+        f.surrounding_text("hi".into(), 2, 2);
+        // Enter, then "d", reported late: first the new line, then the "d".
+        f.keys = 1;
+        f.sent(insert("d"));
+        assert!(!f.surrounding_text("".into(), 0, 0));
+        assert!(!f.surrounding_text("d".into(), 1, 1));
+        assert!(f.unanswered.is_empty() && f.keys == 0);
+        // Ctrl+C changes nothing: the report of the "a" after it answers both.
+        f.keys = 1;
+        f.sent(insert("a"));
+        assert!(!f.surrounding_text("da".into(), 2, 2));
+        assert!(f.unanswered.is_empty() && f.keys == 0);
+        // So a click elsewhere after that still counts.
+        assert!(f.surrounding_text("da".into(), 0, 0));
+    }
+
+    #[test]
+    fn keys_reported_after_the_last_of_them_are_still_ours() {
+        let mut f = Focus::default();
+        f.surrounding_text("helping".into(), 7, 7);
+        // A held Backspace: three repeats before the app reports the first.
+        f.keys = 3;
+        assert!(!f.surrounding_text("helpin".into(), 6, 6));
+        assert!(!f.surrounding_text("helpi".into(), 5, 5));
+        assert!(!f.surrounding_text("help".into(), 4, 4));
+        assert!(f.surrounding_text("help".into(), 0, 0));
+    }
+
+    #[test]
+    fn a_click_shows_none_of_what_we_sent() {
+        let mut f = Focus::default();
+        // Firefox on Fedora: the "l" isn't reported yet when the user clicks.
+        f.surrounding_text(" hea he".into(), 7, 7);
+        f.sent(insert("l"));
+        assert!(f.surrounding_text("thank you".into(), 0, 0));
+        assert!(f.unanswered.is_empty());
+    }
+
+    #[test]
+    fn a_replacement_is_reported_in_steps() {
+        let mut f = Focus::default();
+        f.surrounding_text("don".into(), 3, 3);
+        f.sent(insert("t"));
+        f.sent(Edit::Replace { delete: "dont".into(), text: "don't ".into() });
+        assert!(!f.surrounding_text("dont".into(), 4, 4));
+        f.sent(insert("k"));
+        // Firefox, halfway through the replacement.
+        assert!(!f.surrounding_text("thank you\ndont".into(), 10, 10));
+        assert!(!f.surrounding_text("don't k".into(), 7, 7));
+        assert!(f.unanswered.is_empty() && !f.moved);
     }
 
     #[test]
@@ -372,9 +716,13 @@ mod tests {
         assert_eq!(f.replace_plan(" "), Replace::Keys);
         f.surrounding_text("hello ".into(), 6, 6);
         assert_eq!(f.replace_plan(" "), Replace::InputMethod);
-        // Our last edit not reported back yet: nothing says the cursor moved.
-        f.sent = true;
+        // Our last edit not reported back yet: it is before the cursor.
+        f.sent(insert(" "));
+        assert_eq!(f.replace_plan(" "), Replace::InputMethod);
+        // After a key that isn't reported yet, we can't know.
+        f.keys = 1;
         assert_eq!(f.replace_plan(" "), Replace::Keys);
+        f.keys = 0;
         // The cursor moved to the start: add the mark, delete nothing.
         f.surrounding_text("hello ".into(), 0, 0);
         assert_eq!(f.replace_plan(" "), Replace::InsertOnly);
@@ -395,7 +743,7 @@ mod tests {
         assert_eq!(f.replace_plan(" "), Replace::InsertOnly);
         // Typing there makes it ours again.
         f.moved = false;
-        f.sent = true;
+        f.sent(insert("x"));
         f.surrounding_text("keep xthis hello ".into(), 6, 6);
         assert_eq!(f.replace_plan("x"), Replace::InputMethod);
     }
@@ -404,7 +752,9 @@ mod tests {
     fn konsole_keeps_the_backspace_fallback() {
         let mut f = Focus::default();
         f.surrounding_text("".into(), 0, 0); // reported once, never again
-        f.sent = true; // we typed the word and its space
+        // We typed the word and its space.
+        f.sent(insert("hello"));
+        f.sent(insert(" "));
         assert_eq!(f.replace_plan(" "), Replace::Keys);
     }
 

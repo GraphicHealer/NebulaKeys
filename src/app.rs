@@ -61,7 +61,7 @@ use crate::predict::{self, Predictor};
 use crate::render::{Renderer, Rgba, rgba_to_argb};
 use crate::sink::{Notice, Sent, Sink};
 use crate::theme::{DARK, LIGHT, Palette};
-use crate::typing::{Output, Typing};
+use crate::typing::{Output, Typing, Unconfirmed};
 use crate::{Msg, ipc, kde, tray};
 use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
 
@@ -152,6 +152,8 @@ pub struct App {
     /// The output the panel is on (from wl_surface.enter); its size bounds the panel.
     panel_output: Option<wl_output::WlOutput>,
     learned_save_pending: bool,
+    /// Finished words waiting for their field to show them.
+    unconfirmed: Unconfirmed,
     /// The config changed and is saved after the current events (not mid-drag).
     config_dirty: bool,
     /// A margin change is in flight; positions until KWin confirms it may be stale.
@@ -337,6 +339,7 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
                     app.update_suggestions();
                 }
             }
+            Notice::Reported => app.confirm_learning(true),
             Notice::Nothing => {}
         }
     }
@@ -479,6 +482,7 @@ pub fn run(mode: Mode) -> bool {
         last_relative: None,
         panel_output: None,
         learned_save_pending: false,
+        unconfirmed: Unconfirmed::default(),
         config_dirty: false,
         move_sync_pending: false,
         keyboard: None,
@@ -610,6 +614,7 @@ impl App {
             }
             Msg::ForgetLearned => {
                 self.typing.forget_pending_learning();
+                self.unconfirmed.clear();
                 if let Err(err) = self.predictor.forget() {
                     kde::alert(
                         "PointKeys couldn't forget everything",
@@ -987,6 +992,7 @@ impl App {
 
     /// The focused field changed under us: drop the word and any pending dead key.
     fn reset_field(&mut self) {
+        self.unconfirmed.clear();
         let out = self.typing.field_reset(self.keymap.as_mut());
         self.send(out);
     }
@@ -1004,16 +1010,11 @@ impl App {
     fn send(&mut self, outputs: Vec<Output>) {
         for output in outputs {
             match output {
-                Output::Learn(word) => {
+                Output::Learn(_) | Output::LearnPair(..) => {
                     if self.recording() {
-                        self.predictor.learn(&word);
-                        self.schedule_learned_save();
-                    }
-                }
-                Output::LearnPair(previous, word) => {
-                    if self.recording() {
-                        self.predictor.learn_pair(&previous, &word);
-                        self.schedule_learned_save();
+                        self.unconfirmed.hold(output);
+                        // Before anything sent after it.
+                        self.confirm_learning(false);
                     }
                 }
                 output => {
@@ -1028,6 +1029,27 @@ impl App {
             }
         }
         self.update_suggestions();
+    }
+
+    /// Learn the finished words that their field shows right before the
+    /// cursor: in its last report, with what we committed since, if that
+    /// report showed at least the start of the word (see `sink::field_shows`).
+    /// A replacement, or a next word accepted with nothing typed, waits for a
+    /// later report. Held learning is dropped when the field changes or
+    /// another word is finished. `reported`: the field just reported its text.
+    fn confirm_learning(&mut self, reported: bool) {
+        if !self.recording() {
+            self.unconfirmed.clear();
+            return;
+        }
+        for learning in self.unconfirmed.confirmed(|words| self.sink.shows_words(words, reported)) {
+            match learning {
+                Output::Learn(word) => self.predictor.learn(&word),
+                Output::LearnPair(previous, word) => self.predictor.learn_pair(&previous, &word),
+                _ => continue,
+            }
+            self.schedule_learned_save();
+        }
     }
 
     /// Save learned words a few seconds after a change. They used to be saved

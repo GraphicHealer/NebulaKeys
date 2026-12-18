@@ -297,6 +297,48 @@ impl Typing {
     }
 }
 
+/// Finished words (`Output::Learn`, `Output::LearnPair`) waiting for their
+/// field to show them. A word is learned only once the field shows it right
+/// before the cursor, so a field that never does, such as a terminal behind
+/// a field that seemed to have focus, learns nothing.
+#[derive(Default)]
+pub struct Unconfirmed(Vec<Output>);
+
+impl Unconfirmed {
+    /// Hold `learning` until its field shows it. Learning held for an
+    /// earlier word is dropped: that word never showed.
+    pub fn hold(&mut self, learning: Output) {
+        let word = learned_word(&learning).to_string();
+        self.0.retain(|held| learned_word(held) == word);
+        self.0.push(learning);
+    }
+
+    /// Take the learning the field now shows. `shows` gets a word, or the
+    /// word before it and the word, and says whether they are the last words
+    /// before the cursor in the field's report of its text.
+    pub fn confirmed(&mut self, shows: impl Fn(&[&str]) -> bool) -> Vec<Output> {
+        let (shown, waiting) = std::mem::take(&mut self.0).into_iter().partition(|learning| match learning {
+            Output::Learn(word) => shows(&[word]),
+            Output::LearnPair(previous, word) => shows(&[previous, word]),
+            _ => false,
+        });
+        self.0 = waiting;
+        shown
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+/// The word an `Output::Learn` or `Output::LearnPair` is for.
+fn learned_word(output: &Output) -> &str {
+    match output {
+        Output::Learn(word) | Output::LearnPair(_, word) => word,
+        _ => "",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -824,5 +866,182 @@ mod tests {
         let mut typing = Typing::new();
         let out = typing.key(find(KEY_A), false, None);
         assert_eq!(out, [Output::Key { code: KEY_A, held: vec![] }]);
+    }
+
+    /// A text field that shows what is typed in it, and the learning its
+    /// reports confirm. Learning is checked when it is held, against the
+    /// field's last report and what was committed since, then against the
+    /// reports of what the click typed.
+    struct Field {
+        text: String,
+        /// Whether the field reports its text: a terminal behind a field
+        /// that seemed to have focus never does.
+        reports: bool,
+        /// Enter starts a new paragraph, which Qt fields report on its own.
+        paragraphs: bool,
+        /// Reports a change only when the next one comes, as Firefox on
+        /// Fedora does.
+        lags: bool,
+        report: String,
+        /// Edits sent since the report, as (deleted, inserted). Keys are
+        /// left out, as `Sink` leaves them out.
+        pending: Vec<(String, String)>,
+        held: Unconfirmed,
+        learned: Vec<Output>,
+    }
+
+    impl Field {
+        fn new(reports: bool) -> Self {
+            Field {
+                text: String::new(),
+                reports,
+                paragraphs: true,
+                lags: false,
+                report: String::new(),
+                pending: vec![],
+                held: Unconfirmed::default(),
+                learned: vec![],
+            }
+        }
+
+        fn send(&mut self, outputs: Vec<Output>) {
+            // The text before each change this click makes, and its edit.
+            let mut changes = vec![];
+            for output in outputs {
+                let before = self.text.clone();
+                let edit = match output {
+                    Output::Text(t) => (String::new(), t),
+                    Output::Replace { delete, text } => (delete, text),
+                    Output::Key { code, .. } => {
+                        match code {
+                            KEY_BACKSPACE => drop(self.text.pop()),
+                            KEY_ENTER if self.paragraphs => self.text.clear(),
+                            KEY_ENTER => self.text += "\n",
+                            _ => {}
+                        }
+                        changes.push((before, None));
+                        continue;
+                    }
+                    learning => {
+                        self.held.hold(learning);
+                        self.confirm(false);
+                        continue;
+                    }
+                };
+                self.text.truncate(self.text.len() - edit.0.len());
+                self.text += &edit.1;
+                self.pending.push(edit.clone());
+                changes.push((before, Some(edit)));
+            }
+            if self.reports && !changes.is_empty() {
+                if self.lags {
+                    // Everything but the last change is reported.
+                    let (before, edit) = changes.pop().unwrap();
+                    self.report = before;
+                    self.pending = edit.into_iter().collect();
+                } else {
+                    self.report = self.text.clone();
+                    self.pending.clear();
+                }
+                self.confirm(true);
+            }
+        }
+
+        /// As `Sink::shows_words` does.
+        fn confirm(&mut self, reported: bool) {
+            let report = &self.report;
+            let mut expected = report.clone();
+            for (delete, insert) in &self.pending {
+                expected.truncate(expected.len() - delete.len());
+                expected += insert;
+            }
+            self.learned.extend(self.held.confirmed(|words| {
+                crate::sink::field_shows(report, &expected, words) || (reported && crate::sink::field_shows(report, report, words))
+            }));
+        }
+    }
+
+    fn learn(word: &str) -> Output {
+        Output::Learn(word.into())
+    }
+
+    fn pair(previous: &str, word: &str) -> Output {
+        Output::LearnPair(previous.into(), word.into())
+    }
+
+    #[test]
+    fn a_word_is_learned_once_its_field_shows_it() {
+        let mut t = Test::new("us");
+        let mut f = Field::new(true);
+        for code in [KEY_H, KEY_I, KEY_SPACE, KEY_H, KEY_E, KEY_L] {
+            f.send(t.click(code));
+        }
+        assert_eq!(f.learned, [learn("hi")]);
+        // A suggestion shows in the report after it.
+        f.send(t.typing.accept("hello"));
+        assert_eq!(f.report, "hi hello ");
+        assert_eq!(f.learned, [learn("hi"), pair("hi", "hello"), learn("hello")]);
+        // Ended by Enter, which Qt reports as a new, empty paragraph.
+        for code in [KEY_W, KEY_E, KEY_ENTER] {
+            f.send(t.click(code));
+        }
+        assert_eq!(f.report, "");
+        assert_eq!(f.learned[3..], [pair("hello", "we"), learn("we")]);
+        // Ended by a digit: learned on the next key.
+        for code in [KEY_W, KEY_E, KEY_5, KEY_A] {
+            f.send(t.click(code));
+        }
+        assert_eq!(f.learned[5..], [learn("we")]);
+        // A field that reports the whole text, with the newline.
+        let mut t = Test::new("us");
+        let mut f = Field::new(true);
+        f.paragraphs = false;
+        for code in [KEY_H, KEY_I, KEY_ENTER] {
+            f.send(t.click(code));
+        }
+        f.send(t.typing.accept("hello"));
+        assert_eq!(f.report, "hi\nhello ");
+        assert_eq!(f.learned, [learn("hi"), learn("hello")]);
+    }
+
+    #[test]
+    fn a_field_that_reports_late_still_shows_the_words() {
+        let mut t = Test::new("us");
+        let mut f = Field::new(true);
+        f.lags = true;
+        f.paragraphs = false;
+        for code in [KEY_H, KEY_I, KEY_SPACE, KEY_W, KEY_E, KEY_ENTER] {
+            f.send(t.click(code));
+        }
+        assert_eq!(f.learned, [learn("hi"), pair("hi", "we"), learn("we")]);
+        f.send(t.click(KEY_H));
+        f.send(t.typing.accept("hello"));
+        assert_eq!(f.learned[3..], [learn("hello")]);
+        // A replacement too: the field showed the start of the word.
+        for code in [KEY_I, KEY_M] {
+            f.send(t.click(code));
+        }
+        f.send(t.typing.accept("I'm"));
+        assert_eq!(f.report, "hi we\nhello im");
+        assert_eq!(f.learned[4..], [pair("hello", "I'm"), learn("I'm")]);
+    }
+
+    #[test]
+    fn a_field_that_never_shows_the_words_learns_nothing() {
+        let mut t = Test::new("us");
+        let mut f = Field::new(false);
+        // Its last report, from before it lost focus.
+        f.report = "so hello ".into();
+        for code in [KEY_H, KEY_I, KEY_SPACE, KEY_W, KEY_E, KEY_SPACE] {
+            f.send(t.click(code));
+        }
+        f.send(t.typing.accept("hello"));
+        assert_eq!(f.text, "hi we hello ");
+        assert!(f.learned.is_empty());
+        // Only the last word's learning is still held, and the field changing drops it.
+        assert_eq!(f.held.confirmed(|_| true), [pair("we", "hello"), learn("hello")]);
+        f.held.hold(learn("we"));
+        f.held.clear();
+        assert!(f.held.confirmed(|_| true).is_empty());
     }
 }
