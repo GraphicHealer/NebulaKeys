@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# The jobs only check out the code and test it.
+permissions:
+  contents: read
+
 jobs:
   rust:
     name: Rust ${{ matrix.toolchain }}
