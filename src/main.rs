@@ -40,7 +40,7 @@ pub enum Msg {
     TrayMenuOpened,
 }
 
-const USAGE: &str = "Usage: pointkeys [--toggle | --show | --hide | --quit]\n\
+const USAGE: &str = "Usage: pointkeys [--toggle | --show | --hide | --quit | --version]\n\
 With no option, starts the keyboard (or shows it if already running).";
 
 fn main() {
@@ -64,6 +64,10 @@ fn main() {
         }
         Some("-h" | "--help") => {
             println!("{USAGE}");
+            return;
+        }
+        Some("-V" | "--version") => {
+            println!("pointkeys {}", env!("CARGO_PKG_VERSION"));
             return;
         }
         Some(other) => {

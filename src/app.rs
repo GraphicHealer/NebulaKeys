@@ -163,7 +163,8 @@ pub struct App {
     hover: Option<Target>,
     pressed: Option<Target>,
     drag: Option<Drag>,
-    repeat: Option<RegistrationToken>,
+    /// The held key's repeat timer, and the key's code.
+    repeat: Option<(RegistrationToken, u16)>,
     /// A modifier being held: released before `LONG_PRESS` it's a click.
     hold: Option<(RegistrationToken, usize, usize)>,
     /// Shown because a text field got focus (auto-show), not by the user.
@@ -293,9 +294,7 @@ impl Dispatch2<ZwpInputMethodV1, App> for ImData {
     fn event(&self, app: &mut App, _: &ZwpInputMethodV1, event: zwp_input_method_v1::Event, _: &Connection, _: &QueueHandle<App>) {
         match event {
             zwp_input_method_v1::Event::Activate { id } => {
-                // A repeat or pending long press belongs to the old field.
-                // Do not cancel on ordinary reports in the same context.
-                app.stop_repeat();
+                app.stop_repeat_of_old_field();
                 app.sink.activate(id);
                 app.typing.sensitive = false;
                 app.reset_field();
@@ -304,7 +303,7 @@ impl Dispatch2<ZwpInputMethodV1, App> for ImData {
             zwp_input_method_v1::Event::Deactivate { context } => {
                 let was_active = app.sink.deactivate(&context);
                 if was_active {
-                    app.stop_repeat();
+                    app.stop_repeat_of_old_field();
                     app.reset_field();
                     app.field_unfocused();
                 }
@@ -1128,6 +1127,7 @@ impl App {
 
     fn start_repeat(&mut self, row: usize, index: usize) {
         self.stop_repeat();
+        let code = self.rows[row][index].code;
         let timer = Timer::from_duration(REPEAT_DELAY);
         self.repeat = self
             .loop_handle
@@ -1135,12 +1135,22 @@ impl App {
                 app.perform_key(row, index, false);
                 TimeoutAction::ToDuration(REPEAT_INTERVAL)
             })
-            .ok();
+            .ok()
+            .map(|token| (token, code));
     }
 
     /// Stop key repeat, and drop a modifier hold without acting on it.
+    /// Another field got focus, or this one lost it: a key held in the old
+    /// field must not go on in the new one, and neither must a modifier's
+    /// long press. Except Tab: going from field to field is what it does.
+    fn stop_repeat_of_old_field(&mut self) {
+        if !matches!(self.repeat, Some((_, layout::KEY_TAB))) {
+            self.stop_repeat();
+        }
+    }
+
     fn stop_repeat(&mut self) {
-        if let Some(token) = self.repeat.take() {
+        if let Some((token, _)) = self.repeat.take() {
             self.loop_handle.remove(token);
         }
         if let Some((token, ..)) = self.hold.take() {

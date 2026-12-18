@@ -100,7 +100,7 @@ The binary needs glibc 2.34 or newer, which every distribution with Plasma 6 has
 
 ### Updating a per-user install
 
-Run the new installer from the unpacked release or an updated checkout, using the same account and data folders. Your settings and learned words stay there. Open **About** in the tray to check the running version. If the installer saved the settings but could not verify startup, log out and back in. If it reported a settings error, check **System Settings → Keyboard → Virtual Keyboard** before retrying.
+Download and unpack the new release (or update your checkout), then run its `install.sh`. Your settings and learned words stay. **About** in the tray menu shows the version that is running, and `~/.local/bin/pointkeys --version` the one that is installed. If the installer couldn't confirm that the new version is running, log out and back in. If it couldn't set PointKeys as KWin's virtual keyboard, check **System Settings → Keyboard → Virtual Keyboard**, then run it again.
 
 ### From source
 
