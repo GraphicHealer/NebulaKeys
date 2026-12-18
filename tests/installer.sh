@@ -161,11 +161,32 @@ export XDG_DATA_HOME="$work/home/data"
 install_sh; status=$?
 check "exits 0" '[ $status = 0 ]'
 check "word lists in XDG_DATA_HOME" '[ -f "$XDG_DATA_HOME/pointkeys/words.txt" ]'
-check "not in ~/.local/share" '[ ! -e "$HOME/.local/share/pointkeys" ]'
+check "desktop file in XDG_DATA_HOME" '[ -f "$XDG_DATA_HOME/applications/pointkeys.desktop" ]'
+check "KWin slot points there" '[ "$(im)" = "$XDG_DATA_HOME/applications/pointkeys.desktop" ]'
+check "nothing in ~/.local/share" '[ ! -e "$HOME/.local/share" ]'
 echo "hello 3" > "$XDG_DATA_HOME/pointkeys/learned.txt"
 install_sh --uninstall
 check "word lists removed there" '[ ! -e "$XDG_DATA_HOME/pointkeys/words.txt" ]'
+check "desktop file removed there" '[ ! -e "$XDG_DATA_HOME/applications/pointkeys.desktop" ]'
 check "learned words kept there" '[ -f "$XDG_DATA_HOME/pointkeys/learned.txt" ]'
+check "slot released" '[ -z "$(im)" ]'
+check "names the folders to delete" 'grep -qF "rm -r $HOME/.config/pointkeys $XDG_DATA_HOME/pointkeys" "$work/out"'
+unset XDG_DATA_HOME
+
+echo "XDG_DATA_HOME set after an install: the desktop file and slot move"
+setup good
+install_sh
+export XDG_DATA_HOME="$work/home/data"
+install_sh; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "earlier desktop file removed" '[ ! -e "$desktop" ]'
+check "KWin slot points to the new one" '[ "$(im)" = "$XDG_DATA_HOME/applications/pointkeys.desktop" ]'
+check "no autostart entry" '[ ! -e "$HOME/.config/autostart/pointkeys.desktop" ]'
+unset XDG_DATA_HOME
+install_sh
+export XDG_DATA_HOME="$work/home/data"
+install_sh --uninstall
+check "uninstall with XDG_DATA_HOME set frees a slot from before" '[ -z "$(im)" ] && [ ! -e "$desktop" ]'
 unset XDG_DATA_HOME
 
 echo "Binary that can't run here: nothing changes"

@@ -7,6 +7,7 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/dlnkd/pointkeys'
 license=('MIT' 'CC-BY-SA-4.0' 'LicenseRef-CC-BY-2.0-FR')
 depends=('kwin' 'libxkbcommon' 'fontconfig' 'libgcc' 'glibc')
+optdepends=('kdialog: the About and Forget learned words dialogs')
 makedepends=('cargo')
 options=('!debug')
 install=pointkeys.install

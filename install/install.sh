@@ -72,10 +72,17 @@ if $system; then
 fi
 
 bin_dest="$HOME/.local/bin/pointkeys"
-# The same folder PointKeys itself reads its word lists from.
-data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/pointkeys"
-desktop="$HOME/.local/share/applications/pointkeys.desktop"
-autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/pointkeys.desktop"
+# PointKeys reads its word lists from here, and Plasma looks for the desktop
+# file here.
+data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+data_dir="$data_home/pointkeys"
+desktop="$data_home/applications/pointkeys.desktop"
+# Before 0.5.1 the desktop file always went here, even with XDG_DATA_HOME set.
+earlier_desktop="$HOME/.local/share/applications/pointkeys.desktop"
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+autostart="$config_dir/autostart/pointkeys.desktop"
+# Whether KWin's input method setting $1 is PointKeys, from this install or an earlier one.
+ours() { [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" ]]; }
 
 # Find or build the binary, and make sure it runs here, before changing
 # anything: a binary that can't start (built against a newer glibc than this
@@ -130,17 +137,17 @@ user_im="$(XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file kwinrc --group Wayla
 if $uninstall; then
     # Hand the input method back first, so KWin doesn't restart PointKeys.
     # Only if the slot is ours: another input method stays as it is.
-    if [[ "$current_im" == "$desktop" ]]; then
+    if ours "$current_im"; then
         release_slot
     fi
     if [[ -x "$bin_dest" ]]; then
         "$bin_dest" --quit 2>/dev/null || true
     fi
-    rm -f "$bin_dest" "$desktop" "$autostart" "$data_dir/words.txt" "$data_dir/next.txt"
+    rm -f "$bin_dest" "$desktop" "$earlier_desktop" "$autostart" "$data_dir/words.txt" "$data_dir/next.txt"
     rmdir --ignore-fail-on-non-empty "$data_dir" 2>/dev/null || true
     echo "Uninstalled."
     echo "Kept your settings and learned words; to delete them too:"
-    echo "  rm -r ~/.config/pointkeys ~/.local/share/pointkeys"
+    printf '  rm -r %q %q\n' "$config_dir/pointkeys" "$data_dir"
     if [[ -e "$rules" ]]; then
         echo "To remove the uinput rule: sudo $0 --system --uninstall"
     fi
@@ -161,9 +168,12 @@ Categories=Utility;Accessibility;
 X-KDE-Wayland-VirtualKeyboard=true
 X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input
 DESKTOP
+if [[ "$earlier_desktop" != "$desktop" ]]; then
+    rm -f "$earlier_desktop"
+fi
 
 if [[ "$use_slot" == auto ]]; then
-    if [[ -z "$user_im" || "$user_im" == "$desktop" ]]; then
+    if [[ -z "$user_im" ]] || ours "$user_im"; then
         use_slot=true
     else
         use_slot=false
@@ -180,7 +190,7 @@ if $use_slot; then
     echo "Installed. KWin now runs PointKeys as its virtual keyboard."
     echo "To switch back, use System Settings > Keyboard > Virtual Keyboard."
 else
-    if [[ "$current_im" == "$desktop" ]]; then
+    if ours "$current_im"; then
         # --no-input-method on a system where the slot was ours: free it.
         release_slot
     fi
@@ -190,7 +200,7 @@ else
     for _ in {1..20}; do pgrep -x pointkeys >/dev/null || break; sleep 0.1; done
     setsid -f "$bin_dest" --show >/dev/null 2>&1 < /dev/null
     echo "Installed. PointKeys now starts when you log in."
-    if [[ -n "$user_im" && "$user_im" != "$desktop" ]]; then
+    if [[ -n "$user_im" ]] && ! ours "$user_im"; then
         echo "KWin's virtual keyboard is set to $(basename "$user_im" .desktop), so PointKeys left it alone."
     fi
     echo "Without the virtual keyboard slot, PointKeys types everything as key presses,"
