@@ -149,6 +149,13 @@ impl Sink {
         self.context.is_some()
     }
 
+    /// Whether the focused text field said what kind it is, so a password
+    /// field would have said so. Without KWin's virtual keyboard slot no
+    /// field ever does.
+    pub fn field_type_known(&self) -> bool {
+        self.context.is_some() && self.focus.content.is_some()
+    }
+
     /// A text field got focus.
     pub fn activate(&mut self, context: ZwpInputMethodContextV1) {
         self.context = Some(context);

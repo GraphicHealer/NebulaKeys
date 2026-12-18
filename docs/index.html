@@ -533,13 +533,13 @@ makepkg -si</code></pre></div>
         <summary>Will it replace my input method, like Fcitx5 or IBus?</summary>
         <div>
           <p>No. KWin has one <b>virtual keyboard</b> slot. The installer only uses it if it's empty or still has your distribution's default. If you chose something else, PointKeys starts from autostart instead and leaves your choice alone.</p>
-          <p>To keep the slot free in every case, install with <code>./install/install.sh --no-input-method</code>. Without the slot, PointKeys can't tell when you're in a password field, so it can't pause learning there. Everything else works the same.</p>
+          <p>To keep the slot free in every case, install with <code>./install/install.sh --no-input-method</code>. Without the slot, PointKeys can't tell a password field from any other, so it doesn't learn from your typing. Everything else works the same.</p>
         </div>
       </details>
       <details>
         <summary>Does it send what I type anywhere?</summary>
         <div>
-          <p>No. PointKeys never connects to the network. It learns the dictionary words you type, and which words you type after which, and saves them on your computer in <code>~/.local/share/pointkeys</code>. It doesn't learn in password fields when it is KWin's virtual keyboard. Without that slot it can't tell a password field from any other.</p>
+          <p>No. PointKeys never connects to the network. It learns the dictionary words you type, and which words you type after which, and saves them on your computer in <code>~/.local/share/pointkeys</code>. It learns only in text fields that say what kind of field they are, so never in a password field, and only when it is KWin's virtual keyboard. In the tray menu, turn off <b>Learn from my typing</b> to stop, or choose <b>Forget learned words</b> to clear what it learned.</p>
         </div>
       </details>
       <details>

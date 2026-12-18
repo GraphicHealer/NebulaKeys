@@ -194,6 +194,6 @@ else
         echo "KWin's virtual keyboard is set to $(basename "$user_im" .desktop), so PointKeys left it alone."
     fi
     echo "Without the virtual keyboard slot, PointKeys types everything as key presses,"
-    echo "and it can't see password fields, so it doesn't pause learning there."
+    echo "and it can't tell password fields from others, so it doesn't learn from your typing."
     echo "To use the slot, choose PointKeys in System Settings > Keyboard > Virtual Keyboard."
 fi

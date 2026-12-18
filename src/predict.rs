@@ -50,6 +50,8 @@ pub struct Predictor {
     learned: HashMap<String, u32>,
     /// Word -> words you typed after it -> count, in dictionary spelling.
     learned_next: HashMap<String, HashMap<String, u32>>,
+    /// Rank with what was learned (off: the built-in dictionary alone).
+    use_learned: bool,
     paths: Paths,
     dirty: bool,
 }
@@ -93,7 +95,7 @@ impl Predictor {
             }
         }
 
-        let mut predictor = Predictor { words, next: HashMap::new(), learned, learned_next, paths, dirty: false };
+        let mut predictor = Predictor { words, next: HashMap::new(), learned, learned_next, use_learned: true, paths, dirty: false };
         predictor.load_next();
         predictor
     }
@@ -140,8 +142,14 @@ impl Predictor {
         self.words.is_empty()
     }
 
+    /// Rank with learned words and pairs (on), or with the built-in
+    /// dictionary alone (off). What was learned stays either way.
+    pub fn set_use_learned(&mut self, on: bool) {
+        self.use_learned = on;
+    }
+
     fn score(&self, word: &Word) -> f32 {
-        let used = self.learned.get(&word.form).copied().unwrap_or(0) as f32;
+        let used = if self.use_learned { self.learned.get(&word.form).copied().unwrap_or(0) as f32 } else { 0.0 };
         word.base + 4.0 * (1.0 + used).ln()
     }
 
@@ -193,7 +201,8 @@ impl Predictor {
         for next in self.next.get(&(prev as u32)).into_iter().flatten() {
             scores.insert(next.word as usize, next.base);
         }
-        for (word, &count) in self.learned_next.get(&self.words[prev].form).into_iter().flatten() {
+        let learned = if self.use_learned { self.learned_next.get(&self.words[prev].form) } else { None };
+        for (word, &count) in learned.into_iter().flatten() {
             if let Some(i) = self.find(word) {
                 *scores.entry(i).or_insert(0.0) += 4.0 * (1.0 + count as f32).ln();
             }
@@ -396,6 +405,23 @@ mod tests {
         assert_eq!(p.suggest("Hel", None, 1), vec!["Help"]);
         assert_eq!(p.suggest("HEL", None, 1), vec!["HELP"]);
         assert_eq!(p.suggest("im", None, 1), vec!["I'm"]);
+    }
+
+    #[test]
+    fn dictionary_only_ignores_what_was_learned_and_keeps_it() {
+        let mut p = predictor();
+        for _ in 0..3 {
+            p.learn("hello");
+        }
+        for _ in 0..30 {
+            p.learn_pair("how", "are");
+        }
+        p.set_use_learned(false);
+        assert_eq!(p.suggest("hel", None, 1), ["help"]);
+        assert_ne!(p.next_words("how", 1), ["are"]);
+        p.set_use_learned(true);
+        assert_eq!(p.suggest("hel", None, 1), ["hello"]);
+        assert_eq!(p.next_words("how", 1), ["are"]);
     }
 
     #[test]

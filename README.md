@@ -25,7 +25,7 @@ PointKeys was called **vboard-rs** until version 0.3.0. If you installed it unde
 - **Made for one pointer.** One pointer never needs two copies of a key, so there is no right Ctrl or right Super, and the space bar is wide. ↑ is directly above ↓, with right Shift next to it. The resize grip is in the bottom-right corner and × is in the top-right corner.
 - **Word suggestions,** ranked by how common the word is and by what you type. A suggestion keeps its place while you keep typing, so it doesn't move away from the pointer.
 - **Next-word suggestions.** After a word and a space, it shows words that often come next, such as "to", "many" and "much" after "how". It also learns which words you type after which. If none of them is the word you want, start typing it: completions that often follow the previous word come first.
-- Only dictionary words are learned, and nothing is learned in password fields (this needs PointKeys to be KWin's virtual keyboard, so it can see the field type). With **Word suggestions** off, nothing is learned at all. To keep suggestions but stop learning, turn off **Learn from my typing** in the tray menu. **Forget learned words** clears what it has learned.
+- Only dictionary words are learned, and only in text fields that say what kind of field they are, so never in a password field. That needs PointKeys to be KWin's virtual keyboard: without it, nothing is learned. Nothing is learned on the lock screen either, or with **Word suggestions** off. Turn off **Learn from my typing** in the tray menu for suggestions from the built-in dictionary only: nothing new is learned, and what was learned is kept but not used. **Forget learned words** clears it.
 - **Themes:** dark, light, and **Match system theme**, which uses your KDE color scheme and changes with it.
 - **A tray icon** (show or hide, settings, About). You can also bind `--toggle`, `--show`, `--hide` and `--quit` to keyboard shortcuts.
 
@@ -122,7 +122,7 @@ KWin has one **virtual keyboard** slot (System Settings → Keyboard → Virtual
 - **If you chose something else for the slot**, such as Fcitx5 or Maliit, `install.sh` leaves it alone. PointKeys then starts at login from `~/.config/autostart` and types everything as key presses.
 - To keep the slot free even when it's empty, run `./install/install.sh --no-input-method`.
 
-What you lose without the slot: PointKeys can't tell when you are in a password field, so it doesn't pause learning there (it learns only dictionary words, but a password made of words could be learned). It also can't tell when you move to another text field, so a suggestion can carry over from the last one, it can't open by itself when you select a text field, and it can't appear on the lock screen (your distribution's own on-screen keyboard can, if it's in the slot). Everything else works the same.
+What you lose without the slot: PointKeys can't tell a password field from any other, so it doesn't learn from your typing at all. It also can't tell when you move to another text field, so a suggestion can carry over from the last one, it can't open by itself when you select a text field, and it can't appear on the lock screen (your distribution's own on-screen keyboard can, if it's in the slot). Everything else works the same.
 
 You can change this later in System Settings → Keyboard → Virtual Keyboard: choose PointKeys to put it in the slot, or choose something else to give the slot back. If you give it back, run `install.sh` again so that PointKeys still starts at login.
 

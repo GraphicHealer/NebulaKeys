@@ -326,7 +326,15 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
     ) {
         match app.sink.context_event(ctx, event) {
             Notice::WordReset => app.reset_field(),
-            Notice::Sensitive(sensitive) => app.typing.sensitive = sensitive,
+            Notice::Sensitive(sensitive) => {
+                app.typing.sensitive = sensitive;
+                if sensitive {
+                    // A password field: drop the word, which clears the strip now.
+                    app.reset_field();
+                } else {
+                    app.update_suggestions();
+                }
+            }
             // A dead key waits for the next letter. The app never saw it, so
             // once the cursor is somewhere else the accent no longer belongs.
             Notice::MovedElsewhere => {
@@ -428,7 +436,7 @@ pub fn run(mode: Mode) -> bool {
     };
     // Rendering uses the plain dictionary, never words learned from your typing.
     let learned = |name: &str| if keyboard { data_dir().join(name) } else { std::path::PathBuf::from("/dev/null") };
-    let predictor = Predictor::load(predict::Paths {
+    let mut predictor = Predictor::load(predict::Paths {
         words: data_file("words.txt"),
         next: data_file("next.txt"),
         learned: learned("learned.txt"),
@@ -437,6 +445,7 @@ pub fn run(mode: Mode) -> bool {
     if predictor.is_empty() {
         eprintln!("pointkeys: no words.txt found; suggestions disabled");
     }
+    predictor.set_use_learned(config.learning);
     let tray = if keyboard { tray::spawn(tx, &config, input_method.is_some()) } else { None };
 
     let mut app = App {
@@ -596,6 +605,8 @@ impl App {
             Msg::Learning(on) => {
                 self.config.learning = on;
                 self.config_dirty = true;
+                self.predictor.set_use_learned(on);
+                self.update_suggestions();
                 self.update_tray();
             }
             Msg::ForgetLearned => {
@@ -967,10 +978,12 @@ impl App {
         self.send(out);
     }
 
-    /// Learning is on only while suggestions are: an empty strip shouldn't
-    /// keep recording what you type.
-    fn learning(&self) -> bool {
-        self.config.suggestions && self.config.learning
+    /// Whether to record a finished word. Only while suggestions and
+    /// learning are both on (an empty strip shouldn't keep recording), and
+    /// only in a text field that said what kind it is: anywhere else a
+    /// password field can't be told apart. Never on the lock screen.
+    fn recording(&self) -> bool {
+        self.config.suggestions && self.config.learning && self.sink.field_type_known() && !self.locked()
     }
 
     /// Send what a click typed, then refresh the suggestions.
@@ -978,13 +991,13 @@ impl App {
         for output in outputs {
             match output {
                 Output::Learn(word) => {
-                    if self.learning() {
+                    if self.recording() {
                         self.predictor.learn(&word);
                         self.schedule_learned_save();
                     }
                 }
                 Output::LearnPair(previous, word) => {
-                    if self.learning() {
+                    if self.recording() {
                         self.predictor.learn_pair(&previous, &word);
                         self.schedule_learned_save();
                     }
@@ -1021,7 +1034,7 @@ impl App {
 
     fn update_suggestions(&mut self) {
         let word = self.typing.word();
-        self.suggestions = if !self.config.suggestions || self.typing.sensitive {
+        self.suggestions = if !self.config.suggestions || self.typing.sensitive || self.locked() {
             vec![None; SUGGESTION_SLOTS]
         } else if !word.is_empty() {
             self.predictor.arrange(word, self.typing.previous(), &self.suggestions)
