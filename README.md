@@ -84,7 +84,7 @@ Tested on Fedora 45 (KDE Plasma Desktop), openSUSE Tumbleweed, Arch Linux, Kubun
 
 ### From a release (recommended)
 
-This works on any distribution with Plasma 6 on Wayland, including Arch, Bazzite and SteamOS. It needs no Rust and no root: everything goes in your home folder.
+This works on any x86_64 distribution with Plasma 6 on Wayland, including Arch, Bazzite and SteamOS, apart from musl-based ones such as Alpine. It needs no Rust and no root: everything goes in your home folder.
 
 1. Download `pointkeys-<version>-x86_64-linux.tar.gz` from the [latest release](../../releases/latest).
 2. Unpack it, and run the installer in the unpacked folder:
@@ -95,7 +95,7 @@ cd pointkeys-*-x86_64-linux
 ./install/install.sh   # installs to ~/.local; see "What the install does" below
 ```
 
-The binary needs glibc 2.43 or newer: for example Fedora 44 or newer, Ubuntu or Kubuntu 26.04, openSUSE Tumbleweed, Arch, Bazzite or SteamOS 3.9. On older systems, build from source.
+The binary needs glibc 2.34 or newer, which every distribution with Plasma 6 has, except musl-based ones such as Alpine: build from source there.
 
 ### From source
 

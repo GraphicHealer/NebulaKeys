@@ -100,7 +100,7 @@
   }
   .hero h1 { font-size: clamp(2.3rem, 4.6vw, 3.5rem); font-weight: 800; letter-spacing: -.02em; }
   .hero .lede { color: #c8d0dc; margin-bottom: 30px; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; }
+  .actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 14px 28px; }
   .go {
     display: inline-block;
     /* Darker than the keyboard's accent blue, so the white label passes 4.5:1. */
@@ -115,6 +115,8 @@
   .more { font-weight: 700; text-decoration: none; border-bottom: 2px solid rgba(236,240,246,.35); padding-bottom: 2px; }
   .more:hover { border-bottom-color: var(--light); }
   .small { font-size: .9rem; color: #b3bccb; margin-top: 22px; }
+  .dl { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+  .spec { font-size: .9rem; color: #b3bccb; }
   .req { margin: 22px 0 0; font-weight: 700; color: var(--light); }
   .req a { color: #9cc0f5; }
 
@@ -320,10 +322,13 @@
       <p class="lede">Use it with a mouse or a touch screen. It has the keys the built-in keyboards leave out, such as <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Super</kbd> <kbd>Tab</kbd> and the arrows, and it suggests words as you type.</p>
       <div class="actions">
         <a class="go" href="#install">Install</a>
-        <a class="more" data-asset href="https://github.com/dlnkd/pointkeys/releases/download/v0.4.0/pointkeys-0.4.0-x86_64-linux.tar.gz">Download PointKeys 0.4.0 →</a>
+        <span class="dl">
+          <a class="more" data-asset href="https://github.com/dlnkd/pointkeys/releases/download/v0.5.0/pointkeys-0.5.0-x86_64-linux.tar.gz">Download PointKeys 0.5.0 →</a>
+          <span class="spec">x86_64 · glibc 2.34+</span>
+        </span>
       </div>
       <p class="req">Needs KDE Plasma 6 on Wayland. <a href="#check">How to check →</a></p>
-      <p class="small">Free and open source (MIT). For regular PCs and the Steam Deck (x86_64). Installs in your home folder, without root.</p>
+      <p class="small">Free and open source (MIT). For regular PCs and the Steam Deck. Installs in your home folder, without root.</p>
     </div>
     <figure class="tv">
       <div class="set">
@@ -451,15 +456,15 @@
         <li>
           <h3>Download</h3>
           <p>Most browsers save it in your Downloads folder.</p>
-          <a class="go" data-asset data-label="Download PointKeys %v" href="https://github.com/dlnkd/pointkeys/releases/download/v0.4.0/pointkeys-0.4.0-x86_64-linux.tar.gz">Download PointKeys 0.4.0</a>
-          <p class="fine-print">Older versions and checksums: <a href="https://github.com/dlnkd/pointkeys/releases">all releases</a></p>
+          <a class="go" data-asset data-label="Download PointKeys %v" href="https://github.com/dlnkd/pointkeys/releases/download/v0.5.0/pointkeys-0.5.0-x86_64-linux.tar.gz">Download PointKeys 0.5.0</a>
+          <p class="fine-print">For x86_64, with glibc 2.34 or newer. Older versions and checksums: <a href="https://github.com/dlnkd/pointkeys/releases">all releases</a></p>
         </li>
         <li>
           <h3>Unpack it and run the installer</h3>
           <p>Open a terminal (Konsole) and run:</p>
 <div class="code"><div class="code-bar"></div><pre><code>cd ~/Downloads &amp;&amp;
-tar xzf <span data-tarball>pointkeys-0.4.0-x86_64-linux.tar.gz</span> &amp;&amp;
-cd <span data-folder>pointkeys-0.4.0-x86_64-linux</span> &amp;&amp;
+tar xzf <span data-tarball>pointkeys-0.5.0-x86_64-linux.tar.gz</span> &amp;&amp;
+cd <span data-folder>pointkeys-0.5.0-x86_64-linux</span> &amp;&amp;
 ./install/install.sh</code></pre></div>
         </li>
         <li>
@@ -467,7 +472,7 @@ cd <span data-folder>pointkeys-0.4.0-x86_64-linux</span> &amp;&amp;
           <p>The keyboard opens right away and starts again when you log in. Show or hide it with the tray icon.</p>
         </li>
       </ol>
-      <p class="aside"><b>Works on</b> Fedora 44 or newer, Ubuntu and Kubuntu 26.04, openSUSE Tumbleweed, Arch, Bazzite and SteamOS 3.9. On older systems, build from source (the program needs glibc 2.43 or newer).</p>
+      <p class="aside"><b>The download runs on</b> any x86_64 distribution with glibc 2.34 or newer. Every distribution with Plasma 6 has that, except musl-based ones such as Alpine: build from source there.</p>
     </div>
 
     <div role="tabpanel" id="p-source" aria-labelledby="t-source" hidden>
@@ -666,7 +671,7 @@ makepkg -si</code></pre></div>
     if (!still.matches) video.play().catch(label);
   }
   // Point download links, and the commands that unpack the download, at the
-  // newest release's tarball (the HTML has 0.4.0 as a fallback).
+  // newest release's tarball (the HTML has 0.5.0 as a fallback).
   fetch('https://api.github.com/repos/dlnkd/pointkeys/releases/latest')
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(rel => {
