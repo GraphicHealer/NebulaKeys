@@ -327,17 +327,23 @@ mod tests {
 
     #[test]
     fn forget_clears_memory_and_names_a_file_it_could_not_write() {
-        let mut p = predictor();
+        let data = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/data"));
+        // Under a file, so not even root can create the folder.
+        let mut p = Predictor::load(Paths {
+            words: Some(data.join("words.txt")),
+            next: Some(data.join("next.txt")),
+            learned: PathBuf::from("/dev/null/learned.txt"),
+            learned_next: PathBuf::from("/dev/null/learned_next.txt"),
+        });
         p.learn("hello");
         p.learn_pair("hello", "world");
         let err = p.forget().unwrap_err();
-        assert!(err.contains("/nonexistent/learned.txt"), "{err}");
+        assert!(err.contains("/dev/null/learned.txt"), "{err}");
         assert!(p.learned.is_empty() && p.learned_next.is_empty());
         // Still to be saved, so a later save tries again.
         assert!(p.dirty);
 
         let dir = std::env::temp_dir().join(format!("pointkeys-forget-{}", std::process::id()));
-        let data = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/data"));
         let mut p = Predictor::load(Paths {
             words: Some(data.join("words.txt")),
             next: Some(data.join("next.txt")),
