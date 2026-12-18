@@ -61,6 +61,9 @@ enum Edit {
     Insert(String),
     /// `delete`, right before the cursor, replaced with `text`.
     Replace { delete: String, text: String },
+    /// A plain Backspace. Only replay it when validating a report, never
+    /// assume it deleted a character when deciding what to delete next.
+    Backspace,
     /// Text typed as keys: what the app makes of it can't be known.
     Keys,
 }
@@ -80,7 +83,7 @@ struct Focus {
     /// sometimes reports one only when we send the next.
     unanswered: VecDeque<Edit>,
     /// Keys we sent whose effect can't be known (Enter, an arrow, a
-    /// shortcut, each repeat of a held Backspace), so a change may be the
+    /// shortcut or a Backspace over a selection), so a change may be the
     /// app reporting one. Some change nothing (Ctrl+C), so none of them
     /// count once the app reports text we sent after them.
     keys: u32,
@@ -122,19 +125,29 @@ impl Focus {
     /// Comparing both sides lets us distinguish a batch of repeated letters
     /// from one letter, and an echo at the wrong cursor from a normal echo.
     fn replay_report(&mut self, text: &str) -> Option<(usize, usize)> {
-        if self.unanswered.is_empty() || self.keys != 0 || self.cursor != self.anchor {
+        if self.unanswered.is_empty() || self.cursor != self.anchor {
+            return None;
+        }
+        // A shortcut such as Ctrl+C may leave the text unchanged. For
+        // insertions, still check whether the full text matches exactly.
+        if self.keys != 0 && !self.unanswered.iter().all(|edit| matches!(edit, Edit::Insert(_))) {
             return None;
         }
         let previous = self.text.as_deref()?;
         let mut before = previous.get(..self.cursor)?.to_owned();
         let reported = text.strip_suffix(previous.get(self.cursor..)?)?;
-        if reported == before && !matches!(self.unanswered.front(), Some(Edit::Keys)) {
+        if reported == before && self.keys == 0 && !matches!(self.unanswered.front(), Some(Edit::Keys)) {
             // Same text with a different cursor (repeats were filtered out).
             return Some((0, self.cursor));
         }
         for (i, edit) in self.unanswered.iter_mut().enumerate() {
             match edit {
                 Edit::Keys => return None,
+                Edit::Backspace => {
+                    // A hypothesis only. If the editor deleted a whole
+                    // grapheme or did something else, fall back as before.
+                    before.pop()?;
+                }
                 Edit::Insert(inserted) => before += inserted,
                 Edit::Replace { delete, text: inserted } => {
                     before.truncate(before.strip_suffix(delete.as_str())?.len());
@@ -169,6 +182,7 @@ impl Focus {
             false
         } else if let Some((count, expected_cursor)) = self.replay_report(&text) {
             self.unanswered.drain(..count);
+            self.keys = 0;
             cursor as usize == expected_cursor
         } else {
             // Firefox can change the surrounding-text window mid-edit.
@@ -176,7 +190,7 @@ impl Focus {
             let shown = text.get(..cursor as usize).and_then(|before| {
                 self.unanswered.iter().position(|edit| match edit {
                     Edit::Insert(sent) | Edit::Replace { text: sent, .. } => before.ends_with(sent.as_str()),
-                    Edit::Keys => false,
+                    Edit::Backspace | Edit::Keys => false,
                 })
             });
             match (shown, self.unanswered.front()) {
@@ -186,7 +200,7 @@ impl Focus {
                     true
                 }
                 (None, Some(Edit::Replace { .. })) => true,
-                (None, Some(Edit::Keys)) => self.unanswered.pop_front().is_some(),
+                (None, Some(Edit::Backspace | Edit::Keys)) => self.unanswered.pop_front().is_some(),
                 (None, _) if self.keys > 0 => {
                     self.keys -= 1;
                     true
@@ -263,7 +277,7 @@ impl Focus {
                     text.truncate(text.strip_suffix(delete.as_str())?.len());
                     text += inserted;
                 }
-                Edit::Keys => return None,
+                Edit::Backspace | Edit::Keys => return None,
             }
         }
         Some(text)
@@ -423,7 +437,11 @@ impl Sink {
         match output {
             Output::Text(text) => self.type_text(&text, keymap),
             Output::Key { code, held } => {
-                self.focus.keys += 1;
+                if code == layout::KEY_BACKSPACE && held.is_empty() && self.focus.shows_text && self.focus.cursor == self.focus.anchor {
+                    self.focus.sent(Edit::Backspace);
+                } else {
+                    self.focus.keys += 1;
+                }
                 self.keys.tap(code, &held);
             }
             Output::Replace { delete, text } => match (self.target(), plan) {
@@ -672,6 +690,55 @@ mod tests {
         f.sent(insert("l"));
         assert!(f.surrounding_text("local hel!".into(), 5, 5));
         assert!(f.unanswered.is_empty());
+    }
+
+    #[test]
+    fn a_combined_backspace_and_letter_cannot_correct_the_previous_word() {
+        let mut f = Focus::default();
+        f.surrounding_text("still ilx".into(), 9, 9);
+        f.sent(Edit::Backspace);
+        f.sent(insert("l"));
+        assert!(f.expected_before().is_none());
+        // Both positions end in "ill", but the user clicked after "still".
+        assert!(f.surrounding_text("still ill".into(), 5, 5));
+        assert_eq!(f.replace_plan("ill"), Replace::Cancel);
+    }
+
+    #[test]
+    fn backspace_and_letter_at_the_expected_cursor_still_allow_correction() {
+        for split in [false, true] {
+            let mut f = Focus::default();
+            f.surrounding_text("still ilx".into(), 9, 9);
+            f.sent(Edit::Backspace);
+            f.sent(insert("l"));
+            if split {
+                assert!(!f.surrounding_text("still il".into(), 8, 8));
+            }
+            assert!(!f.surrounding_text("still ill".into(), 9, 9));
+            assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
+        }
+    }
+
+    #[test]
+    fn reported_backspace_handles_multibyte_text_and_a_trailing_suffix() {
+        let mut f = Focus::default();
+        f.surrounding_text("aé!".into(), 3, 3);
+        f.sent(Edit::Backspace);
+        f.sent(insert("b"));
+        assert!(!f.surrounding_text("ab!".into(), 2, 2));
+        assert!(f.unanswered.is_empty());
+    }
+
+    #[test]
+    fn a_no_op_shortcut_does_not_hide_a_move_after_a_letter() {
+        for pos in [5, 7] {
+            let mut f = Focus::default();
+            f.surrounding_text("local ".into(), 6, 6);
+            f.keys = 1;
+            f.sent(insert("l"));
+            assert_eq!(f.surrounding_text("local l".into(), pos, pos), pos != 7);
+            assert!(f.unanswered.is_empty() && f.keys == 0);
+        }
     }
 
     #[test]

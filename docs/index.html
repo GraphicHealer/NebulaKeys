@@ -460,7 +460,7 @@
 <section class="band install" id="install">
   <div class="inner">
     <h2>Install it in about a minute</h2>
-    <p class="lede">The release download works on any distribution with Plasma 6 on Wayland. Everything goes in your home folder, so you don't need root or Rust.</p>
+    <p class="lede">For KDE Plasma 6 on Wayland. The release installs in your home folder. You don’t need root or Rust.</p>
 
     <div class="tabs" role="tablist" aria-label="Ways to install">
       <button class="tab" role="tab" aria-selected="true" aria-controls="p-release" id="t-release">Release download</button>
@@ -486,10 +486,11 @@ cd <span data-folder>pointkeys-0.5.3-x86_64-linux</span> &amp;&amp;
 ./install/install.sh</code></pre></div>
         </li>
         <li>
-          <h3>Start typing</h3>
-          <p>The keyboard opens right away and starts again when you log in. Show or hide it with the tray icon.</p>
+          <h3>Check the keyboard</h3>
+          <p>Use the tray icon to show the keyboard. Open <b>About</b> to check the running version. If the installer can’t confirm startup, log out and back in.</p>
         </li>
       </ol>
+      <p class="aside"><b>Updating a per-user install?</b> Run the new installer in the same account. It keeps your settings and learned words in their current folders. If you built the Arch package, rebuild it from the updated PKGBUILD.</p>
       <p class="aside"><b>The download runs on</b> any x86_64 distribution with glibc 2.34 or newer. Every distribution with Plasma 6 has that, except musl-based ones such as Alpine: <a href="#p-source">build from source</a> there.</p>
     </div>
 
@@ -499,10 +500,10 @@ cd <span data-folder>pointkeys-0.5.3-x86_64-linux</span> &amp;&amp;
         <li>
           <h3>Install the build tools</h3>
           <p>Rust 1.89 or newer, a C compiler, <code>pkg-config</code> and the xkbcommon development package. Run the command for your distribution:</p>
-<div class="code"><div class="code-bar"><span>Fedora</span></div><pre><code>sudo dnf install cargo pkgconf-pkg-config libxkbcommon-devel</code></pre></div>
-<div class="code"><div class="code-bar"><span>Ubuntu, Debian</span></div><pre><code>sudo apt install cargo pkg-config libxkbcommon-dev</code></pre></div>
-<div class="code"><div class="code-bar"><span>openSUSE</span></div><pre><code>sudo zypper install cargo gcc pkgconf-pkg-config libxkbcommon-devel</code></pre></div>
-<div class="code"><div class="code-bar"><span>Arch</span></div><pre><code>sudo pacman -S --needed rust base-devel libxkbcommon</code></pre></div>
+<div class="code"><div class="code-bar"><span>Fedora</span></div><pre><code>sudo dnf install git cargo pkgconf-pkg-config libxkbcommon-devel</code></pre></div>
+<div class="code"><div class="code-bar"><span>Ubuntu, Debian</span></div><pre><code>sudo apt install git cargo pkg-config libxkbcommon-dev</code></pre></div>
+<div class="code"><div class="code-bar"><span>openSUSE</span></div><pre><code>sudo zypper install git cargo gcc pkgconf-pkg-config libxkbcommon-devel</code></pre></div>
+<div class="code"><div class="code-bar"><span>Arch</span></div><pre><code>sudo pacman -S --needed git rust base-devel libxkbcommon</code></pre></div>
         </li>
         <li>
           <h3>Get the code and install</h3>

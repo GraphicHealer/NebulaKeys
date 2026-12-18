@@ -293,6 +293,9 @@ impl Dispatch2<ZwpInputMethodV1, App> for ImData {
     fn event(&self, app: &mut App, _: &ZwpInputMethodV1, event: zwp_input_method_v1::Event, _: &Connection, _: &QueueHandle<App>) {
         match event {
             zwp_input_method_v1::Event::Activate { id } => {
+                // A repeat or pending long press belongs to the old field.
+                // Do not cancel on ordinary reports in the same context.
+                app.stop_repeat();
                 app.sink.activate(id);
                 app.typing.sensitive = false;
                 app.reset_field();
@@ -301,6 +304,7 @@ impl Dispatch2<ZwpInputMethodV1, App> for ImData {
             zwp_input_method_v1::Event::Deactivate { context } => {
                 let was_active = app.sink.deactivate(&context);
                 if was_active {
+                    app.stop_repeat();
                     app.reset_field();
                     app.field_unfocused();
                 }

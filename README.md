@@ -98,15 +98,19 @@ cd pointkeys-0.5.3-x86_64-linux
 
 The binary needs glibc 2.34 or newer, which every distribution with Plasma 6 has, except musl-based ones such as Alpine: [build from source](#from-source) there.
 
+### Updating a per-user install
+
+Run the new installer from the unpacked release or an updated checkout, using the same account and data folders. Your settings and learned words stay there. Open **About** in the tray to check the running version. If the installer saved the settings but could not verify startup, log out and back in. If it reported a settings error, check **System Settings → Keyboard → Virtual Keyboard** before retrying.
+
 ### From source
 
 Building needs Rust 1.89 or newer, a C compiler (Rust uses it to link the program), `pkg-config` and the xkbcommon development package:
 
 ```sh
-sudo dnf install cargo pkgconf-pkg-config libxkbcommon-devel     # Fedora
-sudo apt install cargo pkg-config libxkbcommon-dev               # Ubuntu / Debian
-sudo zypper install cargo gcc pkgconf-pkg-config libxkbcommon-devel   # openSUSE
-sudo pacman -S --needed rust base-devel libxkbcommon            # Arch
+sudo dnf install git cargo pkgconf-pkg-config libxkbcommon-devel     # Fedora
+sudo apt install git cargo pkg-config libxkbcommon-dev               # Ubuntu / Debian
+sudo zypper install git cargo gcc pkgconf-pkg-config libxkbcommon-devel   # openSUSE
+sudo pacman -S --needed git rust base-devel libxkbcommon            # Arch
 ```
 
 Debian 13's packaged Rust (1.85) is too old. A newer one is in `trixie-backports`, or you can install Rust with [rustup](https://rustup.rs).

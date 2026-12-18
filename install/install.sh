@@ -92,15 +92,46 @@ autostart="$config_dir/autostart/pointkeys.desktop"
 # XDG_DATA_HOME, in the home folder or not: one of ours runs $bin_dest. A
 # package's (/usr/bin/pointkeys) or another program's is left alone.
 ours() {
-    [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" || "$1" == "$HOME"/*/applications/pointkeys.desktop ]] && return 0
-    [[ "${1##*/}" == pointkeys.desktop && -f "$1" ]] && grep -qxF "Exec=$bin_dest --show" "$1"
+    [[ "${1##*/}" == pointkeys.desktop ]] || return 1
+    if [[ -f "$1" ]]; then
+        grep -qxF "Exec=$bin_dest --show" "$1"
+    else
+        # We can still repair a missing entry at a known location.
+        [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" ]]
+    fi
 }
 
-# Whether this install's PointKeys is running, as KWin or a login starts it.
-running() {
+# Before restarting, wait for the old process with this command line.
+matching_pids() {
     local pattern
     pattern="$(printf '%s --show' "$bin_dest" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
-    pgrep -u "$(id -u)" -x -f "$pattern" >/dev/null
+    pgrep -u "$(id -u)" -x -f "$pattern"
+}
+
+# The old and new commands look identical. After install replaces the file,
+# a surviving old process still refers to the previous device/inode pair.
+current_build_running() {
+    local pid actual expected
+    expected="$(stat -Lc '%d:%i' -- "$bin_dest")" || return 1
+    while IFS= read -r pid; do
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        actual="$(stat -Lc '%d:%i' -- "/proc/$pid/exe" 2>/dev/null)" || continue
+        [[ "$actual" == "$expected" ]] && return 0
+    done < <(matching_pids)
+    return 1
+}
+
+# take_slot runs inside an if, so errexit cannot catch write failures.
+set_slot() {
+    kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$1" || return 1
+    kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled "$2" || return 1
+}
+
+slot_matches() {
+    local im enabled
+    im="$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod)" || return 1
+    enabled="$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled --default false)" || return 1
+    [[ "$im" == "$1" && "$enabled" == "$2" ]]
 }
 
 # Point KWin's virtual keyboard at PointKeys, and have KWin start the new
@@ -108,19 +139,19 @@ running() {
 # made with no pause it may see only the last: the setting it already runs,
 # and it keeps the old copy running. So quit the running copy, turn the
 # setting off, give KWin a moment, turn it back on, and check that PointKeys
-# runs. Returns non-zero if KWin hasn't started it after two tries.
+# runs. Return 1 when startup is unverified, 2 on a settings failure.
 take_slot() {
     local try
     "$bin_dest" --quit 2>/dev/null || true
-    for _ in {1..20}; do running || break; sleep 0.1; done
+    for _ in {1..20}; do matching_pids >/dev/null || break; sleep 0.1; done
     for try in 1 2; do
-        kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
-        kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled false
+        set_slot "" false || continue
         sleep 1
-        kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$desktop"
-        kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled true
-        for _ in {1..30}; do running && return 0; sleep 0.1; done
+        set_slot "$desktop" true || continue
+        slot_matches "$desktop" true || continue
+        for _ in {1..30}; do current_build_running && return 0; sleep 0.1; done
     done
+    slot_matches "$desktop" true || return 2
     return 1
 }
 
@@ -128,6 +159,12 @@ take_slot() {
 # anything: a binary that can't start (built against a newer glibc than this
 # system has) must not take KWin's keyboard slot or replace a working install.
 if ! $uninstall; then
+    for path in "$desktop" "$autostart"; do
+        if [[ -e "$path" ]] && ! ours "$path"; then
+            echo "install: $path belongs to a different installation. Leaving it unchanged." >&2
+            exit 1
+        fi
+    done
     # A release tarball ships a prebuilt binary next to install/; a checkout builds one.
     if [[ -x "$here/pointkeys" ]]; then
         bin="$here/pointkeys"
@@ -188,7 +225,10 @@ if $uninstall; then
     if [[ -x "$bin_dest" ]]; then
         "$bin_dest" --quit 2>/dev/null || true
     fi
-    rm -f "$bin_dest" "$desktop" "$earlier_desktop" "$autostart" "$data_dir/words.txt" "$data_dir/next.txt"
+    for path in "$desktop" "$earlier_desktop" "$autostart"; do
+        if ours "$path"; then rm -f "$path"; fi
+    done
+    rm -f "$bin_dest" "$data_dir/words.txt" "$data_dir/next.txt"
     rmdir --ignore-fail-on-non-empty "$data_dir" 2>/dev/null || true
     echo "Uninstalled."
     echo "Kept your settings and learned words; to delete them too:"
@@ -213,12 +253,6 @@ Categories=Utility;Accessibility;
 X-KDE-Wayland-VirtualKeyboard=true
 X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input
 DESKTOP
-# A desktop file from an earlier install somewhere else: this one replaces it.
-for other in "$earlier_desktop" "$current_im"; do
-    if [[ "$other" != "$desktop" ]] && ours "$other"; then
-        rm -f "$other"
-    fi
-done
 
 if [[ "$use_slot" == auto ]]; then
     if [[ -z "$user_im" ]] || $user_ours; then
@@ -229,13 +263,23 @@ if [[ "$use_slot" == auto ]]; then
 fi
 
 if $use_slot; then
-    rm -f "$autostart"
+    old_enabled="$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled --default false)"
     if take_slot; then
-        echo "Installed. KWin now runs PointKeys as its virtual keyboard."
+        echo "Installed. PointKeys is running and selected as KWin's virtual keyboard."
+    elif [[ $? == 1 ]]; then
+        echo "Installed and configured, but couldn't confirm the new PointKeys is running."
+        echo "Log out and back in, then check About in the PointKeys tray menu."
     else
-        echo "Installed, and set as KWin's virtual keyboard, but KWin hasn't started PointKeys yet."
-        echo "If the keyboard doesn't show, log out and back in."
+        echo "install: couldn't set PointKeys as KWin's virtual keyboard." >&2
+        # Retain the old desktop file and autostart entry on failure.
+        if ! slot_matches "$current_im" "$old_enabled"; then
+            if ! set_slot "$current_im" "$old_enabled" || ! slot_matches "$current_im" "$old_enabled"; then
+                echo "Couldn't restore the previous settings. Check System Settings > Keyboard > Virtual Keyboard." >&2
+            fi
+        fi
+        exit 1
     fi
+    rm -f "$autostart"
     echo "To switch back, use System Settings > Keyboard > Virtual Keyboard."
 else
     if $current_ours; then
@@ -255,3 +299,10 @@ else
     echo "and it can't tell password fields from others, so it doesn't learn from your typing."
     echo "To use the slot, choose PointKeys in System Settings > Keyboard > Virtual Keyboard."
 fi
+
+# A desktop file from an earlier install somewhere else: this one replaces it.
+for other in "$earlier_desktop" "$current_im"; do
+    if [[ "$other" != "$desktop" ]] && ours "$other"; then
+        rm -f "$other"
+    fi
+done
