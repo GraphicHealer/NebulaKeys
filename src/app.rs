@@ -806,7 +806,16 @@ impl App {
             self.config_dirty = true;
             return;
         }
+        // Opened on purpose, so it stays open when the field loses focus,
+        // even if a text field opened it first. Auto-show marks its own
+        // opens as auto-shown after this.
+        self.auto_shown = false;
+        self.cancel_auto_hide();
         if self.layer.is_some() {
+            if !self.config.start_visible {
+                self.config.start_visible = true;
+                self.config_dirty = true;
+            }
             return;
         }
         self.fit_to_output();
