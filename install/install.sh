@@ -81,8 +81,9 @@ desktop="$data_home/applications/pointkeys.desktop"
 earlier_desktop="$HOME/.local/share/applications/pointkeys.desktop"
 config_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
 autostart="$config_dir/autostart/pointkeys.desktop"
-# Whether KWin's input method setting $1 is PointKeys, from this install or an earlier one.
-ours() { [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" ]]; }
+# Whether KWin's input method setting $1 is PointKeys, from this install or an
+# earlier one, which may have used another XDG_DATA_HOME.
+ours() { [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" || "$1" == "$HOME"/*/applications/pointkeys.desktop ]]; }
 
 # Find or build the binary, and make sure it runs here, before changing
 # anything: a binary that can't start (built against a newer glibc than this
@@ -139,6 +140,7 @@ if $uninstall; then
     # Only if the slot is ours: another input method stays as it is.
     if ours "$current_im"; then
         release_slot
+        rm -f "$current_im"
     fi
     if [[ -x "$bin_dest" ]]; then
         "$bin_dest" --quit 2>/dev/null || true
@@ -168,9 +170,12 @@ Categories=Utility;Accessibility;
 X-KDE-Wayland-VirtualKeyboard=true
 X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input
 DESKTOP
-if [[ "$earlier_desktop" != "$desktop" ]]; then
-    rm -f "$earlier_desktop"
-fi
+# A desktop file from an earlier install somewhere else: this one replaces it.
+for other in "$earlier_desktop" "$current_im"; do
+    if [[ "$other" != "$desktop" ]] && ours "$other"; then
+        rm -f "$other"
+    fi
+done
 
 if [[ "$use_slot" == auto ]]; then
     if [[ -z "$user_im" ]] || ours "$user_im"; then

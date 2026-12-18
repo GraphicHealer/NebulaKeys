@@ -189,6 +189,22 @@ install_sh --uninstall
 check "uninstall with XDG_DATA_HOME set frees a slot from before" '[ -z "$(im)" ] && [ ! -e "$desktop" ]'
 unset XDG_DATA_HOME
 
+echo "XDG_DATA_HOME unset after an install with it: still ours"
+setup good
+export XDG_DATA_HOME="$work/home/data"
+install_sh
+unset XDG_DATA_HOME
+install_sh; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "KWin slot points to the default desktop file" '[ "$(im)" = "$desktop" ]'
+check "no autostart entry (no second copy at login)" '[ ! -e "$HOME/.config/autostart/pointkeys.desktop" ]'
+check "the other desktop file removed" '[ ! -e "$work/home/data/applications/pointkeys.desktop" ]'
+export XDG_DATA_HOME="$work/home/data"
+install_sh
+unset XDG_DATA_HOME
+install_sh --uninstall
+check "uninstall frees that slot too" '[ -z "$(im)" ] && [ ! -e "$work/home/data/applications/pointkeys.desktop" ]'
+
 echo "Binary that can't run here: nothing changes"
 setup good
 install_sh
