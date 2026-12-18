@@ -377,6 +377,37 @@ mod tests {
         }
     }
 
+    /// Slurs taken out of `data/words.txt`, with the `next.txt` lines for the
+    /// words after them, so they are never suggested, offered as a next word,
+    /// or learned. Typing them still works. Keep them out if the list is
+    /// ever rebuilt.
+    const SLURS: &str = "nigga niggas nigger niggers chink chinks kike gook gooks spic spics wop dago Jap Japs coon coons darkie darkies honky \
+        redskins squaw mulatto negro Negroes Negros wetback kraut krauts gyp fag fags faggot faggots fagot dyke dykes homo homos \
+        poofter retard retards retarded spastic mongoloid midget midgets cunt cunts whore whores slut sluts slutty twat twats";
+
+    #[test]
+    fn shipped_lists_have_no_slurs() {
+        let p = predictor();
+        let slurs: Vec<&str> = SLURS.split_whitespace().collect();
+        assert_eq!(slurs.len(), 56);
+        for slur in &slurs {
+            assert!(p.find(slur).is_none(), "{slur} is in words.txt");
+        }
+        let data = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/data"));
+        for line in fs::read_to_string(data.join("next.txt")).unwrap().lines() {
+            for field in line.split(' ') {
+                let word = field.rsplit_once(':').map_or(field, |(word, _)| word);
+                assert!(!slurs.iter().any(|slur| slur.eq_ignore_ascii_case(word)), "{word} in next.txt: {line}");
+            }
+        }
+        // Everyday words that start the same way are still suggested.
+        for (typed, word) in
+            [("nig", "night"), ("chin", "china"), ("cun", "cunning"), ("reta", "retail"), ("mid", "middle"), ("neg", "negative")]
+        {
+            assert!(p.suggest(typed, None, 5).contains(&word.to_string()), "{typed}: {:?}", p.suggest(typed, None, 5));
+        }
+    }
+
     #[test]
     fn days_months_and_languages_are_kept() {
         let p = predictor();

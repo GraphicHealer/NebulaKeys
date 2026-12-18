@@ -7149,7 +7149,6 @@ homeward bound:3
 homework by:83 before:70 to:54 for:42 in:38
 homicidal maniac:3
 homicide detective:11 rate:5
-homo sapiens:14
 homosexuality is:16
 hone in:3 their:3
 honed his:3
@@ -9617,7 +9616,6 @@ negotiated a:10 with:6 the:3
 negotiating with:6 table:3
 negotiation was:3 with:3
 negotiations are:14 with:7 have:6 were:5 will:5
-negro is:3
 neighbor is:37 has:20 was:15 for:11 as:9
 neighborhood is:32 of:24 in:22 where:20 was:17
 neighborhoods in:8
@@ -12281,7 +12279,6 @@ retained the:6 their:4 his:3
 retains the:3
 retake the:9 that:3
 retaliated against:3
-retard boy:3
 rethink our:4
 retinue of:3
 retire in:15 next:13 this:13 to:11 yet:10
@@ -13484,7 +13481,6 @@ slums in:5 and:3
 slung his:5 her:3 over:3
 slurring his:9
 slush on:3
-slutty girl:3
 sly as:7 old:4 fox:3 one:3
 smack about:3 on:3 you:3
 smacked the:6 him:4 his:4 her:3 in:3
@@ -16339,7 +16335,6 @@ wholly owned:4 convinced:3
 whom I:119 you:57 he:52 did:48 are:42
 whomever you:9 he:3
 whooping cough:5
-whore house:5
 whose name:51 car:37 is:35 father:32 idea:24
 whosoever shall:6 will:3
 why don't:3706 are:2564 do:2513 did:2408 is:1441
