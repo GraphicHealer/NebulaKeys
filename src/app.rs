@@ -980,10 +980,11 @@ impl App {
 
     /// Whether to record a finished word. Only while suggestions and
     /// learning are both on (an empty strip shouldn't keep recording), and
-    /// only in a text field that said what kind it is: anywhere else a
-    /// password field can't be told apart. Never on the lock screen.
+    /// only in a text field that said what kind it is and reports its text:
+    /// anywhere else a password can't be told apart, such as one typed at a
+    /// terminal's sudo prompt. Never on the lock screen.
     fn recording(&self) -> bool {
-        self.config.suggestions && self.config.learning && self.sink.field_type_known() && !self.locked()
+        self.config.suggestions && self.config.learning && self.sink.field_learnable() && !self.locked()
     }
 
     /// Send what a click typed, then refresh the suggestions.

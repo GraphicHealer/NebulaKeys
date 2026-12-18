@@ -65,6 +65,11 @@ struct Focus {
     sent: bool,
     /// The text or cursor changed without our doing since we last typed.
     moved: bool,
+    /// The field has reported text, so what is typed in it shows. A
+    /// terminal never reports any (Konsole sends "" once), and a password at
+    /// its sudo or ssh prompt looks like any other text, so nothing typed
+    /// there is learned.
+    shows_text: bool,
 }
 
 impl Focus {
@@ -74,7 +79,9 @@ impl Focus {
 
     fn content_type(&mut self, hint: u32, purpose: u32) {
         if self.seen_reset && self.content.is_some_and(|c| c != (hint, purpose)) {
+            // Another field: it has to show its own text.
             self.use_keys = true;
+            self.shows_text = false;
         }
         self.content = Some((hint, purpose));
     }
@@ -89,6 +96,7 @@ impl Focus {
         let elsewhere = changed && !self.sent;
         self.moved |= elsewhere;
         self.sent = false;
+        self.shows_text |= !text.is_empty();
         self.cursor = cursor as usize;
         self.anchor = anchor as usize;
         self.text = Some(text);
@@ -149,11 +157,12 @@ impl Sink {
         self.context.is_some()
     }
 
-    /// Whether the focused text field said what kind it is, so a password
-    /// field would have said so. Without KWin's virtual keyboard slot no
-    /// field ever does.
-    pub fn field_type_known(&self) -> bool {
-        self.context.is_some() && self.focus.content.is_some()
+    /// Whether what is typed in the focused field may be learned: the field
+    /// said what kind it is, so a password field would have said so, and it
+    /// reports its text, which a terminal never does. Without KWin's virtual
+    /// keyboard slot no field does either.
+    pub fn field_learnable(&self) -> bool {
+        self.context.is_some() && self.focus.content.is_some() && self.focus.shows_text
     }
 
     /// A text field got focus.
@@ -371,6 +380,22 @@ mod tests {
         f.surrounding_text("".into(), 0, 0); // reported once, never again
         f.sent = true; // we typed the word and its space
         assert_eq!(f.replace_plan(" "), Replace::Keys);
+    }
+
+    #[test]
+    fn only_a_field_that_reports_its_text_shows_it() {
+        let mut f = Focus::default();
+        f.content_type(TEXT.0, TEXT.1);
+        f.surrounding_text("".into(), 0, 0); // Konsole, and any empty field
+        assert!(!f.shows_text);
+        f.surrounding_text("h".into(), 1, 1);
+        assert!(f.shows_text);
+        f.surrounding_text("".into(), 0, 0); // emptied: still the same field
+        assert!(f.shows_text);
+        // Another field in the same context, such as a terminal panel.
+        f.reset();
+        f.content_type(OTHER.0, OTHER.1);
+        assert!(!f.shows_text);
     }
 
     #[test]
