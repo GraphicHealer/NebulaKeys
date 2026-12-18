@@ -159,7 +159,10 @@ pub struct App {
     /// A margin change is in flight; positions until KWin confirms it may be stale.
     move_sync_pending: bool,
     keyboard: Option<wl_keyboard::WlKeyboard>,
+    /// Where the event being handled is: the mouse's position or a finger's.
     pointer_pos: (f64, f64),
+    /// Where the mouse rests on the keyboard, as far as we know.
+    mouse_pos: (f64, f64),
     hover: Option<Target>,
     pressed: Option<Target>,
     drag: Option<Drag>,
@@ -490,6 +493,7 @@ pub fn run(mode: Mode) -> bool {
         move_sync_pending: false,
         keyboard: None,
         pointer_pos: (0.0, 0.0),
+        mouse_pos: (0.0, 0.0),
         hover: None,
         pressed: None,
         drag: None,
@@ -1225,6 +1229,11 @@ impl App {
         if (w, h, x, y) == (self.config.width, self.config.height, self.config.x, self.config.y) {
             return;
         }
+        // KWin sends no new position when we move under a resting mouse:
+        // correct it, or a click without moving hits the wrong key.
+        self.mouse_pos.0 -= f64::from(x - self.config.x);
+        self.mouse_pos.1 -= f64::from(y - self.config.y);
+        self.hover = None;
         (self.config.width, self.config.height, self.config.x, self.config.y) = (w, h, x, y);
         if let Some(layer) = &self.layer {
             layer.set_size(w, h);
@@ -1927,7 +1936,12 @@ impl PointerHandler for App {
             if event.surface != surface {
                 continue;
             }
-            self.pointer_pos = event.position;
+            // Only these two bring a position. With the others the toolkit
+            // repeats the last one, which may be from before we moved.
+            if matches!(event.kind, PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. }) {
+                self.mouse_pos = event.position;
+            }
+            self.pointer_pos = self.mouse_pos;
             match event.kind {
                 PointerEventKind::Enter { serial } => {
                     self.pointer_serial = serial;
