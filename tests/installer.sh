@@ -205,6 +205,48 @@ unset XDG_DATA_HOME
 install_sh --uninstall
 check "uninstall frees that slot too" '[ -z "$(im)" ] && [ ! -e "$work/home/data/applications/pointkeys.desktop" ]'
 
+echo "XDG_DATA_HOME outside the home folder, then unset: still ours"
+setup good
+outside="$work/outside/data"
+rm -rf "$work/outside"
+export XDG_DATA_HOME="$outside"
+install_sh
+unset XDG_DATA_HOME
+install_sh; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "KWin slot points to the default desktop file" '[ "$(im)" = "$desktop" ]'
+check "no autostart entry" '[ ! -e "$HOME/.config/autostart/pointkeys.desktop" ]'
+check "the outside desktop file removed" '[ ! -e "$outside/applications/pointkeys.desktop" ]'
+export XDG_DATA_HOME="$outside"
+install_sh
+unset XDG_DATA_HOME
+install_sh --uninstall
+check "uninstall frees that slot too" '[ -z "$(im)" ] && [ ! -e "$outside/applications/pointkeys.desktop" ]'
+
+echo "Empty or relative XDG_DATA_HOME: the default, as PointKeys reads it"
+for value in "" "data"; do
+    setup good
+    # From the scratch folder: a relative path must not land anywhere real.
+    (cd "$work" && XDG_DATA_HOME="$value" install_sh); status=$?
+    check "exits 0 ('$value')" '[ $status = 0 ]'
+    check "desktop file and word lists in ~/.local/share ('$value')" '[ -f "$desktop" ] && [ -f "$HOME/.local/share/pointkeys/words.txt" ]'
+    check "KWin slot points there ('$value')" '[ "$(im)" = "$desktop" ]'
+done
+
+echo "A packaged pointkeys.desktop in the slot is not ours"
+setup good
+packaged="$work/system/applications/pointkeys.desktop"
+mkdir -p "${packaged%/*}"
+printf '[Desktop Entry]\nExec=/usr/bin/pointkeys --show\n' > "$packaged"
+kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$packaged"
+install_sh; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "slot left to the package" '[ "$(im)" = "$packaged" ]'
+check "packaged desktop file kept" '[ -f "$packaged" ]'
+check "starts at login instead" '[ -f "$HOME/.config/autostart/pointkeys.desktop" ]'
+install_sh --uninstall
+check "uninstall leaves it alone too" '[ "$(im)" = "$packaged" ] && [ -f "$packaged" ]'
+
 echo "Binary that can't run here: nothing changes"
 setup good
 install_sh

@@ -68,16 +68,20 @@ impl Default for Config {
     }
 }
 
+/// An XDG base directory: `value` if it is an absolute path, else
+/// `default` under `home`. The spec says to ignore an empty or relative
+/// value, as the installer does; an empty one used to mean the working
+/// directory, where there is no word list.
+fn xdg_dir(value: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>, default: &str) -> PathBuf {
+    value.map(PathBuf::from).filter(|path| path.is_absolute()).unwrap_or_else(|| PathBuf::from(home.unwrap_or_default()).join(default))
+}
+
 fn xdg_config_home() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
+    xdg_dir(std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("HOME"), ".config")
 }
 
 fn xdg_data_home() -> PathBuf {
-    std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"))
+    xdg_dir(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"), ".local/share")
 }
 
 pub fn config_dir() -> PathBuf {
@@ -218,6 +222,16 @@ mod tests {
         // The stale word list stays behind, so the old folder isn't empty.
         assert!(old.join("words.txt").exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_empty_or_relative_xdg_dir_is_ignored() {
+        let home = Some("/home/me".into());
+        let dir = |value: Option<&str>| xdg_dir(value.map(Into::into), home.clone(), ".local/share");
+        assert_eq!(dir(Some("/data")), PathBuf::from("/data"));
+        for value in [None, Some(""), Some("data"), Some("./data")] {
+            assert_eq!(dir(value), PathBuf::from("/home/me/.local/share"), "{value:?}");
+        }
     }
 
     #[test]

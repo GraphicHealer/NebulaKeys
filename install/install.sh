@@ -31,7 +31,7 @@ done
 # that default. So: tell KWin to switch to the default now (it doesn't reload
 # a key that was removed), then remove our lines from the file.
 release_slot() {
-    local file="${XDG_CONFIG_HOME:-$HOME/.config}/kwinrc"
+    local file="$config_dir/kwinrc"
     local im enabled empty
     # Read the defaults with an empty user config folder. It has to exist and
     # be writable: otherwise kreadconfig6 shows an error dialog and waits.
@@ -71,19 +71,28 @@ if $system; then
     exit 0
 fi
 
+# An XDG base directory: $1 if it is an absolute path, else the default $2.
+# The spec says to ignore an empty or relative value, and PointKeys does too.
+xdg_dir() { if [[ "$1" == /* ]]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+
 bin_dest="$HOME/.local/bin/pointkeys"
 # PointKeys reads its word lists from here, and Plasma looks for the desktop
 # file here.
-data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+data_home="$(xdg_dir "${XDG_DATA_HOME-}" "$HOME/.local/share")"
 data_dir="$data_home/pointkeys"
 desktop="$data_home/applications/pointkeys.desktop"
 # Before 0.5.1 the desktop file always went here, even with XDG_DATA_HOME set.
 earlier_desktop="$HOME/.local/share/applications/pointkeys.desktop"
-config_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+config_dir="$(xdg_dir "${XDG_CONFIG_HOME-}" "$HOME/.config")"
 autostart="$config_dir/autostart/pointkeys.desktop"
-# Whether KWin's input method setting $1 is PointKeys, from this install or an
-# earlier one, which may have used another XDG_DATA_HOME.
-ours() { [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" || "$1" == "$HOME"/*/applications/pointkeys.desktop ]]; }
+# Whether desktop file $1 (such as KWin's input method setting) is PointKeys
+# from this install or an earlier one, which may have used another
+# XDG_DATA_HOME, in the home folder or not: one of ours runs $bin_dest. A
+# package's (/usr/bin/pointkeys) or another program's is left alone.
+ours() {
+    [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" || "$1" == "$HOME"/*/applications/pointkeys.desktop ]] && return 0
+    [[ "${1##*/}" == pointkeys.desktop && -f "$1" ]] && grep -qxF "Exec=$bin_dest --show" "$1"
+}
 
 # Find or build the binary, and make sure it runs here, before changing
 # anything: a binary that can't start (built against a newer glibc than this
@@ -116,7 +125,7 @@ fi
 # moves its settings and learned words over when it starts.
 old_bin="$HOME/.local/bin/vboard-rs"
 old_desktop="$HOME/.local/share/applications/vboard-rs.desktop"
-old_autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/vboard-rs.desktop"
+old_autostart="$config_dir/autostart/vboard-rs.desktop"
 old_data="$HOME/.local/share/vboard-rs"
 if [[ -e "$old_bin" || -e "$old_desktop" || -e "$old_autostart" ]]; then
     # Free the slot first, so KWin doesn't restart the old program.
@@ -134,11 +143,15 @@ current_im="$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod)"
 # What the user chose themselves: a distro default (Fedora sets Plasma's own
 # keyboard in /usr/share/kde-settings) is not a choice, so it may be replaced.
 user_im="$(XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file kwinrc --group Wayland --key InputMethod)"
+# Decided now, while their desktop files are still there to check.
+current_ours=false user_ours=false
+if ours "$current_im"; then current_ours=true; fi
+if ours "$user_im"; then user_ours=true; fi
 
 if $uninstall; then
     # Hand the input method back first, so KWin doesn't restart PointKeys.
     # Only if the slot is ours: another input method stays as it is.
-    if ours "$current_im"; then
+    if $current_ours; then
         release_slot
         rm -f "$current_im"
     fi
@@ -178,7 +191,7 @@ for other in "$earlier_desktop" "$current_im"; do
 done
 
 if [[ "$use_slot" == auto ]]; then
-    if [[ -z "$user_im" ]] || ours "$user_im"; then
+    if [[ -z "$user_im" ]] || $user_ours; then
         use_slot=true
     else
         use_slot=false
@@ -195,7 +208,7 @@ if $use_slot; then
     echo "Installed. KWin now runs PointKeys as its virtual keyboard."
     echo "To switch back, use System Settings > Keyboard > Virtual Keyboard."
 else
-    if ours "$current_im"; then
+    if $current_ours; then
         # --no-input-method on a system where the slot was ours: free it.
         release_slot
     fi
@@ -205,7 +218,7 @@ else
     for _ in {1..20}; do pgrep -x pointkeys >/dev/null || break; sleep 0.1; done
     setsid -f "$bin_dest" --show >/dev/null 2>&1 < /dev/null
     echo "Installed. PointKeys now starts when you log in."
-    if [[ -n "$user_im" ]] && ! ours "$user_im"; then
+    if [[ -n "$user_im" ]] && ! $user_ours; then
         echo "KWin's virtual keyboard is set to $(basename "$user_im" .desktop), so PointKeys left it alone."
     fi
     echo "Without the virtual keyboard slot, PointKeys types everything as key presses,"
