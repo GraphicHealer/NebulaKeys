@@ -35,9 +35,12 @@ fn find_font() -> Option<Font> {
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     ];
+    // After the first match, fontconfig's list goes on to fonts for other
+    // scripts (Noto Sans Arabic has digits but no letters): skip those.
     paths.lines().chain(fallbacks).find_map(|path| {
         let bytes = std::fs::read(path).ok()?;
-        Font::from_bytes(bytes, FontSettings::default()).ok()
+        let font = Font::from_bytes(bytes, FontSettings::default()).ok()?;
+        "aA".chars().all(|c| font.lookup_glyph_index(c) != 0).then_some(font)
     })
 }
 
