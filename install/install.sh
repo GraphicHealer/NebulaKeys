@@ -40,6 +40,8 @@ release_slot() {
     enabled="$(XDG_CONFIG_HOME="$empty" kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled --default false)"
     rm -rf "$empty"
     kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
+    # Give KWin a moment to see the change (see take_slot).
+    sleep 1
     kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$im"
     kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled "$enabled"
     if [[ -f "$file" ]]; then
@@ -92,6 +94,34 @@ autostart="$config_dir/autostart/pointkeys.desktop"
 ours() {
     [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" || "$1" == "$HOME"/*/applications/pointkeys.desktop ]] && return 0
     [[ "${1##*/}" == pointkeys.desktop && -f "$1" ]] && grep -qxF "Exec=$bin_dest --show" "$1"
+}
+
+# Whether this install's PointKeys is running, as KWin or a login starts it.
+running() {
+    local pattern
+    pattern="$(printf '%s --show' "$bin_dest" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
+    pgrep -u "$(id -u)" -x -f "$pattern" >/dev/null
+}
+
+# Point KWin's virtual keyboard at PointKeys, and have KWin start the new
+# binary. KWin reads its config when told it changed, so of several writes
+# made with no pause it may see only the last: the setting it already runs,
+# and it keeps the old copy running. So quit the running copy, turn the
+# setting off, give KWin a moment, turn it back on, and check that PointKeys
+# runs. Returns non-zero if KWin hasn't started it after two tries.
+take_slot() {
+    local try
+    "$bin_dest" --quit 2>/dev/null || true
+    for _ in {1..20}; do running || break; sleep 0.1; done
+    for try in 1 2; do
+        kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
+        kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled false
+        sleep 1
+        kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$desktop"
+        kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled true
+        for _ in {1..30}; do running && return 0; sleep 0.1; done
+    done
+    return 1
 }
 
 # Find or build the binary, and make sure it runs here, before changing
@@ -200,12 +230,12 @@ fi
 
 if $use_slot; then
     rm -f "$autostart"
-    # Point KWin's input method at PointKeys (toggling so KConfig notifies KWin).
-    kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
-    kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$desktop"
-    kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled false
-    kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled true
-    echo "Installed. KWin now runs PointKeys as its virtual keyboard."
+    if take_slot; then
+        echo "Installed. KWin now runs PointKeys as its virtual keyboard."
+    else
+        echo "Installed, and set as KWin's virtual keyboard, but KWin hasn't started PointKeys yet."
+        echo "If the keyboard doesn't show, log out and back in."
+    fi
     echo "To switch back, use System Settings > Keyboard > Virtual Keyboard."
 else
     if $current_ours; then

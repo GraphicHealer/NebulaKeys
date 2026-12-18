@@ -53,8 +53,34 @@ awk -v g="[$group]" -v k="$key" -v v="$value" '
     { print }
     END { if (!seen) print g; if (!done) print k "=" v }' "$path" > "$path.new" && mv "$path.new" "$path"
 EOF
-# Nothing is running here, whatever runs on the machine itself.
-printf '#!/bin/sh\nexit 1\n' > "$fake/pgrep"
+# KWin, as far as the installer can tell. It reads its config only when it
+# gets a turn: at each sleep, and after the installer has finished. So of
+# several writes made with no pause it sees only the last. When the virtual
+# keyboard setting changed since its last turn, it stops PointKeys, then
+# starts the binary the desktop file names if the setting is on. It doesn't
+# restart a program that quit.
+cat > "$fake/sleep" <<'EOF2'
+#!/bin/bash
+[ -n "${FAKE_KWIN_OFF:-}" ] && exit 0
+f="${XDG_CONFIG_HOME:-$HOME/.config}/kwinrc"
+val() { [ -f "$f" ] && awk -v k="$1" '/^\[/ { s = ($0 == "[Wayland]") } s && index($0, k "=") == 1 { print substr($0, length(k) + 2) }' "$f"; }
+now="$(val InputMethod)|$(val VirtualKeyboardEnabled)"
+[ "$now" = "$(cat "$FAKE_KWIN/seen" 2>/dev/null)" ] && exit 0
+echo "$now" > "$FAKE_KWIN/seen"
+rm -f "$FAKE_KWIN/running"
+im="${now%|*}"
+if [ "${now#*|}" = true ] && [ -f "$im" ]; then
+    exe="$(sed -n 's/^Exec=\(.*\) --show$/\1/p' "$im")"
+    [ -x "$exe" ] && sha256sum < "$exe" > "$FAKE_KWIN/running"
+fi
+exit 0
+EOF2
+# Nothing else is running here, whatever runs on the machine itself: only
+# the PointKeys that KWin started, if any.
+cat > "$fake/pgrep" <<'EOF2'
+#!/bin/bash
+[[ "${*: -1}" == *pointkeys*--show ]] && [ -f "$FAKE_KWIN/running" ]
+EOF2
 printf '#!/bin/sh\nexit 1\n' > "$fake/pkill"
 # A checkout with no binary builds one; here that build fails.
 printf '#!/bin/sh\necho "error: could not compile" >&2\nexit 101\n' > "$fake/cargo"
@@ -65,8 +91,12 @@ if [ "$(command -v kwriteconfig6)" != "$fake/kwriteconfig6" ]; then
     exit 2
 fi
 
-# A binary that runs, and one built for a newer glibc.
-good_bin() { printf '#!/bin/sh\ncase "$1" in --help) echo usage ;; --quit) exit 1 ;; esac\nexit 0\n' > "$1"; chmod +x "$1"; }
+# A binary that runs ($2 makes one build differ from another), and one built
+# for a newer glibc. --quit stops the copy KWin runs.
+good_bin() {
+    printf '#!/bin/sh\n# %s\ncase "$1" in --help) echo usage ;; --quit) [ -f "$FAKE_KWIN/running" ] && rm "$FAKE_KWIN/running" && exit 0; exit 1 ;; esac\nexit 0\n' "${2:-}" > "$1"
+    chmod +x "$1"
+}
 bad_bin() {
     printf '#!/bin/sh\necho "%s: /lib/libc.so.6: version GLIBC_2.43 not found" >&2\nexit 1\n' "$1" > "$1"
     chmod +x "$1"
@@ -82,12 +112,17 @@ setup() {
     echo "hello 100" > "$pkg/data/words.txt"
     echo "how are:1" > "$pkg/data/next.txt"
     case $1 in good) good_bin "$pkg/pointkeys" ;; bad) bad_bin "$pkg/pointkeys" ;; esac
-    export HOME="$work/home" FAKE_SYSTEM_CONFIG="$work/system"
+    export HOME="$work/home" FAKE_SYSTEM_CONFIG="$work/system" FAKE_KWIN="$work/kwin"
+    unset FAKE_KWIN_OFF
+    rm -rf "$FAKE_KWIN" && mkdir -p "$FAKE_KWIN"
     unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CONFIG_DIRS
     kwinrc="$HOME/.config/kwinrc"
     desktop="$HOME/.local/share/applications/pointkeys.desktop"
 }
-install_sh() { "$pkg/install/install.sh" "$@" > "$work/out" 2>&1; }
+# Run the installer, then give KWin its turn.
+install_sh() { "$pkg/install/install.sh" "$@" > "$work/out" 2>&1; local status=$?; sleep 0; return $status; }
+# Whether KWin runs the installed binary.
+kwin_runs_installed() { [ -f "$FAKE_KWIN/running" ] && [ "$(cat "$FAKE_KWIN/running")" = "$(sha256sum < "$HOME/.local/bin/pointkeys")" ]; }
 im() { kreadconfig6 --file kwinrc --group Wayland --key InputMethod; }
 user_im() { XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file kwinrc --group Wayland --key InputMethod; }
 # Every path in the home folder, and every file's contents.
@@ -103,6 +138,22 @@ check "desktop file installed" '[ -f "$desktop" ]'
 check "KWin slot is PointKeys" '[ "$(im)" = "$desktop" ]'
 check "virtual keyboard enabled" '[ "$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled)" = true ]'
 check "no autostart entry" '[ ! -e "$HOME/.config/autostart/pointkeys.desktop" ]'
+check "KWin runs it" 'kwin_runs_installed'
+check "says KWin runs it" 'grep -q "KWin now runs PointKeys" "$work/out"'
+
+echo "Upgrade in the slot: KWin runs the new binary, not the old copy"
+good_bin "$pkg/pointkeys" "a newer build"
+install_sh; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "KWin runs the new binary" 'kwin_runs_installed'
+
+echo "KWin doesn't start it: the installer says so"
+setup good
+export FAKE_KWIN_OFF=1
+install_sh; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "says KWin hasn't started it" 'grep -q "hasn.t started PointKeys" "$work/out"'
+unset FAKE_KWIN_OFF
 
 echo "Upgrade: learned words and settings stay"
 echo "hello 3" > "$HOME/.local/share/pointkeys/learned.txt"
