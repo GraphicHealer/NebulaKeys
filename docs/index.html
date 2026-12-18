@@ -86,7 +86,18 @@
   @media (max-width: 760px) { .top nav a:not(.keep) { display: none; } .top nav { gap: 18px; } }
 
   .hero { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(32px, 5vw, 72px); align-items: center; padding: clamp(28px, 5vw, 64px) 0 calc(var(--couch) + 30px); }
-  @media (max-width: 900px) { .hero { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 900px) {
+    /* One column: the demo comes right after the headline and its sentence,
+       and the download, requirements and license follow it. */
+    .hero { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
+    .hero > div:first-child { display: contents; }
+    .hero h1 { order: 1; }
+    .hero .lede { order: 2; }
+    .hero .tv { order: 3; margin-bottom: 34px; }
+    .hero .actions { order: 4; }
+    .hero .req { order: 5; }
+    .hero .small { order: 6; }
+  }
   .hero h1 { font-size: clamp(2.3rem, 4.6vw, 3.5rem); font-weight: 800; letter-spacing: -.02em; }
   .hero .lede { color: #c8d0dc; margin-bottom: 30px; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; }
