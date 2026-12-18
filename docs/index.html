@@ -351,7 +351,7 @@
     <div class="actions">
       <a class="go" href="#install">Install</a>
       <span class="dl">
-        <a class="more" data-asset href="https://github.com/dlnkd/pointkeys/releases/download/v0.5.3/pointkeys-0.5.3-x86_64-linux.tar.gz">Download PointKeys 0.5.3 →</a>
+        <a class="more" data-asset href="https://github.com/dlnkd/pointkeys/releases/download/v0.5.4/pointkeys-0.5.4-x86_64-linux.tar.gz">Download PointKeys 0.5.4 →</a>
         <span class="spec">x86_64 · glibc 2.34+</span>
       </span>
     </div>
@@ -474,15 +474,15 @@
         <li>
           <h3>Download</h3>
           <p>Most browsers save it in your Downloads folder.</p>
-          <a class="go" data-asset data-label="Download PointKeys %v" href="https://github.com/dlnkd/pointkeys/releases/download/v0.5.3/pointkeys-0.5.3-x86_64-linux.tar.gz">Download PointKeys 0.5.3</a>
+          <a class="go" data-asset data-label="Download PointKeys %v" href="https://github.com/dlnkd/pointkeys/releases/download/v0.5.4/pointkeys-0.5.4-x86_64-linux.tar.gz">Download PointKeys 0.5.4</a>
           <p class="fine-print">For x86_64, with glibc 2.34 or newer. Older versions and checksums: <a href="https://github.com/dlnkd/pointkeys/releases">all releases</a></p>
         </li>
         <li>
           <h3>Unpack it and run the installer</h3>
           <p>Open a terminal (Konsole) and run:</p>
 <div class="code"><div class="code-bar"></div><pre><code>cd ~/Downloads &amp;&amp;
-tar xzf <span data-tarball>pointkeys-0.5.3-x86_64-linux.tar.gz</span> &amp;&amp;
-cd <span data-folder>pointkeys-0.5.3-x86_64-linux</span> &amp;&amp;
+tar xzf <span data-tarball>pointkeys-0.5.4-x86_64-linux.tar.gz</span> &amp;&amp;
+cd <span data-folder>pointkeys-0.5.4-x86_64-linux</span> &amp;&amp;
 ./install/install.sh</code></pre></div>
         </li>
         <li>
@@ -711,7 +711,7 @@ makepkg -si</code></pre></div>
     if (!still.matches) video.play().catch(label);
   }
   // Point download links, and the commands that unpack the download, at the
-  // newest release's tarball (the HTML has 0.5.3 as a fallback).
+  // newest release's tarball (the HTML has 0.5.4 as a fallback).
   fetch('https://api.github.com/repos/dlnkd/pointkeys/releases/latest')
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(rel => {
