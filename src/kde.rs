@@ -4,8 +4,8 @@
 
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
-use crate::theme::{self, Scheme};
 use crate::Msg;
+use crate::theme::{self, Scheme};
 
 /// The portal exposes kdeglobals' colour groups as these namespaces.
 const COLORS_PREFIX: &str = "org.kde.kdeglobals.Colors:";
@@ -110,12 +110,7 @@ fn is_dark(value: zbus::zvariant::OwnedValue) -> Option<bool> {
 }
 
 fn settings_proxy(conn: &zbus::blocking::Connection) -> zbus::Result<zbus::blocking::Proxy<'static>> {
-    zbus::blocking::Proxy::new(
-        conn,
-        "org.freedesktop.portal.Desktop",
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.Settings",
-    )
+    zbus::blocking::Proxy::new(conn, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings")
 }
 
 /// The KDE colour scheme as the portal reports it (empty outside KDE).

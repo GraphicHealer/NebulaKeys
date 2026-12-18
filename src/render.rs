@@ -26,9 +26,7 @@ fn find_font() -> Option<Vec<u8>> {
         "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
     ];
-    path.into_iter()
-        .chain(fallbacks.iter().map(|s| s.to_string()))
-        .find_map(|path| std::fs::read(path).ok())
+    path.into_iter().chain(fallbacks.iter().map(|s| s.to_string())).find_map(|path| std::fs::read(path).ok())
 }
 
 impl Renderer {

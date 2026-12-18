@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 
-use xkbcommon::xkb::{self, compose, Keycode, Keysym};
+use xkbcommon::xkb::{self, Keycode, Keysym, compose};
 
 const XKB_OFFSET: u32 = 8;
 /// Keys uinput declares (KEY_ESC .. KEY_MICMUTE).
@@ -13,13 +13,8 @@ const KEY_LEFTSHIFT: u16 = 42;
 const KEY_RIGHTALT: u16 = 100;
 
 /// Spacing characters that dead-key layouts only offer as "dead key, then Space".
-const DEAD_FOR_SPACING: &[(char, &str)] = &[
-    ('^', "dead_circumflex"),
-    ('`', "dead_grave"),
-    ('~', "dead_tilde"),
-    ('\'', "dead_acute"),
-    ('"', "dead_diaeresis"),
-];
+const DEAD_FOR_SPACING: &[(char, &str)] =
+    &[('^', "dead_circumflex"), ('`', "dead_grave"), ('~', "dead_tilde"), ('\'', "dead_acute"), ('"', "dead_diaeresis")];
 
 /// Combining marks and the dead key that produces them.
 const DEAD_FOR_MARK: &[(char, &str)] = &[
@@ -90,12 +85,7 @@ impl SystemKeymap {
     /// Parse a keymap string (as sent on wl_keyboard).
     pub fn from_string(text: String, common_codes: Vec<u16>) -> Option<Self> {
         let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
-        let keymap = xkb::Keymap::new_from_string(
-            &ctx,
-            text,
-            xkb::KEYMAP_FORMAT_TEXT_V1,
-            xkb::KEYMAP_COMPILE_NO_FLAGS,
-        )?;
+        let keymap = xkb::Keymap::new_from_string(&ctx, text, xkb::KEYMAP_FORMAT_TEXT_V1, xkb::KEYMAP_COMPILE_NO_FLAGS)?;
         let compose = compose_table(&ctx).map(|table| compose::State::new(&table, compose::STATE_NO_FLAGS));
         let state = xkb::State::new(&keymap);
         let mask = |name: &str| {
@@ -115,18 +105,8 @@ impl SystemKeymap {
             }
         });
 
-        let mut keymap = SystemKeymap {
-            keymap,
-            state,
-            compose,
-            group: 0,
-            shift_mask,
-            lock_mask,
-            level3_mask,
-            by_sym,
-            level3_code: None,
-            common_codes,
-        };
+        let mut keymap =
+            SystemKeymap { keymap, state, compose, group: 0, shift_mask, lock_mask, level3_mask, by_sym, level3_code: None, common_codes };
         keymap.refresh_level3();
         Some(keymap)
     }
@@ -151,9 +131,7 @@ impl SystemKeymap {
     }
 
     fn mods(&self, shift: bool, caps: bool, level3: bool) -> u32 {
-        (if shift { self.shift_mask } else { 0 })
-            | (if caps { self.lock_mask } else { 0 })
-            | (if level3 { self.level3_mask } else { 0 })
+        (if shift { self.shift_mask } else { 0 }) | (if caps { self.lock_mask } else { 0 }) | (if level3 { self.level3_mask } else { 0 })
     }
 
     /// Label for a physical key with the given modifiers.
@@ -312,17 +290,9 @@ impl SystemKeymap {
         let sym = xkb::keysym_from_name("ISO_Level3_Shift", xkb::KEYSYM_NO_FLAGS);
         // Only keys that are AltGr in the active group: with "us,de", right Alt
         // is AltGr in German but plain Alt in US.
-        let codes: Vec<u16> = self
-            .candidates(sym)
-            .into_iter()
-            .filter(|&kc| self.translate(kc, 0) == sym)
-            .map(|kc| (kc - XKB_OFFSET) as u16)
-            .collect();
-        self.level3_code = if codes.contains(&KEY_RIGHTALT) {
-            Some(KEY_RIGHTALT)
-        } else {
-            codes.first().copied()
-        };
+        let codes: Vec<u16> =
+            self.candidates(sym).into_iter().filter(|&kc| self.translate(kc, 0) == sym).map(|kc| (kc - XKB_OFFSET) as u16).collect();
+        self.level3_code = if codes.contains(&KEY_RIGHTALT) { Some(KEY_RIGHTALT) } else { codes.first().copied() };
     }
 }
 
@@ -330,8 +300,7 @@ impl SystemKeymap {
 #[cfg(test)]
 pub fn for_layout(layout: &str, variant: &str) -> SystemKeymap {
     let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
-    let km = xkb::Keymap::new_from_names(&ctx, "evdev", "pc105", layout, variant, None, xkb::KEYMAP_COMPILE_NO_FLAGS)
-        .expect("keymap");
+    let km = xkb::Keymap::new_from_names(&ctx, "evdev", "pc105", layout, variant, None, xkb::KEYMAP_COMPILE_NO_FLAGS).expect("keymap");
     let text = km.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
     SystemKeymap::from_string(text, crate::layout::common_codes()).unwrap()
 }
@@ -339,7 +308,6 @@ pub fn for_layout(layout: &str, variant: &str) -> SystemKeymap {
 pub fn shift_code() -> u16 {
     KEY_LEFTSHIFT
 }
-
 
 fn sym_label(sym: Keysym) -> Option<String> {
     if sym.raw() == 0 {
@@ -371,17 +339,50 @@ fn compose_table(ctx: &xkb::Context) -> Option<compose::Table> {
 /// that dead keys can produce). Avoids pulling in a Unicode tables crate.
 fn decompose(ch: char) -> Option<(char, char)> {
     const TABLE: &[(char, char, char)] = &[
-        ('à', 'a', '\u{300}'), ('á', 'a', '\u{301}'), ('â', 'a', '\u{302}'), ('ã', 'a', '\u{303}'),
-        ('ä', 'a', '\u{308}'), ('å', 'a', '\u{30a}'), ('è', 'e', '\u{300}'), ('é', 'e', '\u{301}'),
-        ('ê', 'e', '\u{302}'), ('ë', 'e', '\u{308}'), ('ì', 'i', '\u{300}'), ('í', 'i', '\u{301}'),
-        ('î', 'i', '\u{302}'), ('ï', 'i', '\u{308}'), ('ò', 'o', '\u{300}'), ('ó', 'o', '\u{301}'),
-        ('ô', 'o', '\u{302}'), ('õ', 'o', '\u{303}'), ('ö', 'o', '\u{308}'), ('ù', 'u', '\u{300}'),
-        ('ú', 'u', '\u{301}'), ('û', 'u', '\u{302}'), ('ü', 'u', '\u{308}'), ('ý', 'y', '\u{301}'),
-        ('ÿ', 'y', '\u{308}'), ('ñ', 'n', '\u{303}'), ('ç', 'c', '\u{327}'), ('ā', 'a', '\u{304}'),
-        ('ē', 'e', '\u{304}'), ('ī', 'i', '\u{304}'), ('ō', 'o', '\u{304}'), ('ū', 'u', '\u{304}'),
-        ('č', 'c', '\u{30c}'), ('š', 's', '\u{30c}'), ('ž', 'z', '\u{30c}'), ('ř', 'r', '\u{30c}'),
-        ('ě', 'e', '\u{30c}'), ('ő', 'o', '\u{30b}'), ('ű', 'u', '\u{30b}'), ('ą', 'a', '\u{328}'),
-        ('ę', 'e', '\u{328}'), ('ż', 'z', '\u{307}'), ('ă', 'a', '\u{306}'), ('ğ', 'g', '\u{306}'),
+        ('à', 'a', '\u{300}'),
+        ('á', 'a', '\u{301}'),
+        ('â', 'a', '\u{302}'),
+        ('ã', 'a', '\u{303}'),
+        ('ä', 'a', '\u{308}'),
+        ('å', 'a', '\u{30a}'),
+        ('è', 'e', '\u{300}'),
+        ('é', 'e', '\u{301}'),
+        ('ê', 'e', '\u{302}'),
+        ('ë', 'e', '\u{308}'),
+        ('ì', 'i', '\u{300}'),
+        ('í', 'i', '\u{301}'),
+        ('î', 'i', '\u{302}'),
+        ('ï', 'i', '\u{308}'),
+        ('ò', 'o', '\u{300}'),
+        ('ó', 'o', '\u{301}'),
+        ('ô', 'o', '\u{302}'),
+        ('õ', 'o', '\u{303}'),
+        ('ö', 'o', '\u{308}'),
+        ('ù', 'u', '\u{300}'),
+        ('ú', 'u', '\u{301}'),
+        ('û', 'u', '\u{302}'),
+        ('ü', 'u', '\u{308}'),
+        ('ý', 'y', '\u{301}'),
+        ('ÿ', 'y', '\u{308}'),
+        ('ñ', 'n', '\u{303}'),
+        ('ç', 'c', '\u{327}'),
+        ('ā', 'a', '\u{304}'),
+        ('ē', 'e', '\u{304}'),
+        ('ī', 'i', '\u{304}'),
+        ('ō', 'o', '\u{304}'),
+        ('ū', 'u', '\u{304}'),
+        ('č', 'c', '\u{30c}'),
+        ('š', 's', '\u{30c}'),
+        ('ž', 'z', '\u{30c}'),
+        ('ř', 'r', '\u{30c}'),
+        ('ě', 'e', '\u{30c}'),
+        ('ő', 'o', '\u{30b}'),
+        ('ű', 'u', '\u{30b}'),
+        ('ą', 'a', '\u{328}'),
+        ('ę', 'e', '\u{328}'),
+        ('ż', 'z', '\u{307}'),
+        ('ă', 'a', '\u{306}'),
+        ('ğ', 'g', '\u{306}'),
     ];
     let lower: char = ch.to_lowercase().next()?;
     let &(_, base, mark) = TABLE.iter().find(|(c, _, _)| *c == lower)?;
@@ -444,9 +445,8 @@ mod tests {
         km.set_group(group);
         for caps in [false, true] {
             for ch in text.chars() {
-                let (strokes, toggle) = km
-                    .plan_char(ch, caps)
-                    .unwrap_or_else(|| panic!("{layout}({variant}) can't type {ch:?} caps={caps}"));
+                let (strokes, toggle) =
+                    km.plan_char(ch, caps).unwrap_or_else(|| panic!("{layout}({variant}) can't type {ch:?} caps={caps}"));
                 let typed = replay(&mut km, &strokes, caps && !toggle);
                 assert_eq!(typed, ch.to_string(), "{layout}({variant}) caps={caps} strokes={strokes:?}");
             }

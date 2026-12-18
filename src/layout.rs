@@ -211,11 +211,7 @@ pub fn rows(iso: bool, altgr: bool) -> [Vec<Key>; ROWS] {
             sp(111, 1.0, "Del"),
         ],
         // ` 1 2 3 4 5 6 7 8 9 0 - =  Backspace
-        [41, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
-            .into_iter()
-            .map(ch)
-            .chain([sp(KEY_BACKSPACE, 2.0, "⌫")])
-            .collect(),
+        [41, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].into_iter().map(ch).chain([sp(KEY_BACKSPACE, 2.0, "⌫")]).collect(),
         // Tab Q W E R T Y U I O P [ ] \
         std::iter::once(sp(KEY_TAB, 1.5, "Tab"))
             .chain([16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27].into_iter().map(ch))
@@ -259,9 +255,21 @@ mod tests {
     #[test]
     fn function_row_codes_match_evdev() {
         let expected = [
-            KeyCode::KEY_F1, KeyCode::KEY_F2, KeyCode::KEY_F3, KeyCode::KEY_F4, KeyCode::KEY_F5,
-            KeyCode::KEY_F6, KeyCode::KEY_F7, KeyCode::KEY_F8, KeyCode::KEY_F9, KeyCode::KEY_F10,
-            KeyCode::KEY_F11, KeyCode::KEY_F12, KeyCode::KEY_HOME, KeyCode::KEY_END, KeyCode::KEY_DELETE,
+            KeyCode::KEY_F1,
+            KeyCode::KEY_F2,
+            KeyCode::KEY_F3,
+            KeyCode::KEY_F4,
+            KeyCode::KEY_F5,
+            KeyCode::KEY_F6,
+            KeyCode::KEY_F7,
+            KeyCode::KEY_F8,
+            KeyCode::KEY_F9,
+            KeyCode::KEY_F10,
+            KeyCode::KEY_F11,
+            KeyCode::KEY_F12,
+            KeyCode::KEY_HOME,
+            KeyCode::KEY_END,
+            KeyCode::KEY_DELETE,
         ];
         let codes: Vec<u16> = super::rows(false, false)[0].iter().map(|k| k.code).collect();
         assert_eq!(codes, expected.iter().map(|k| k.0).collect::<Vec<_>>());
@@ -301,9 +309,7 @@ mod tests {
 
     #[test]
     fn up_arrow_sits_above_down_arrow() {
-        let left_edge = |row: &[super::Key], code: u16| -> f32 {
-            row.iter().take_while(|k| k.code != code).map(|k| k.width).sum()
-        };
+        let left_edge = |row: &[super::Key], code: u16| -> f32 { row.iter().take_while(|k| k.code != code).map(|k| k.width).sum() };
         let all = [(false, false), (false, true), (true, false), (true, true)];
         for (iso, altgr) in all {
             let rows = super::rows(iso, altgr);

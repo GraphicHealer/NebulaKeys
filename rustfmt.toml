@@ -1,0 +1,3 @@
+# Wide lines, as the code was written before rustfmt was used.
+max_width = 140
+use_small_heuristics = "Max"

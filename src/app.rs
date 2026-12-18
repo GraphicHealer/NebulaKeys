@@ -10,60 +10,60 @@ use smithay_client_toolkit::{
     output::{OutputHandler, OutputState},
     reexports::{
         calloop::{
+            EventLoop, LoopHandle, RegistrationToken,
             channel::{self, Channel},
             timer::{TimeoutAction, Timer},
-            EventLoop, LoopHandle, RegistrationToken,
         },
         calloop_wayland_source::WaylandSource,
         client::{
+            Connection, QueueHandle,
             backend::ObjectData,
             globals::registry_queue_init,
             protocol::{wl_callback, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface, wl_touch},
-            Connection, QueueHandle,
         },
         protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
-        relative_pointer::{RelativeMotionEvent, RelativePointerHandler, RelativePointerState},
-        keyboard::{KeyEvent, KeyboardHandler, Keymap, Keysym, Modifiers, RawModifiers},
-        pointer::{cursor_shape::CursorShapeManager, PointerEvent, PointerEventKind, PointerHandler},
-        touch::TouchHandler,
         Capability, SeatHandler, SeatState,
+        keyboard::{KeyEvent, KeyboardHandler, Keymap, Keysym, Modifiers, RawModifiers},
+        pointer::{PointerEvent, PointerEventKind, PointerHandler, cursor_shape::CursorShapeManager},
+        relative_pointer::{RelativeMotionEvent, RelativePointerHandler, RelativePointerState},
+        touch::TouchHandler,
     },
     shell::{
-        wlr_layer::{Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure},
         WaylandSurface,
+        wlr_layer::{Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure},
     },
-    shm::{slot::SlotPool, Shm, ShmHandler},
+    shm::{Shm, ShmHandler, slot::SlotPool},
 };
 use std::sync::Arc;
 use tiny_skia::{Pixmap, PixmapMut};
-use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::ZwpRelativePointerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::{
     wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
     wp_fractional_scale_v1::{self, WpFractionalScaleV1},
 };
-use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
 use wayland_protocols::wp::input_method::zv1::client::{
     zwp_input_method_context_v1::{self, ZwpInputMethodContextV1},
     zwp_input_method_v1::{self, ZwpInputMethodV1},
     zwp_input_panel_surface_v1::{self, ZwpInputPanelSurfaceV1},
     zwp_input_panel_v1::ZwpInputPanelV1,
 };
+use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::ZwpRelativePointerV1;
+use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
 
-use crate::config::{data_dir, Config, ThemeChoice};
+use crate::config::{Config, ThemeChoice, data_dir};
 use crate::keymap::SystemKeymap;
-use crate::layout::{self, Key, Kind, Rect, Target, SUGGESTION_SLOTS};
-use crate::predict::{self, Predictor};
-use crate::render::{rgba_to_argb, Renderer, Rgba};
-use crate::theme::{Palette, DARK, LIGHT};
-use crate::sink::{Notice, Sent, Sink};
-use crate::typing::{Output, Typing};
 use crate::keys::Keys;
+use crate::layout::{self, Key, Kind, Rect, SUGGESTION_SLOTS, Target};
+use crate::predict::{self, Predictor};
+use crate::render::{Renderer, Rgba, rgba_to_argb};
+use crate::sink::{Notice, Sent, Sink};
+use crate::theme::{DARK, LIGHT, Palette};
+use crate::typing::{Output, Typing};
+use crate::{Msg, ipc, kde, tray};
 use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
-use crate::{ipc, kde, tray, Msg};
 
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
@@ -209,19 +209,59 @@ struct ImContextData;
 struct ProtocolData;
 
 impl Dispatch2<OrgKdeKwinFakeInput, App> for ProtocolData {
-    fn event(&self, _: &mut App, _: &OrgKdeKwinFakeInput, _: <OrgKdeKwinFakeInput as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
+    fn event(
+        &self,
+        _: &mut App,
+        _: &OrgKdeKwinFakeInput,
+        _: <OrgKdeKwinFakeInput as wayland_client::Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+    }
 }
 impl Dispatch2<WpFractionalScaleManagerV1, App> for ProtocolData {
-    fn event(&self, _: &mut App, _: &WpFractionalScaleManagerV1, _: <WpFractionalScaleManagerV1 as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
+    fn event(
+        &self,
+        _: &mut App,
+        _: &WpFractionalScaleManagerV1,
+        _: <WpFractionalScaleManagerV1 as wayland_client::Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+    }
 }
 impl Dispatch2<ZwpInputPanelV1, App> for ProtocolData {
-    fn event(&self, _: &mut App, _: &ZwpInputPanelV1, _: <ZwpInputPanelV1 as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
+    fn event(
+        &self,
+        _: &mut App,
+        _: &ZwpInputPanelV1,
+        _: <ZwpInputPanelV1 as wayland_client::Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+    }
 }
 impl Dispatch2<ZwpInputPanelSurfaceV1, App> for ProtocolData {
-    fn event(&self, _: &mut App, _: &ZwpInputPanelSurfaceV1, _: <ZwpInputPanelSurfaceV1 as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
+    fn event(
+        &self,
+        _: &mut App,
+        _: &ZwpInputPanelSurfaceV1,
+        _: <ZwpInputPanelSurfaceV1 as wayland_client::Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+    }
 }
 impl Dispatch2<WpViewporter, App> for ProtocolData {
-    fn event(&self, _: &mut App, _: &WpViewporter, _: <WpViewporter as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
+    fn event(
+        &self,
+        _: &mut App,
+        _: &WpViewporter,
+        _: <WpViewporter as wayland_client::Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+    }
 }
 impl Dispatch2<WpViewport, App> for ProtocolData {
     fn event(&self, _: &mut App, _: &WpViewport, _: <WpViewport as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
@@ -342,7 +382,8 @@ pub fn run(mode: Mode) -> bool {
             if input_method.is_some() { "available (launched by KWin)" } else { "not available; sending all text as key presses" }
         );
     }
-    let input_panel = if input_method.is_some() { globals.bind::<ZwpInputPanelV1, App, ProtocolData>(&qh, 1..=1, ProtocolData).ok() } else { None };
+    let input_panel =
+        if input_method.is_some() { globals.bind::<ZwpInputPanelV1, App, ProtocolData>(&qh, 1..=1, ProtocolData).ok() } else { None };
     // Key presses through KWin, without /dev/uinput (see keys.rs).
     let fake_input = if keyboard { globals.bind::<OrgKdeKwinFakeInput, App, ProtocolData>(&qh, 4..=5, ProtocolData).ok() } else { None };
     if keyboard {
@@ -396,11 +437,7 @@ pub fn run(mode: Mode) -> bool {
     if predictor.is_empty() {
         eprintln!("pointkeys: no words.txt found; suggestions disabled");
     }
-    let tray = if keyboard {
-        tray::spawn(tx, &config, input_method.is_some())
-    } else {
-        None
-    };
+    let tray = if keyboard { tray::spawn(tx, &config, input_method.is_some()) } else { None };
 
     let mut app = App {
         conn: conn.clone(),
@@ -989,8 +1026,7 @@ impl App {
         } else if !word.is_empty() {
             self.predictor.arrange(word, self.typing.previous(), &self.suggestions)
         } else if let Some(previous) = self.typing.previous() {
-            let mut next: Vec<Option<String>> =
-                self.predictor.next_words(previous, SUGGESTION_SLOTS).into_iter().map(Some).collect();
+            let mut next: Vec<Option<String>> = self.predictor.next_words(previous, SUGGESTION_SLOTS).into_iter().map(Some).collect();
             next.resize(SUGGESTION_SLOTS, None);
             next
         } else {
@@ -1290,11 +1326,7 @@ impl App {
                     match key.kind {
                         Kind::Resize => continue,
                         Kind::Char => {
-                            let label = self
-                                .keymap
-                                .as_mut()
-                                .and_then(|km| km.label(key.code, shift, caps))
-                                .unwrap_or_default();
+                            let label = self.keymap.as_mut().and_then(|km| km.label(key.code, shift, caps)).unwrap_or_default();
                             (p.key, label)
                         }
                         Kind::Space => {
@@ -1358,7 +1390,16 @@ impl App {
             if locked_outline {
                 // Locked modifier: a bright ring inside the key.
                 let inset = 2.0 * f;
-                self.renderer.stroke_round_rect(pixmap, x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, 5.0 * f, 2.0 * f, p.on_accent);
+                self.renderer.stroke_round_rect(
+                    pixmap,
+                    x + inset,
+                    y + inset,
+                    w - 2.0 * inset,
+                    h - 2.0 * inset,
+                    5.0 * f,
+                    2.0 * f,
+                    p.on_accent,
+                );
             }
             if hovered && !empty_suggestion {
                 self.renderer.stroke_round_rect(pixmap, x + 0.5, y + 0.5, w - 1.0, h - 1.0, 6.0 * f, 1.0 * f, p.accent);
@@ -1729,7 +1770,8 @@ impl SeatHandler for App {
             // Only used to receive the system keymap; this surface never takes focus.
             self.keyboard = self.seat_state.get_keyboard(qh, &seat, None).ok();
         }
-        if capability == Capability::Pointer && self.pointer.is_none()
+        if capability == Capability::Pointer
+            && self.pointer.is_none()
             && let Ok(pointer) = self.seat_state.get_pointer(qh, &seat)
         {
             self.cursor_device = self.cursor_shapes.as_ref().map(|m| m.get_shape_device(&pointer, qh));
@@ -1773,7 +1815,17 @@ impl SeatHandler for App {
 }
 
 impl KeyboardHandler for App {
-    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {}
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+    }
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32) {}
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
     fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {}
@@ -1837,7 +1889,17 @@ impl PointerHandler for App {
 /// A finger works like the left mouse button: a tap is a click, a long press
 /// is a long press, and dragging the grip or empty space moves the keyboard.
 impl TouchHandler for App {
-    fn down(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch, _: u32, _: u32, surface: wl_surface::WlSurface, id: i32, position: (f64, f64)) {
+    fn down(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_touch::WlTouch,
+        _: u32,
+        _: u32,
+        surface: wl_surface::WlSurface,
+        id: i32,
+        position: (f64, f64),
+    ) {
         let ours = self.surface().is_some_and(|s| s == surface);
         if !ours || self.finger.is_some() || self.pressed.is_some() || self.drag.is_some() {
             return;
@@ -1874,7 +1936,14 @@ impl TouchHandler for App {
 }
 
 impl RelativePointerHandler for App {
-    fn relative_pointer_motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &ZwpRelativePointerV1, _: &wl_pointer::WlPointer, event: RelativeMotionEvent) {
+    fn relative_pointer_motion(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &ZwpRelativePointerV1,
+        _: &wl_pointer::WlPointer,
+        event: RelativeMotionEvent,
+    ) {
         self.on_relative_motion(event.delta);
     }
 }

@@ -3,8 +3,8 @@
 use ksni::blocking::{Handle, TrayMethods};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
-use crate::config::{Config, ThemeChoice};
 use crate::Msg;
+use crate::config::{Config, ThemeChoice};
 
 pub struct Tray {
     pub visible: bool,
@@ -96,17 +96,19 @@ impl ksni::Tray for Tray {
             .into(),
             SubMenu {
                 label: "Theme".into(),
-                submenu: vec![RadioGroup {
-                    selected: ThemeChoice::ALL.iter().position(|t| *t == self.theme).unwrap_or(0),
-                    select: Box::new(|tray: &mut Self, index| {
-                        let _ = tray.tx.send(Msg::Theme(ThemeChoice::ALL[index]));
-                    }),
-                    options: ["Dark", "Light", "Match system theme"]
-                        .into_iter()
-                        .map(|label| RadioItem { label: label.into(), ..Default::default() })
-                        .collect(),
-                }
-                .into()],
+                submenu: vec![
+                    RadioGroup {
+                        selected: ThemeChoice::ALL.iter().position(|t| *t == self.theme).unwrap_or(0),
+                        select: Box::new(|tray: &mut Self, index| {
+                            let _ = tray.tx.send(Msg::Theme(ThemeChoice::ALL[index]));
+                        }),
+                        options: ["Dark", "Light", "Match system theme"]
+                            .into_iter()
+                            .map(|label| RadioItem { label: label.into(), ..Default::default() })
+                            .collect(),
+                    }
+                    .into(),
+                ],
                 ..Default::default()
             }
             .into(),

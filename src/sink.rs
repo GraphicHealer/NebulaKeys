@@ -5,9 +5,9 @@
 use wayland_protocols::wp::input_method::zv1::client::zwp_input_method_context_v1::{self, ZwpInputMethodContextV1};
 
 use crate::keymap::{self, SystemKeymap};
+use crate::keys::Keys;
 use crate::layout;
 use crate::typing::Output;
-use crate::keys::Keys;
 
 // zwp_text_input_v1 content purpose / hints
 const PURPOSE_PASSWORD: u32 = 8;

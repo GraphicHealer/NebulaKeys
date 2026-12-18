@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use evdev::{uinput::VirtualDevice, AttributeSet, InputEvent, KeyCode};
+use evdev::{AttributeSet, InputEvent, KeyCode, uinput::VirtualDevice};
 
 use crate::keymap::MAX_EVDEV_CODE;
 

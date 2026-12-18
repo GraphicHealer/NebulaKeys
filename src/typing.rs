@@ -225,7 +225,10 @@ impl Typing {
             }
             Kind::Special(_) => {
                 let backspace = key.code == layout::KEY_BACKSPACE && !self.command_active();
-                if backspace && let Some(km) = keymap && km.compose_pending() {
+                if backspace
+                    && let Some(km) = keymap
+                    && km.compose_pending()
+                {
                     // The accent is pending locally. The app has nothing to delete.
                     km.reset_compose();
                 } else {
@@ -622,7 +625,14 @@ mod tests {
 
     #[test]
     fn punctuation_after_a_suggestion_takes_the_space() {
-        for (code, shift, mark) in [(KEY_DOT, false, "."), (KEY_COMMA, false, ","), (KEY_1, true, "!"), (KEY_SLASH, true, "?"), (KEY_SEMICOLON, false, ";"), (KEY_SEMICOLON, true, ":")] {
+        for (code, shift, mark) in [
+            (KEY_DOT, false, "."),
+            (KEY_COMMA, false, ","),
+            (KEY_1, true, "!"),
+            (KEY_SLASH, true, "?"),
+            (KEY_SEMICOLON, false, ";"),
+            (KEY_SEMICOLON, true, ":"),
+        ] {
             let mut t = Test::new("us");
             t.type_keys(&[KEY_H, KEY_E]);
             t.typing.accept("hello");

@@ -5,6 +5,7 @@ mod config;
 mod ipc;
 mod kde;
 mod keymap;
+mod keys;
 mod layout;
 mod modifiers;
 mod predict;
@@ -13,7 +14,6 @@ mod sink;
 mod theme;
 mod tray;
 mod typing;
-mod keys;
 mod uinput;
 
 pub enum Msg {

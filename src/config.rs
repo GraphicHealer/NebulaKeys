@@ -162,7 +162,17 @@ impl Config {
         let _ = fs::create_dir_all(config_dir());
         let text = format!(
             "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\ntheme = {}\nstart_visible = {}\n",
-            self.x, self.y, self.width, self.height, self.opacity, self.suggestions, self.learning, self.function_row, self.auto_show, self.theme.name(), self.start_visible
+            self.x,
+            self.y,
+            self.width,
+            self.height,
+            self.opacity,
+            self.suggestions,
+            self.learning,
+            self.function_row,
+            self.auto_show,
+            self.theme.name(),
+            self.start_visible
         );
         if let Err(err) = write_atomic(&Self::path(), &text) {
             eprintln!("pointkeys: could not save config: {err}");
