@@ -125,15 +125,10 @@ impl Typing {
         if let Some(km) = keymap {
             km.reset_compose();
         }
+        // A reset can also mean that learning has just been enabled.
+        // Do not flush undo's previous word into the new state.
+        self.restorable = None;
         self.end_word(false)
-    }
-
-    /// Drop learning held back for undo (see `Undo`), so it can't come back
-    /// after the learned words are cleared.
-    pub fn forget_pending_learning(&mut self) {
-        if let Some(undo) = self.restorable.as_mut() {
-            undo.learn.clear();
-        }
     }
 
     /// A long press (or right click) on a modifier: off -> one key -> locked -> off.
@@ -623,6 +618,18 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_discards_learning_held_by_undo() {
+        for last in [KEY_DOT, KEY_5] {
+            let mut t = Test::new("us");
+            t.type_keys(&[KEY_H, KEY_I, last]);
+            assert!(t.typing.can_undo());
+            assert!(t.typing.field_reset(Some(&mut t.km)).is_empty());
+            assert!(!t.typing.can_undo());
+            assert_eq!(t.typing.previous(), None);
+        }
+    }
+
+    #[test]
     fn a_field_reset_cancels_a_pending_dead_key() {
         let mut t = Test::new("de");
         assert!(t.click(KEY_GRAVE).is_empty());
@@ -1016,13 +1023,17 @@ mod tests {
         assert_eq!(f.learned, [learn("hi"), pair("hi", "we"), learn("we")]);
         f.send(t.click(KEY_H));
         f.send(t.typing.accept("hello"));
-        assert_eq!(f.learned[3..], [learn("hello")]);
-        // A replacement too: the field showed the start of the word.
+        // Only "h" has been reported. The next commit confirms the suggestion.
+        assert_eq!(f.learned.len(), 3);
+        // The replacement needs its own report too.
         for code in [KEY_I, KEY_M] {
             f.send(t.click(code));
         }
         f.send(t.typing.accept("I'm"));
         assert_eq!(f.report, "hi we\nhello im");
+        assert_eq!(f.learned[3..], [learn("hello")]);
+        f.send(t.click(KEY_A));
+        assert_eq!(f.report, "hi we\nhello I'm ");
         assert_eq!(f.learned[4..], [pair("hello", "I'm"), learn("I'm")]);
     }
 

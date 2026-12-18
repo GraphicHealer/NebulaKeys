@@ -661,7 +661,12 @@ makepkg -si</code></pre></div>
     });
     t.addEventListener('keydown', e => {
       const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-      if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; select(n); n.focus(); }
+      if (d) {
+        e.preventDefault();
+        const n = tabs[(i + d + tabs.length) % tabs.length];
+        n.click();
+        n.focus();
+      }
     });
   });
 

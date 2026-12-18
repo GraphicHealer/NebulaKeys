@@ -76,8 +76,8 @@ struct Focus {
     anchor: usize,
     use_keys: bool,
     /// Edits we sent that the app hasn't reported yet, oldest first. It
-    /// reports each with one change, in order, and can be slow: Firefox
-    /// reports one only when we send the next.
+    /// may report several together, or report an edit in steps. Firefox
+    /// sometimes reports one only when we send the next.
     unanswered: VecDeque<Edit>,
     /// Keys we sent whose effect can't be known (Enter, an arrow, a
     /// shortcut, each repeat of a held Backspace), so a change may be the
@@ -117,6 +117,42 @@ impl Focus {
         self.text.as_deref() == Some(text) && self.cursor == cursor as usize && self.anchor == anchor as usize
     }
 
+    /// If the app kept the same surrounding-text window, replay our edits
+    /// against the previous report. Return (edits answered, expected cursor).
+    /// Comparing both sides lets us distinguish a batch of repeated letters
+    /// from one letter, and an echo at the wrong cursor from a normal echo.
+    fn replay_report(&mut self, text: &str) -> Option<(usize, usize)> {
+        if self.unanswered.is_empty() || self.keys != 0 || self.cursor != self.anchor {
+            return None;
+        }
+        let previous = self.text.as_deref()?;
+        let mut before = previous.get(..self.cursor)?.to_owned();
+        let reported = text.strip_suffix(previous.get(self.cursor..)?)?;
+        if reported == before && !matches!(self.unanswered.front(), Some(Edit::Keys)) {
+            // Same text with a different cursor (repeats were filtered out).
+            return Some((0, self.cursor));
+        }
+        for (i, edit) in self.unanswered.iter_mut().enumerate() {
+            match edit {
+                Edit::Keys => return None,
+                Edit::Insert(inserted) => before += inserted,
+                Edit::Replace { delete, text: inserted } => {
+                    before.truncate(before.strip_suffix(delete.as_str())?.len());
+                    if reported == before {
+                        // Only the deletion has landed. Keep the insertion pending.
+                        *edit = Edit::Insert(std::mem::take(inserted));
+                        return Some((i, before.len()));
+                    }
+                    before += inserted;
+                }
+            }
+            if reported == before {
+                return Some((i + 1, before.len()));
+            }
+        }
+        None
+    }
+
     /// Returns whether the text or cursor changed without our doing.
     fn surrounding_text(&mut self, text: String, cursor: u32, anchor: u32) -> bool {
         if self.repeats(&text, cursor, anchor) {
@@ -129,21 +165,21 @@ impl Focus {
         // Not a repeat, so anything reported before changed. The first
         // report is how the field was when it got focus, not an answer.
         let changed = self.text.is_some();
-        // What we sent is reported in order. A change that shows the text
-        // of an edit we sent, right before the cursor, answers it and all
-        // before it, keys included (they were handled, or changed nothing,
-        // as Ctrl+C does). One that doesn't can't answer a commit, which
-        // always ends up there: it answers a key, a step of a replacement
-        // (Firefox reports one in steps), or text typed as keys. Otherwise
-        // the user moved the cursor, and what we sent will never be reported.
-        let shown = text.get(..cursor as usize).and_then(|before| {
-            self.unanswered.iter().position(|edit| match edit {
-                Edit::Insert(sent) | Edit::Replace { text: sent, .. } => before.ends_with(sent.as_str()),
-                Edit::Keys => false,
-            })
-        });
-        let ours = changed
-            && match (shown, self.unanswered.front()) {
+        let ours = if !changed {
+            false
+        } else if let Some((count, expected_cursor)) = self.replay_report(&text) {
+            self.unanswered.drain(..count);
+            cursor as usize == expected_cursor
+        } else {
+            // Firefox can change the surrounding-text window mid-edit.
+            // Retain suffix matching when the whole report can't be replayed.
+            let shown = text.get(..cursor as usize).and_then(|before| {
+                self.unanswered.iter().position(|edit| match edit {
+                    Edit::Insert(sent) | Edit::Replace { text: sent, .. } => before.ends_with(sent.as_str()),
+                    Edit::Keys => false,
+                })
+            });
+            match (shown, self.unanswered.front()) {
                 (Some(i), _) => {
                     self.unanswered.drain(..=i);
                     self.keys = 0;
@@ -159,9 +195,14 @@ impl Focus {
                     self.unanswered.clear();
                     false
                 }
-            };
+            }
+        };
         // A selection may have changed even when its cursor end stayed put.
         let elsewhere = changed && (!ours || cursor != anchor);
+        if elsewhere {
+            self.unanswered.clear();
+            self.keys = 0;
+        }
         self.moved |= elsewhere;
         self.shows_text |= !text.is_empty();
         self.cursor = cursor as usize;
@@ -250,11 +291,11 @@ impl Focus {
 
 /// Whether a field shows `words` (a word, or the word before it and the
 /// word) as its last words: `before` is the text it reported before the
-/// cursor, and `expected` that with what we sent since. Its report must
-/// show at least the start of the last word: one typed entirely since might
-/// have gone somewhere else.
+/// cursor, and `expected` that with what we sent since. Wait for the
+/// complete word in the report, even if only its last letter is missing.
+/// The start must also agree: an earlier copy of the word doesn't count.
 pub fn field_shows(before: &str, expected: &str, words: &[&str]) -> bool {
-    last_word_start(expected, words).is_some_and(|start| start < before.len())
+    last_word_start(expected, words).is_some_and(|start| last_word_start(before, words) == Some(start))
 }
 
 /// Where the last of `words` starts, if they are the last words of `text`:
@@ -491,20 +532,25 @@ mod tests {
     }
 
     #[test]
-    fn a_word_shows_if_the_field_reported_its_start() {
-        // Firefox on Fedora reports a commit only when the next one comes.
-        assert!(field_shows("very muc", "very much", &["much"]));
-        assert!(field_shows("very muc", "very much", &["very", "much"]));
-        assert!(field_shows("ver", "very ", &["very"]));
-        assert!(field_shows("nic", "nice ", &["nice"]));
+    fn a_prefix_waits_for_the_whole_word() {
+        assert!(!field_shows("very muc", "very much", &["much"]));
+        assert!(!field_shows("very muc", "very much", &["very", "much"]));
+        assert!(!field_shows("ver", "very ", &["very"]));
+        assert!(!field_shows("nic", "nice ", &["nice"]));
+        assert!(!field_shows("h", "hello ", &["hello"]));
+        assert!(!field_shows("hello ", "hello hello ", &["hello"]));
+        assert!(field_shows("hello", "hello ", &["hello"]));
+        assert!(field_shows("very much", "very much ", &["very", "much"]));
         // Typed entirely since the report: it may have gone elsewhere.
         assert!(!field_shows("so ", "so hello ", &["hello"]));
         assert!(!field_shows("", "hello", &["hello"]));
         assert!(!field_shows("good ", "good night ", &["good", "night"]));
         // Glued to what was there.
         assert!(!field_shows("much", "muchnice ", &["nice"]));
-        // "dont" accepted as "don't": the field showed the start.
-        assert!(field_shows("don", "don't ", &["don't"]));
+        // A correction must be confirmed in its final spelling.
+        assert!(!field_shows("don", "don't ", &["don't"]));
+        assert!(!field_shows("dont", "don't ", &["don't"]));
+        assert!(field_shows("don't", "don't ", &["don't"]));
     }
 
     #[test]
@@ -518,7 +564,7 @@ mod tests {
         assert!(!f.surrounding_text("v".into(), 1, 1));
         f.sent(insert("r"));
         assert!(!f.surrounding_text("ve".into(), 2, 2));
-        assert!(f.shows_words(&["ver"], false));
+        assert!(!f.shows_words(&["ver"], false));
         // Something whose result we can't know: wait for the report.
         f.sent(Edit::Keys);
         assert!(!f.shows_words(&["ver"], false));
@@ -590,6 +636,63 @@ mod tests {
         assert!(!f.surrounding_text("abc".into(), 3, 3)); // the app echoing our commit
         assert!(f.surrounding_text("abc".into(), 0, 0)); // a click moved the cursor
         assert!(f.surrounding_text("xabc".into(), 1, 1)); // the app edited the text
+    }
+
+    #[test]
+    fn coalesced_letters_are_answered_together() {
+        let mut f = Focus::default();
+        f.surrounding_text("i".into(), 1, 1);
+        f.sent(insert("l"));
+        f.sent(insert("l"));
+        assert!(!f.surrounding_text("ill".into(), 3, 3));
+        assert!(f.unanswered.is_empty());
+        assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
+    }
+
+    #[test]
+    fn repeated_letters_can_still_be_answered_one_at_a_time() {
+        let mut f = Focus::default();
+        f.surrounding_text("i".into(), 1, 1);
+        f.sent(insert("l"));
+        f.sent(insert("l"));
+        assert!(!f.surrounding_text("il".into(), 2, 2));
+        assert_eq!(f.unanswered.len(), 1);
+        assert!(!f.surrounding_text("ill".into(), 3, 3));
+        assert!(f.unanswered.is_empty());
+    }
+
+    #[test]
+    fn a_matching_letter_at_another_cursor_is_still_a_move() {
+        let mut f = Focus::default();
+        f.surrounding_text("local he!".into(), 8, 8);
+        f.sent(insert("l"));
+        assert!(f.surrounding_text("local hel!".into(), 5, 5));
+        assert!(f.unanswered.is_empty());
+    }
+
+    #[test]
+    fn moving_during_a_replacement_cannot_backspace_elsewhere() {
+        for split in [false, true] {
+            let mut f = Focus::default();
+            f.surrounding_text("keep ill".into(), 8, 8);
+            f.sent(Edit::Replace { delete: "ill".into(), text: "I'll ".into() });
+            if split {
+                assert!(!f.surrounding_text("keep ".into(), 5, 5));
+            }
+            assert!(f.surrounding_text("keep I'll ".into(), 4, 4));
+            assert_eq!(f.replace_plan(" "), Replace::InsertOnly);
+            assert!(f.unanswered.is_empty());
+        }
+    }
+
+    #[test]
+    fn split_replacement_with_the_right_cursor_still_takes_the_space() {
+        let mut f = Focus::default();
+        f.surrounding_text("é ill!".into(), 6, 6);
+        f.sent(Edit::Replace { delete: "ill".into(), text: "I'll ".into() });
+        assert!(!f.surrounding_text("é !".into(), 3, 3));
+        assert!(!f.surrounding_text("é I'll !".into(), 8, 8));
+        assert_eq!(f.replace_plan(" "), Replace::InputMethod);
     }
 
     #[test]

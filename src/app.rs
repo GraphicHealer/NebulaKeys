@@ -613,8 +613,8 @@ impl App {
                 self.update_tray();
             }
             Msg::ForgetLearned => {
-                self.typing.forget_pending_learning();
-                self.unconfirmed.clear();
+                // A word typed before Forget must not return in a new pair.
+                self.reset_field();
                 if let Err(err) = self.predictor.forget() {
                     kde::alert(
                         "PointKeys couldn't forget everything",
@@ -1033,7 +1033,7 @@ impl App {
 
     /// Learn the finished words that their field shows right before the
     /// cursor: in its last report, with what we committed since, if that
-    /// report showed at least the start of the word (see `sink::field_shows`).
+    /// report showed the complete word (see `sink::field_shows`).
     /// A replacement, or a next word accepted with nothing typed, waits for a
     /// later report. Held learning is dropped when the field changes or
     /// another word is finished. `reported`: the field just reported its text.
