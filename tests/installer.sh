@@ -1,0 +1,195 @@
+#!/bin/bash
+# Tests for install/install.sh, run from a release-style folder in a
+# temporary home. Stand-ins for kreadconfig6 and kwriteconfig6 keep a real
+# kwinrc there, plus a "distribution default" kwinrc, so nothing touches
+# the desktop this runs on. Usage: bash tests/installer.sh
+set -uo pipefail
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+pass() { echo "  ok: $1"; }
+fail() { echo "  FAIL: $1"; failures=$((failures + 1)); }
+check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
+
+# ---------- stand-ins on PATH ----------
+fake="$work/bin"
+mkdir -p "$fake"
+cat > "$fake/kreadconfig6" <<'EOF'
+#!/bin/bash
+# kreadconfig6 --file F --group G --key K [--default D]: the user's file,
+# then the distribution's (not with XDG_CONFIG_DIRS=/nonexistent), then D.
+file= group= key= default=
+while [ $# -gt 0 ]; do
+    case $1 in --file) file=$2; shift ;; --group) group=$2; shift ;; --key) key=$2; shift ;; --default) default=$2; shift ;; esac
+    shift
+done
+get() {
+    [ -f "$1" ] && awk -v g="[$group]" -v k="$key" '
+        $0 == g { s = 1; next } /^\[/ { s = 0 }
+        s && index($0, k "=") == 1 { print substr($0, length(k) + 2); f = 1 }
+        END { exit !f }' "$1"
+}
+get "${XDG_CONFIG_HOME:-$HOME/.config}/$file" && exit 0
+if [ "${XDG_CONFIG_DIRS:-}" != /nonexistent ] && get "$FAKE_SYSTEM_CONFIG/$file"; then exit 0; fi
+printf '%s\n' "$default"
+EOF
+cat > "$fake/kwriteconfig6" <<'EOF'
+#!/bin/bash
+# kwriteconfig6 [--notify] --file F --group G --key K VALUE
+file= group= key= value=
+while [ $# -gt 0 ]; do
+    case $1 in --notify) ;; --file) file=$2; shift ;; --group) group=$2; shift ;; --key) key=$2; shift ;; *) value=$1 ;; esac
+    shift
+done
+path="${XDG_CONFIG_HOME:-$HOME/.config}/$file"
+mkdir -p "$(dirname "$path")"
+touch "$path"
+awk -v g="[$group]" -v k="$key" -v v="$value" '
+    $0 == g { print; s = 1; seen = 1; next }
+    /^\[/ { if (s && !done) { print k "=" v; done = 1 } s = 0 }
+    s && index($0, k "=") == 1 { if (!done) print k "=" v; done = 1; next }
+    { print }
+    END { if (!seen) print g; if (!done) print k "=" v }' "$path" > "$path.new" && mv "$path.new" "$path"
+EOF
+# Nothing is running here, whatever runs on the machine itself.
+printf '#!/bin/sh\nexit 1\n' > "$fake/pgrep"
+printf '#!/bin/sh\nexit 1\n' > "$fake/pkill"
+# A checkout with no binary builds one; here that build fails.
+printf '#!/bin/sh\necho "error: could not compile" >&2\nexit 101\n' > "$fake/cargo"
+chmod +x "$fake"/*
+export PATH="$fake:$PATH"
+if [ "$(command -v kwriteconfig6)" != "$fake/kwriteconfig6" ]; then
+    echo "the kwriteconfig6 stand-in isn't first on PATH; not running" >&2
+    exit 2
+fi
+
+# A binary that runs, and one built for a newer glibc.
+good_bin() { printf '#!/bin/sh\ncase "$1" in --help) echo usage ;; --quit) exit 1 ;; esac\nexit 0\n' > "$1"; chmod +x "$1"; }
+bad_bin() {
+    printf '#!/bin/sh\necho "%s: /lib/libc.so.6: version GLIBC_2.43 not found" >&2\nexit 1\n' "$1" > "$1"
+    chmod +x "$1"
+}
+
+# A fresh release folder, home and distribution config for each case.
+# $1: good, bad or none (no binary in the folder).
+setup() {
+    pkg="$work/pkg"
+    rm -rf "$pkg" "$work/home" "$work/system"
+    mkdir -p "$pkg/data" "$pkg/install" "$work/home" "$work/system"
+    cp "$repo/install/install.sh" "$repo/install/70-pointkeys-uinput.rules" "$pkg/install/"
+    echo "hello 100" > "$pkg/data/words.txt"
+    echo "how are:1" > "$pkg/data/next.txt"
+    case $1 in good) good_bin "$pkg/pointkeys" ;; bad) bad_bin "$pkg/pointkeys" ;; esac
+    export HOME="$work/home" FAKE_SYSTEM_CONFIG="$work/system"
+    unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CONFIG_DIRS
+    kwinrc="$HOME/.config/kwinrc"
+    desktop="$HOME/.local/share/applications/pointkeys.desktop"
+}
+install_sh() { "$pkg/install/install.sh" "$@" > "$work/out" 2>&1; }
+im() { kreadconfig6 --file kwinrc --group Wayland --key InputMethod; }
+user_im() { XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file kwinrc --group Wayland --key InputMethod; }
+# Every path in the home folder, and every file's contents.
+snapshot() { (cd "$HOME" && find . | sort && find . -type f -exec sha256sum {} + | sort); }
+
+echo "Empty slot: install takes it"
+setup good
+install_sh; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "binary installed" '[ -x "$HOME/.local/bin/pointkeys" ]'
+check "word lists installed" '[ -f "$HOME/.local/share/pointkeys/words.txt" ] && [ -f "$HOME/.local/share/pointkeys/next.txt" ]'
+check "desktop file installed" '[ -f "$desktop" ]'
+check "KWin slot is PointKeys" '[ "$(im)" = "$desktop" ]'
+check "virtual keyboard enabled" '[ "$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled)" = true ]'
+check "no autostart entry" '[ ! -e "$HOME/.config/autostart/pointkeys.desktop" ]'
+
+echo "Upgrade: learned words and settings stay"
+echo "hello 3" > "$HOME/.local/share/pointkeys/learned.txt"
+mkdir -p "$HOME/.config/pointkeys" && echo "theme = light" > "$HOME/.config/pointkeys/config"
+echo "old words" > "$HOME/.local/share/pointkeys/words.txt"
+install_sh; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "learned words kept" '[ "$(cat "$HOME/.local/share/pointkeys/learned.txt")" = "hello 3" ]'
+check "settings kept" '[ "$(cat "$HOME/.config/pointkeys/config")" = "theme = light" ]'
+check "word list replaced" '[ "$(cat "$HOME/.local/share/pointkeys/words.txt")" = "hello 100" ]'
+
+echo "Uninstall: files go, learned words and settings stay, slot freed"
+install_sh --uninstall; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "binary removed" '[ ! -e "$HOME/.local/bin/pointkeys" ]'
+check "desktop file removed" '[ ! -e "$desktop" ]'
+check "word lists removed" '[ ! -e "$HOME/.local/share/pointkeys/words.txt" ] && [ ! -e "$HOME/.local/share/pointkeys/next.txt" ]'
+check "learned words kept" '[ -f "$HOME/.local/share/pointkeys/learned.txt" ]'
+check "settings kept" '[ -f "$HOME/.config/pointkeys/config" ]'
+check "slot no longer PointKeys" '[ "$(im)" != "$desktop" ]'
+check "no InputMethod line left in kwinrc" '! grep -q "^InputMethod" "$kwinrc"'
+
+echo "Distribution default in the slot: install takes it, uninstall gives it back"
+setup good
+printf '[Wayland]\nInputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop\n' > "$work/system/kwinrc"
+install_sh; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "KWin slot is PointKeys" '[ "$(im)" = "$desktop" ]'
+install_sh --uninstall
+check "default is back" '[ "$(im)" = /usr/share/applications/org.kde.plasma.keyboard.desktop ]'
+check "nothing in the user kwinrc hides it" '[ -z "$(user_im)" ]'
+
+echo "Another input method chosen: install leaves it, starts at login"
+setup good
+mkdir -p "$HOME/.config"
+printf '[Wayland]\nInputMethod=/usr/share/applications/fcitx5-wayland-launcher.desktop\n' > "$kwinrc"
+install_sh; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "slot unchanged" '[ "$(im)" = /usr/share/applications/fcitx5-wayland-launcher.desktop ]'
+check "autostart entry" '[ -f "$HOME/.config/autostart/pointkeys.desktop" ]'
+check "says it left the slot alone" 'grep -q "left it alone" "$work/out"'
+install_sh --uninstall
+check "uninstall leaves the slot alone" '[ "$(im)" = /usr/share/applications/fcitx5-wayland-launcher.desktop ]'
+check "autostart entry removed" '[ ! -e "$HOME/.config/autostart/pointkeys.desktop" ]'
+
+echo "--no-input-method: slot untouched"
+setup good
+install_sh --no-input-method; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "slot still empty" '[ -z "$(im)" ]'
+check "autostart entry" '[ -f "$HOME/.config/autostart/pointkeys.desktop" ]'
+
+echo "Custom XDG_DATA_HOME: word lists go there and come back out"
+setup good
+export XDG_DATA_HOME="$work/home/data"
+install_sh; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "word lists in XDG_DATA_HOME" '[ -f "$XDG_DATA_HOME/pointkeys/words.txt" ]'
+check "not in ~/.local/share" '[ ! -e "$HOME/.local/share/pointkeys" ]'
+echo "hello 3" > "$XDG_DATA_HOME/pointkeys/learned.txt"
+install_sh --uninstall
+check "word lists removed there" '[ ! -e "$XDG_DATA_HOME/pointkeys/words.txt" ]'
+check "learned words kept there" '[ -f "$XDG_DATA_HOME/pointkeys/learned.txt" ]'
+unset XDG_DATA_HOME
+
+echo "Binary that can't run here: nothing changes"
+setup good
+install_sh
+before="$(snapshot)"
+bad_bin "$pkg/pointkeys"
+install_sh; status=$?
+check "exits non-zero" '[ $status != 0 ]'
+check "says why" 'grep -q "does not run on this system" "$work/out" && grep -q GLIBC "$work/out"'
+check "points to the source build" 'grep -q "#from-source" "$work/out"'
+check "home and kwinrc unchanged" '[ "$(snapshot)" = "$before" ]'
+
+echo "No binary, and the build fails: nothing changes"
+setup none
+before="$(snapshot)"
+install_sh; status=$?
+check "exits non-zero" '[ $status != 0 ]'
+check "home and kwinrc unchanged" '[ "$(snapshot)" = "$before" ]'
+
+echo
+if [ "$failures" = 0 ]; then
+    echo "All installer tests passed."
+else
+    echo "$failures installer test(s) failed."
+    exit 1
+fi
