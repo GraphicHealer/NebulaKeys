@@ -42,6 +42,23 @@ mkdir -p "$stage/$name/data" "$stage/$name/install" dist
 cp "$bin" README.md LICENSE "$stage/$name/"
 cp data/words.txt data/next.txt "$stage/$name/data/"
 cp install/install.sh install/70-pointkeys-uinput.rules "$stage/$name/install/"
-tar czf "dist/$name.tar.gz" -C "$stage" "$name"
+tar czf "dist/$name.tar.gz.part" -C "$stage" "$name"
+
+# Check the archive itself, not the build: unpack it on the oldest systems
+# it is for and run the binary there (glibc 2.36 and 2.35).
+for image in docker.io/library/debian:12 docker.io/library/ubuntu:22.04; do
+    if podman run --rm --pull=missing -v "$here/dist:/dist:ro,Z" "$image" sh -ec "
+        apt-get update -qq && apt-get install -qq -y --no-install-recommends libxkbcommon0 >/dev/null 2>&1
+        tar xzf /dist/$name.tar.gz.part -C /tmp
+        /tmp/$name/pointkeys --help >/dev/null"; then
+        echo "package: the archive runs on $image"
+    else
+        echo "package: the archive does not run on $image" >&2
+        rm -f "dist/$name.tar.gz.part"
+        exit 1
+    fi
+done
+
+mv "dist/$name.tar.gz.part" "dist/$name.tar.gz"
 (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 echo "dist/$name.tar.gz"
