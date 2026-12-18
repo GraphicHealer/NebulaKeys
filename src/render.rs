@@ -8,9 +8,15 @@ use tiny_skia::{FillRule, Paint, PathBuilder, PixmapMut, Rect, Transform};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgba(pub u8, pub u8, pub u8, pub u8);
 
+/// The glyph cache's bitmaps may take this much before it starts over. A
+/// frame needs about 150 glyphs, but each label size is cached apart, so a
+/// long resize drag at 200% would otherwise fill about 10 MB.
+const GLYPH_CACHE_BYTES: usize = 2 << 20;
+
 pub struct Renderer {
     font: Option<Font>,
     glyphs: HashMap<(char, u32), (Metrics, Vec<u8>)>,
+    glyph_bytes: usize,
 }
 
 /// Ask fontconfig for a UI font file once at startup.
@@ -35,7 +41,7 @@ impl Renderer {
         if font.is_none() {
             eprintln!("pointkeys: no font found; labels will be missing");
         }
-        Renderer { font, glyphs: HashMap::new() }
+        Renderer { font, glyphs: HashMap::new(), glyph_bytes: 0 }
     }
 
     pub fn has_glyph(&self, ch: char) -> bool {
@@ -107,21 +113,32 @@ impl Renderer {
         let baseline = cy + (ascent + descent) / 2.0;
         let mut pen_x = cx - self.text_width(text, px) / 2.0;
         for ch in text.chars() {
-            let (metrics, bitmap) = self.glyph(ch, px).clone();
+            let (metrics, bitmap) = self.glyph(ch, px);
             let gx = (pen_x + metrics.xmin as f32).round() as i32;
             let gy = (baseline - metrics.height as f32 - metrics.ymin as f32).round() as i32;
-            blend_coverage(pixmap, gx, gy, metrics.width, metrics.height, &bitmap, color);
+            blend_coverage(pixmap, gx, gy, metrics.width, metrics.height, bitmap, color);
             pen_x += metrics.advance_width;
         }
     }
 
     fn glyph(&mut self, ch: char, px: f32) -> &(Metrics, Vec<u8>) {
         let key = (ch, (px * 4.0).round() as u32);
-        let font = self.font.as_ref();
-        self.glyphs.entry(key).or_insert_with(|| match font {
-            Some(font) => font.rasterize(ch, px),
-            None => (Metrics::default(), Vec::new()),
-        })
+        if !self.glyphs.contains_key(&key) {
+            let glyph = match self.font.as_ref() {
+                Some(font) => font.rasterize(ch, px),
+                None => (Metrics::default(), Vec::new()),
+            };
+            // Full: start over. What the next frames draw is rasterized again,
+            // which takes well under a millisecond.
+            if self.glyph_bytes + glyph.1.len() > GLYPH_CACHE_BYTES {
+                self.glyphs.clear();
+                self.glyphs.shrink_to(256);
+                self.glyph_bytes = 0;
+            }
+            self.glyph_bytes += glyph.1.len();
+            self.glyphs.insert(key, glyph);
+        }
+        &self.glyphs[&key]
     }
 }
 
@@ -181,5 +198,24 @@ fn blend_coverage(pixmap: &mut PixmapMut, x0: i32, y0: i32, w: usize, h: usize, 
 pub fn rgba_to_argb(buf: &mut [u8]) {
     for px in buf.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_glyph_cache_stays_bounded_through_a_long_resize() {
+        // Every label size a resize drag at 200% passes through, quarter-pixel steps.
+        let mut r = super::Renderer::new();
+        let mut px = 6.5_f32;
+        while px <= 60.0 {
+            for ch in (32u8..127).map(char::from) {
+                r.glyph(ch, px);
+            }
+            px += 0.25;
+        }
+        let bitmaps: usize = r.glyphs.values().map(|(_, b)| b.len()).sum();
+        assert_eq!(bitmaps, r.glyph_bytes);
+        assert!(bitmaps <= super::GLYPH_CACHE_BYTES, "{bitmaps} bytes cached");
     }
 }
