@@ -520,7 +520,7 @@ pub fn run(mode: Mode) -> bool {
         // entry, or another compositor) and there's no udev rule. Text still
         // works through the input method, but Enter, Backspace and the rest
         // silently wouldn't, and the log is somewhere nobody looks.
-        kde::notify(
+        kde::alert(
             "PointKeys can't send key presses",
             "KWin didn't allow its fake-input protocol and /dev/uinput isn't accessible, so Enter, Backspace, arrows, Tab, Esc and shortcuts won't work. In the PointKeys folder, run: sudo ./install/install.sh --system. The keys work right after, without logging out.",
         );
@@ -611,7 +611,7 @@ impl App {
             Msg::ForgetLearned => {
                 self.typing.forget_pending_learning();
                 if let Err(err) = self.predictor.forget() {
-                    kde::notify(
+                    kde::alert(
                         "PointKeys couldn't forget everything",
                         format!("It couldn't clear {err}. It will try again the next time it saves."),
                     );

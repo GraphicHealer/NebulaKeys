@@ -179,7 +179,17 @@ fn run_color_scheme(tx: &Sender<Msg>) -> zbus::Result<()> {
 
 /// Show a desktop notification (org.freedesktop.Notifications), off the main thread.
 pub fn notify(summary: impl Into<String>, body: impl Into<String>) {
-    let (summary, body) = (summary.into(), body.into());
+    send_notification(summary.into(), body.into(), -1);
+}
+
+/// A notification that stays until it's closed: the keyboard can cover the
+/// corner where it appears, so one that disappears after a few seconds could
+/// go unseen.
+pub fn alert(summary: impl Into<String>, body: impl Into<String>) {
+    send_notification(summary.into(), body.into(), 0);
+}
+
+fn send_notification(summary: String, body: String, timeout_ms: i32) {
     std::thread::spawn(move || {
         let result = (|| -> zbus::Result<u32> {
             let conn = zbus::blocking::Connection::session()?;
@@ -189,8 +199,10 @@ pub fn notify(summary: impl Into<String>, body: impl Into<String>) {
                 "/org/freedesktop/Notifications",
                 "org.freedesktop.Notifications",
             )?;
-            let hints: std::collections::HashMap<&str, zbus::zvariant::Value> = std::collections::HashMap::new();
-            proxy.call("Notify", &("PointKeys", 0u32, "input-keyboard-virtual", &summary, &body, Vec::<&str>::new(), hints, -1i32))
+            // Naming the desktop file lets Plasma keep the notification in its
+            // history; without it, a missed one is gone.
+            let hints = std::collections::HashMap::from([("desktop-entry", zbus::zvariant::Value::from("pointkeys"))]);
+            proxy.call("Notify", &("PointKeys", 0u32, "input-keyboard-virtual", &summary, &body, Vec::<&str>::new(), hints, timeout_ms))
         })();
         if let Err(err) = result {
             eprintln!("pointkeys: could not show a notification ({err})");

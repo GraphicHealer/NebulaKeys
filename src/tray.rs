@@ -192,7 +192,7 @@ fn confirm_forget(tx: &Sender<Msg>, keyboard_visible: bool) {
         .spawn();
     let Ok(mut child) = child else {
         let dir = crate::config::data_dir();
-        crate::kde::notify(
+        crate::kde::alert(
             "Forget learned words needs kdialog",
             format!(
                 "Install kdialog to confirm it here. Or quit PointKeys, delete learned.txt and learned_next.txt in {}, and start it again.",
