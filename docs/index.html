@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PointKeys: an on-screen keyboard for KDE Plasma on Wayland</title>
-<meta name="description" content="A small, fast on-screen keyboard for KDE Plasma on Wayland. Works with a mouse or a touch screen, has Ctrl, Alt, Super and arrow keys, follows your layout, and suggests words.">
+<meta name="description" content="A small, fast on-screen keyboard for KDE Plasma on Wayland. Type with a mouse or two thumbs on a touch screen. Includes Ctrl, Alt, Super, arrow keys and word suggestions.">
 <meta property="og:title" content="PointKeys">
-<meta property="og:description" content="A small, fast on-screen keyboard for KDE Plasma on Wayland, for mouse and touch.">
+<meta property="og:description" content="A small, fast on-screen keyboard for KDE Plasma on Wayland. Type with a mouse or two thumbs.">
 <meta property="og:image" content="https://dlnkd.com/pointkeys/screenshot.png">
 <style>
   /* Atkinson Hyperlegible Next and Mono, SIL Open Font License (fonts/OFL.txt). */
@@ -352,7 +352,7 @@
           <img src="demo-poster.webp" width="720" height="550" alt="PointKeys after typing &quot;Can you play some music?&quot; in a text editor.">
         </video>
       </div>
-      <figcaption><button class="key-btn" id="demo-btn" type="button" hidden>Play</button><span>Typing “Can you play some music?” with a mouse. When the strip shows the word you want, click it.</span></figcaption>
+      <figcaption><button class="key-btn" id="demo-btn" type="button" hidden>Play</button><span>Typing with a mouse. Click a suggestion to finish a word and add a space.</span></figcaption>
     </figure>
     <div class="actions">
       <a class="go" href="#install">Install</a>
@@ -547,11 +547,13 @@ makepkg -si</code></pre></div>
 
 <section class="band use" id="use">
   <div class="inner">
-    <h2>Everything works with one pointer</h2>
-    <p class="lede">On a touch screen, a tap is a click and a long press is a long press. The <a href="https://github.com/dlnkd/pointkeys#how-to-use-it">README</a> has the full list.</p>
+    <h2>One pointer or two thumbs</h2>
+    <p class="lede">Tap or click one key at a time, or use both thumbs on a touch screen. The <a href="https://github.com/dlnkd/pointkeys#how-to-use-it">README</a> has the full list.</p>
     <dl class="moves">
-      <div><dt>Click</dt><dd>Types the key. On a suggestion, it types the rest of the word and a space.</dd></div>
+      <div><dt>Tap or click</dt><dd>Types the key. On a suggestion, it types the rest of the word and a space.</dd></div>
       <div><dt>Right-click</dt><dd>Types the shifted character, such as <kbd>!</kbd> on the <kbd>1</kbd> key.</dd></div>
+      <div><dt>Hold Shift</dt><dd>To type NASA, hold <kbd>Shift</kbd> with one thumb and type the letters with the other. Lift your thumb from Shift to finish.</dd></div>
+      <div><dt>Hold Ctrl</dt><dd>To copy everything in a text field, hold <kbd>Ctrl</kbd> with one finger. With another finger, tap <kbd>A</kbd> and then <kbd>C</kbd>. Release Ctrl.</dd></div>
       <div><dt>Long-press a modifier</dt><dd>Arms it for the next key: long-press <kbd>Ctrl</kbd>, then click <kbd>C</kbd> to copy. Do it again to lock it, and a third time to turn it off.</dd></div>
       <div><dt>Click a modifier</dt><dd>Sends it on its own, like the real key. Clicking <kbd>Super</kbd> opens the launcher.</dd></div>
       <div><dt>Drag</dt><dd>Drag any gap between keys, or the dotted grip, to move the keyboard. Drag the corner grip to resize it.</dd></div>
@@ -608,7 +610,8 @@ makepkg -si</code></pre></div>
       <details>
         <summary>I use a touch screen. Is that supported?</summary>
         <div>
-          <p>Yes. It was designed for a mouse, and touch support is new, so feedback from touch screen users is very welcome: please <a href="https://github.com/dlnkd/pointkeys/issues">open an issue</a>. Touch has no right-click, so long-press <kbd>Shift</kbd> to type a shifted character.</p>
+          <p>Yes. You can start the next tap before your first thumb lifts. Hold <kbd>Shift</kbd> with one finger while you type with another. Using one finger? Long-press <kbd>Shift</kbd> and let go, then tap the key you want. <a href="#use">More examples</a></p>
+          <p>Touch support is new, so feedback from touch screen users is very welcome: please <a href="https://github.com/dlnkd/pointkeys/issues">open an issue</a>.</p>
         </div>
       </details>
       <details>

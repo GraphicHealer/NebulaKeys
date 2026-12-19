@@ -4,7 +4,7 @@ A small, fast on-screen keyboard for **KDE Plasma on Wayland**, written in Rust.
 
 **Website:** [dlnkd.com/pointkeys](https://dlnkd.com/pointkeys/), with a short guide for new users: what it needs, how to install it, and how to use it.
 
-It works with a **mouse** or a **touch screen**. It was designed for a mouse, and touch support is new, so feedback from touch screen users is welcome: please [open an issue](../../issues).
+It works with a **mouse** or a **touch screen**, where you can type with two thumbs. It was designed for a mouse, and touch support is new, so feedback from touch screen users is welcome: please [open an issue](../../issues).
 
 It was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but it is a separate program.
 
@@ -22,7 +22,7 @@ PointKeys was called **vboard-rs** until version 0.3.0. If you installed it unde
   - When a text field has focus, text goes through KWin's **input method** (`zwp_input_method_v1`), if PointKeys is KWin's virtual keyboard (see [What the install does](#what-the-install-does)). This way it can type any character, whatever your layout.
   - Shortcuts (Ctrl, Alt or Super + a key), Enter, Backspace, Tab, Esc and the arrow keys are sent as **key presses**, like a real keyboard's. So is all typing in apps that don't support text input, such as games and XWayland apps. Key presses go through KWin's fake-input protocol, so no special permissions are needed. On other compositors they go through `/dev/uinput` instead.
 - **Follows your system layout.** Key labels come from your current XKB keymap, and they change when you switch layouts in KDE. Dead keys and AltGr work. Layouts that need the extra key left of Z (`< >` on German and French keyboards) get it. Layouts that use right Alt as AltGr get an AltGr key.
-- **Made for one pointer.** One pointer never needs two copies of a key, so there is no right Ctrl or right Super, and the space bar is wide. ↑ is directly above ↓, with right Shift next to it. The resize grip is in the bottom-right corner and × is in the top-right corner.
+- **Wide space bar.** Leaving out the right Ctrl and right Super keys makes more room for Space. ↑ is directly above ↓, with right Shift next to it. The resize grip is in the bottom-right corner and × is in the top-right corner.
 - **Word suggestions,** ranked by how common the word is and by what you type. A suggestion keeps its place while you keep typing, so it doesn't move away from the pointer.
 - **Next-word suggestions.** After a word and a space, it shows words that often come next, such as "to", "many" and "much" after "how". It also learns which words you type after which. If none of them is the word you want, start typing it: completions that often follow the previous word come first.
 - Only dictionary words are learned, and only in text fields that tell PointKeys what kind of field they are and what text is in them, once that text shows the word. So nothing is learned in a password field, or in a terminal, where a password at a `sudo` or `ssh` prompt looks like any other text. That needs PointKeys to be KWin's virtual keyboard: without it, nothing is learned. Nothing is learned on the lock screen either, or with **Word suggestions** off. Turn off **Learn from my typing** in the tray menu for suggestions from the built-in dictionary only: nothing new is learned, and what was learned is kept but not used. **Forget learned words** clears it.
@@ -52,8 +52,9 @@ Choose another under **Theme** in the tray menu. **Match system theme** uses you
 
 | To do this | Do this |
 |---|---|
-| Type a key | Left-click it. |
-| Type a shifted character | Right-click the key, or arm Shift first (see the next row). |
+| Type a key | Tap it or left-click it. |
+| Type a shifted character | Right-click the key, hold Shift with another finger, or arm Shift first. |
+| Use two fingers on a touch screen | Hold Ctrl with one finger. Tap A and then C with the other to select all and copy. Lift the finger on Ctrl to stop using it. |
 | Use a modifier (Shift, Ctrl, Alt, AltGr, Super) | All modifiers work the same way. **Long-press** (half a second) or **right-click** it to arm it for the next key only: right-click Super, then click E, to send Super+E. Do it **again** to lock it (it shows a bright ring). Do it a third time, or click it, to turn it off. |
 | Send a modifier on its own | Click it, as you would press the real key: clicking Super opens the launcher. If the modifier is armed or locked, a click turns it off instead. |
 | Accept a suggestion | Click it. It types the rest of the word and a space. If you then type `.` `,` `!` `?` `;` or `:`, the space is removed: you get "hello." and not "hello .". |
@@ -68,7 +69,7 @@ Choose another under **Theme** in the tray menu. **Match system theme** uses you
 | Unlock the screen | Click **Virtual Keyboard** at the bottom left of the lock screen, or touch the password field: PointKeys opens below it. This needs PointKeys to be KWin's virtual keyboard. On Plasma 6.6 the button opens no on-screen keyboard at all (Plasma's own neither), so touch the password field there; the button works on Plasma 6.8. It doesn't appear on the login screen, which runs as a different user. |
 | Open it when you select a text field | Turn on **Show when a text field is selected** in the tray menu (off by default). The keyboard opens when a text field gets focus and closes when you leave it. If you opened it yourself, it stays open. This needs PointKeys to be KWin's virtual keyboard, and works in apps that support Wayland text input (most KDE, Qt and GTK apps, and Firefox), not in X11 apps. |
 
-**On a touch screen,** a tap works like a left-click, a long press like a long press, and dragging with a finger like dragging with the left button. There is no right-click, so arm Shift (long-press it) to type a shifted character. You can type with two thumbs: a press ends when the next finger lands on a key, and a modifier stays on while one finger holds it and another types.
+**On a touch screen,** tap to click and slide a finger to drag. There is no right-click: to type a capital with one finger, long-press Shift, lift your finger, then tap the letter. With two thumbs, you can start the next tap before lifting the other thumb. While a finger rests on a key, another one can't hide, move or resize the keyboard by accident.
 
 Settings are saved in `~/.config/pointkeys/config`: position, size, opacity, suggestions, learning, function row, showing when a text field is selected, theme, and whether the keyboard was showing. If it was showing when you logged out, it shows again at login. It always shows the first time it runs.
 
