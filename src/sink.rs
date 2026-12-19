@@ -68,6 +68,68 @@ enum Edit {
     Keys,
 }
 
+/// The text before the cursor after some of the edits we sent.
+struct Step {
+    /// How many of `Focus::unanswered` that is.
+    answered: usize,
+    /// And the part that the next one, a replacement, deletes is gone too.
+    deleted: bool,
+    before: String,
+    /// What we added to the last report, as far as it's still there.
+    typed: String,
+}
+
+impl Step {
+    /// How far the cursor moves from here to `later`, in UTF-16 units.
+    fn distance(&self, later: &Step) -> isize {
+        utf16_len(&later.before) - utf16_len(&self.before)
+    }
+}
+
+/// How a report fits the edits we sent.
+struct Answer {
+    /// The `Step` that its text shows.
+    answered: usize,
+    deleted: bool,
+    /// Where that step's cursor is in the text. `None` if the cursor is
+    /// somewhere we didn't put it.
+    cursor: Option<usize>,
+}
+
+fn utf16_len(text: &str) -> isize {
+    text.chars().map(|c| c.len_utf16() as isize).sum()
+}
+
+/// The byte offset `distance` UTF-16 units after `from` in `text`, or before
+/// it if negative. Stops at the ends of the text.
+fn shift(text: &str, from: usize, distance: isize) -> Option<usize> {
+    let (left, right) = text.split_at_checked(from)?;
+    let passed = |chars: &mut dyn Iterator<Item = char>| {
+        let mut units = 0;
+        chars
+            .take_while(|c| {
+                units += c.len_utf16();
+                units <= distance.unsigned_abs()
+            })
+            .map(char::len_utf8)
+            .sum::<usize>()
+    };
+    Some(if distance < 0 { from - passed(&mut left.chars().rev()) } else { from + passed(&mut right.chars()) })
+}
+
+/// Whether two texts behind the cursor are the same as far as both go. One
+/// that shows nothing there is only the same as another that shows nothing,
+/// or with `lines`, as the end of a line: some apps report only the cursor's
+/// line, and Firefox only sometimes.
+fn same_after(a: &str, b: &str, lines: bool) -> bool {
+    (a.starts_with(b) || b.starts_with(a)) && (a.is_empty() == b.is_empty() || lines && (a.starts_with('\n') || b.starts_with('\n')))
+}
+
+/// The same for two texts before the cursor.
+fn same_before(a: &str, b: &str, lines: bool) -> bool {
+    (a.ends_with(b) || b.ends_with(a)) && (a.is_empty() == b.is_empty() || lines && (a.ends_with('\n') || b.ends_with('\n')))
+}
+
 #[derive(Default)]
 struct Focus {
     seen_reset: bool,
@@ -77,16 +139,30 @@ struct Focus {
     /// (equal when nothing is selected).
     cursor: usize,
     anchor: usize,
+    /// The same two as they were reported. Firefox can report a cursor that
+    /// is ahead of its text (see `replay_report`).
+    reported: (u32, u32),
+    /// It did so in this field.
+    ahead: bool,
+    /// A report in this field lacked something we had sent before it.
+    late: bool,
     use_keys: bool,
     /// Edits we sent that the app hasn't reported yet, oldest first. It
     /// may report several together, or report an edit in steps. Firefox
     /// sometimes reports one only when we send the next.
     unanswered: VecDeque<Edit>,
+    /// How many of the last of them we sent since the last report.
+    since_report: usize,
+    /// The text and cursor of the last report, if it was ignored because it
+    /// made no sense (see `surrounding_text`).
+    ignored: Option<(String, u32)>,
     /// Keys we sent whose effect can't be known (Enter, an arrow, a
     /// shortcut or a Backspace over a selection), so a change may be the
     /// app reporting one. Some change nothing (Ctrl+C), so none of them
     /// count once the app reports text we sent after them.
     keys: u32,
+    /// How many of `unanswered` we sent before the first of these keys.
+    before_keys: usize,
     /// The text or cursor changed without our doing since we last typed.
     moved: bool,
     /// The field has reported text, so what is typed in it shows. A
@@ -119,11 +195,17 @@ impl Focus {
     /// cursor before the part it is about to delete: not a click there,
     /// which would come after the replacement and show it.
     fn repeats(&self, text: &str, cursor: u32, anchor: u32) -> bool {
-        let (cursor, anchor) = (cursor as usize, anchor as usize);
+        if cursor == anchor && self.ignored.as_ref().is_some_and(|ignored| (ignored.0.as_str(), ignored.1) == (text, cursor)) {
+            return true;
+        }
         if self.text.as_deref() != Some(text) {
             return false;
         }
-        let halfway = match self.unanswered.front() {
+        if self.reported == (cursor, anchor) {
+            return true;
+        }
+        let (cursor, anchor) = (cursor as usize, anchor as usize);
+        match self.unanswered.front() {
             Some(Edit::Replace { delete, .. }) => {
                 cursor == anchor
                     && self.cursor == self.anchor
@@ -131,15 +213,55 @@ impl Focus {
                     && text.get(cursor..).is_some_and(|rest| rest.starts_with(delete.as_str()))
             }
             _ => false,
-        };
-        halfway || (self.cursor == cursor && self.anchor == anchor)
+        }
     }
 
-    /// Replay our edits, allowing the surrounding-text window to move,
-    /// against the previous report. Return (edits answered, expected cursor).
-    /// Comparing both sides lets us distinguish a batch of repeated letters
-    /// from one letter, and an echo at the wrong cursor from a normal echo.
-    fn replay_report(&mut self, text: &str, cursor: usize) -> Option<(usize, usize)> {
+    /// The text before the cursor, starting from `before`, after each edit
+    /// we sent. `false` if one of them can't be predicted: the steps end there.
+    fn steps(&self, before: &str) -> (Vec<Step>, bool) {
+        let mut steps = vec![Step { answered: 0, deleted: false, before: before.to_owned(), typed: String::new() }];
+        for (i, edit) in self.unanswered.iter().enumerate() {
+            let Step { before, typed, .. } = &steps[steps.len() - 1];
+            let (mut before, mut typed) = (before.clone(), typed.clone());
+            match edit {
+                Edit::Keys => return (steps, false),
+                Edit::Backspace => {
+                    // A hypothesis only. If the editor deleted a whole
+                    // grapheme or did something else, fall back as before.
+                    if before.pop().is_none() {
+                        return (steps, false);
+                    }
+                    typed.pop();
+                }
+                Edit::Insert(inserted) => {
+                    before += inserted;
+                    typed += inserted;
+                }
+                Edit::Replace { delete, text: inserted } => {
+                    if !before.ends_with(delete.as_str()) {
+                        return (steps, false);
+                    }
+                    before.truncate(before.len() - delete.len());
+                    steps.push(Step { answered: i, deleted: true, before: before.clone(), typed: String::new() });
+                    before += inserted;
+                }
+            }
+            steps.push(Step { answered: i + 1, deleted: false, before, typed });
+        }
+        (steps, true)
+    }
+
+    /// Find a report among the steps that our edits take from the previous
+    /// one. Comparing both sides of the cursor lets us distinguish a batch of
+    /// repeated letters from one letter, and an echo at the wrong cursor from
+    /// a normal echo.
+    ///
+    /// The cursor may be some steps ahead of the text: after each letter,
+    /// Firefox 162 reports the text without it, but the cursor behind it (or
+    /// at the end of that text, if it's shorter). It counts in UTF-16 units,
+    /// so behind an "é" it's one character further in the old text, whatever
+    /// that one's size. After a click its text is up to date.
+    fn replay_report(&self, text: &str, cursor: usize) -> Option<Answer> {
         if self.unanswered.is_empty() || self.cursor != self.anchor {
             return None;
         }
@@ -149,64 +271,43 @@ impl Focus {
             return None;
         }
         let previous = self.text.as_deref()?;
-        let mut before = previous.get(..self.cursor)?.to_owned();
-        let after = previous.get(self.cursor..)?;
+        let (before, after) = previous.split_at_checked(self.cursor)?;
+        let (steps, complete) = self.steps(before);
         let reported = text.strip_suffix(after);
-        if reported == Some(before.as_str()) && self.keys == 0 && !matches!(self.unanswered.front(), Some(Edit::Keys)) {
-            // Same text with a different cursor (repeats were filtered out).
-            return Some((0, self.cursor));
+        for (i, step) in steps.iter().enumerate() {
+            if reported != Some(step.before.as_str()) {
+                continue;
+            }
+            // The same text can be an answer to a key we can't predict.
+            let unsure = i == 0 && (self.keys != 0 || matches!(self.unanswered.front(), Some(Edit::Keys)));
+            let mut later = steps[i..].iter().skip(usize::from(unsure));
+            let ours = later.any(|later| shift(text, step.before.len(), step.distance(later)) == Some(cursor));
+            if ours || !unsure {
+                let cursor = ours.then_some(step.before.len());
+                return Some(Answer { answered: step.answered, deleted: step.deleted, cursor });
+            }
         }
-        // A client can recenter its window around the new cursor. An
-        // insertion leaves the right side unchanged up to the shorter
-        // edge. Compare the left side after each possible batch as well.
-        let predictable = self.predictable_insert();
-        let window = text.split_at_checked(cursor).filter(|(left, right)| {
-            predictable
-                && !left.is_empty()
-                && right.is_empty() == after.is_empty()
-                && (after.starts_with(right) || right.starts_with(after))
-        });
-        // LibreOffice Writer leaves out the spaces at the end of a paragraph:
-        // "hello " is reported as "hello", and an "i" after it as "hello i".
-        // `typed` is what we added, without the spaces around it. A Backspace
-        // with nothing left in it deleted a space we can't see.
-        let shown = text
-            .strip_prefix(previous)
-            .filter(|_| predictable && after.is_empty() && cursor == text.len())
-            .map(|shown| shown.trim_matches(' '))
-            .filter(|shown| !shown.is_empty());
-        let mut typed = String::new();
-        let mut shifted = None;
-        for (i, edit) in self.unanswered.iter_mut().enumerate() {
-            match edit {
-                Edit::Keys => return None,
-                Edit::Backspace => {
-                    // A hypothesis only. If the editor deleted a whole
-                    // grapheme or did something else, fall back as before.
-                    before.pop()?;
-                    typed.pop();
-                }
-                Edit::Insert(inserted) => {
-                    before += inserted;
-                    typed += inserted;
-                }
-                Edit::Replace { delete, text: inserted } => {
-                    before.truncate(before.strip_suffix(delete.as_str())?.len());
-                    if reported == Some(before.as_str()) {
-                        // Only the deletion has landed. Keep the insertion pending.
-                        *edit = Edit::Insert(std::mem::take(inserted));
-                        return Some((i, before.len()));
+        if !complete {
+            return None;
+        }
+        if self.keys == 0 {
+            // LibreOffice Writer leaves out the spaces at the end of a paragraph:
+            // "hello " is reported as "hello", and an "i" after it as "hello i".
+            // Compare what we typed without the spaces around it. A Backspace
+            // with nothing left to delete there deleted one we can't see.
+            let shown = text
+                .strip_prefix(previous)
+                .filter(|_| after.is_empty() && cursor == text.len() && self.predictable_insert())
+                .map(|shown| shown.trim_matches(' '))
+                .filter(|shown| !shown.is_empty());
+            for lines in [false, true] {
+                for (i, step) in steps.iter().enumerate() {
+                    let place = Self::clipped(text, cursor, &steps[i..], after, lines)
+                        .or_else(|| (shown == Some(step.typed.trim_matches(' '))).then_some(cursor));
+                    if place.is_some() {
+                        return Some(Answer { answered: step.answered, deleted: step.deleted, cursor: place });
                     }
-                    before += inserted;
                 }
-            }
-            if reported == Some(before.as_str()) {
-                return Some((i + 1, before.len()));
-            }
-            let recentered = window.is_some_and(|(left, _)| !before.is_empty() && (left.ends_with(&before) || before.ends_with(left)));
-            if shifted.is_none() && (recentered || shown == Some(typed.trim_matches(' '))) {
-                // Still prefer an exact match if a later edit explains it.
-                shifted = Some((i + 1, cursor));
             }
         }
         // A surrounding-text window can shrink or grow at one edge. If
@@ -216,19 +317,61 @@ impl Focus {
         // Require some context beyond the insertion, and keep the existing
         // fallback for replacements that may still arrive in steps.
         let Edit::Insert(last) = self.unanswered.back()? else { return None };
-        if let Some(left) = reported
+        let before = &steps[steps.len() - 1].before;
+        let expected = if let Some(left) = reported
             && left.len().min(before.len()) > last.len()
-            && (before.ends_with(left) || left.ends_with(&before))
+            && (before.ends_with(left) || left.ends_with(before.as_str()))
         {
-            return Some((self.unanswered.len(), left.len()));
-        }
-        if let Some(right) = text.strip_prefix(&before)
+            left.len()
+        } else if let Some(right) = text.strip_prefix(before.as_str())
             && before.len() > last.len()
             && (after.starts_with(right) || right.starts_with(after))
         {
-            return Some((self.unanswered.len(), before.len()));
-        }
-        shifted
+            before.len()
+        } else {
+            return None;
+        };
+        Some(Answer { answered: self.unanswered.len(), deleted: false, cursor: (cursor == expected).then_some(cursor) })
+    }
+
+    /// Where the cursor of the first of `steps` is in `text`, if that shows
+    /// this step through a window that moved: an app can report only the text
+    /// around the cursor. An edit leaves the right side unchanged up to the
+    /// shorter edge, and the left side has to be the step's. The reported
+    /// cursor can be that of a later step.
+    fn clipped(text: &str, cursor: usize, steps: &[Step], after: &str, lines: bool) -> Option<usize> {
+        let step = &steps[0];
+        let fits = |place: usize| {
+            text.split_at_checked(place)
+                .is_some_and(|(left, right)| same_before(left, &step.before, lines) && same_after(right, after, lines))
+        };
+        steps.iter().find_map(|later| {
+            let distance = step.distance(later);
+            // If that is behind the end of this text, the end was reported.
+            let at_end = (cursor == text.len()).then(|| text.len().checked_sub(after.len())).flatten();
+            [shift(text, cursor, -distance), at_end]
+                .into_iter()
+                .flatten()
+                .find(|&place| fits(place) && shift(text, place, distance) == Some(cursor))
+        })
+    }
+
+    /// Where our cursor is in a text that isn't what we expected, and how many
+    /// of the last `sent` edits it doesn't show yet. If the field reports late
+    /// and the last one isn't there, the cursor is ahead of the text.
+    fn find_place(&self, text: &str, cursor: usize, sent: usize) -> (usize, usize) {
+        let sent = if self.late { sent } else { 0 };
+        let mut last = self.unanswered.iter().rev().take(sent).map_while(|edit| match edit {
+            Edit::Insert(inserted) => Some(inserted.as_str()),
+            _ => None,
+        });
+        let Some(inserted) = last.next().filter(|last| !text.get(..cursor).is_some_and(|left| left.ends_with(last))) else {
+            return (cursor, 0);
+        };
+        let (count, units) = last.fold((1, utf16_len(inserted)), |(n, units), edit| (n + 1, units + utf16_len(edit)));
+        // It can't be further than the end of the text.
+        let place = if cursor == text.len() { None } else { shift(text, cursor, -units) };
+        (place.unwrap_or(cursor), count)
     }
 
     /// Simple insertions, possibly after a Backspace. No unknown key
@@ -247,6 +390,7 @@ impl Focus {
         if self.repeats(&text, cursor, anchor) {
             return false;
         }
+        let since_report = std::mem::take(&mut self.since_report);
         if self.text.as_ref().is_some_and(|t| *t != text) {
             // The text changed, so a text field has focus again.
             self.use_keys = false;
@@ -254,54 +398,85 @@ impl Focus {
         // Not a repeat, so anything reported before changed. The first
         // report is how the field was when it got focus, not an answer.
         let changed = self.text.is_some();
+        // Our cursor in this text, and the last edits that it doesn't show yet.
+        let (mut place, mut pending) = (cursor as usize, 0);
         let ours = if !changed {
             false
-        } else if let Some((count, expected_cursor)) = self.replay_report(&text, cursor as usize) {
-            self.unanswered.drain(..count);
-            self.keys = 0;
-            cursor as usize == expected_cursor
-        } else if self.predictable_insert() {
-            // The last letter alone could belong to an earlier word.
-            false
-        } else {
-            // Firefox can change the surrounding-text window mid-edit.
-            // Retain suffix matching when the whole report can't be replayed.
-            let shown = text.get(..cursor as usize).and_then(|before| {
-                self.unanswered.iter().position(|edit| match edit {
-                    Edit::Insert(sent) | Edit::Replace { text: sent, .. } => before.ends_with(sent.as_str()),
-                    Edit::Backspace | Edit::Keys => false,
-                })
-            });
-            match (shown, self.unanswered.front()) {
-                (Some(i), _) => {
-                    self.unanswered.drain(..=i);
-                    self.keys = 0;
-                    true
-                }
-                (None, Some(Edit::Replace { .. })) => true,
-                (None, Some(Edit::Backspace | Edit::Keys)) => self.unanswered.pop_front().is_some(),
-                (None, _) if self.keys > 0 => {
-                    self.keys -= 1;
-                    true
-                }
-                (None, _) => {
-                    self.unanswered.clear();
-                    false
-                }
+        } else if let Some(answer) = self.replay_report(&text, cursor as usize) {
+            self.answered(answer.answered);
+            if answer.deleted
+                && let Some(edit) = self.unanswered.front_mut()
+                && let Edit::Replace { text: inserted, .. } = edit
+            {
+                // Only the deletion has landed. Keep the insertion pending.
+                *edit = Edit::Insert(std::mem::take(inserted));
             }
+            if answer.answered > 0 {
+                self.keys = 0;
+            }
+            place = answer.cursor.unwrap_or(place);
+            self.ahead |= place != cursor as usize;
+            self.late |= answer.cursor.is_some() && !self.unanswered.is_empty();
+            self.ignored = None;
+            answer.cursor.is_some()
+        } else if self.ahead && since_report > 0 && self.keys == 0 && cursor == anchor && self.ignored.is_none() {
+            // Several letters at once can take the cursor past the end of the
+            // line in the old text. Firefox then reports the next line. It
+            // reports ours again with the next letter. A click isn't an
+            // answer to something we sent.
+            self.ignored = Some((text, cursor));
+            return false;
+        } else {
+            self.ignored = None;
+            (place, pending) = self.find_place(&text, place, since_report);
+            // The last letter alone could belong to an earlier word.
+            !self.predictable_insert() && self.accept_unknown(&text, place)
         };
         // A selection may have changed even when its cursor end stayed put.
         let elsewhere = changed && (!ours || cursor != anchor);
         if elsewhere {
-            self.unanswered.clear();
+            let pending = if cursor == anchor { pending } else { 0 };
+            self.unanswered.drain(..self.unanswered.len().saturating_sub(pending));
             self.keys = 0;
         }
         self.moved |= elsewhere;
         self.shows_text |= !text.is_empty();
-        self.cursor = cursor as usize;
-        self.anchor = anchor as usize;
+        self.reported = (cursor, anchor);
+        (self.cursor, self.anchor) = if cursor == anchor { (place, place) } else { (cursor as usize, anchor as usize) };
         self.text = Some(text);
         elsewhere
+    }
+
+    /// A report that the edits we sent can't explain whole. Firefox can
+    /// change the surrounding-text window mid-edit, and the effect of some
+    /// keys can't be known. Returns whether it may still answer one of them.
+    /// `place` is where the text has our cursor (see `find_place`).
+    fn accept_unknown(&mut self, text: &str, place: usize) -> bool {
+        let shown = text.get(..place).and_then(|before| {
+            self.unanswered.iter().position(|edit| match edit {
+                Edit::Insert(sent) | Edit::Replace { text: sent, .. } => before.ends_with(sent.as_str()),
+                Edit::Backspace | Edit::Keys => false,
+            })
+        });
+        match (shown, self.unanswered.front()) {
+            (Some(i), _) => {
+                self.answered(i + 1);
+                self.keys = 0;
+                true
+            }
+            (None, Some(Edit::Replace { .. })) => true,
+            (None, Some(Edit::Backspace | Edit::Keys)) => {
+                self.answered(1);
+                true
+            }
+            (None, _) if self.keys > 0 => {
+                self.keys -= 1;
+                // What we sent before the key is in the text too.
+                self.answered(self.before_keys);
+                true
+            }
+            (None, _) => false,
+        }
     }
 
     /// How to replace `delete`, which we just typed, with new text.
@@ -367,13 +542,29 @@ impl Focus {
         Some(text)
     }
 
+    /// The app has reported the first `count` edits we sent.
+    fn answered(&mut self, count: usize) {
+        self.unanswered.drain(..count);
+        self.before_keys = self.before_keys.saturating_sub(count);
+    }
+
+    /// Note a key we sent whose effect can't be known.
+    fn sent_key(&mut self) {
+        if self.keys == 0 {
+            self.before_keys = self.unanswered.len();
+        }
+        self.keys += 1;
+    }
+
     /// Note an edit we sent, which the app will report.
     fn sent(&mut self, edit: Edit) {
         // A field that never answers (Konsole) needs no record.
         if self.unanswered.len() >= 64 {
             self.unanswered.clear();
+            self.since_report = 0;
         }
         self.unanswered.push_back(edit);
+        self.since_report += 1;
     }
 
     /// Whether the field shows `words` as the last words before the cursor
@@ -524,7 +715,7 @@ impl Sink {
                 if code == layout::KEY_BACKSPACE && held.is_empty() && self.focus.shows_text && self.focus.cursor == self.focus.anchor {
                     self.focus.sent(Edit::Backspace);
                 } else {
-                    self.focus.keys += 1;
+                    self.focus.sent_key();
                 }
                 self.keys.tap(code, &held);
             }
@@ -856,6 +1047,114 @@ mod tests {
             assert!(!f.surrounding_text("still ill later on".into(), 9, 9));
             assert!(f.unanswered.is_empty());
             assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
+        }
+    }
+
+    /// Firefox 162 after we commit `text` in a field: the old text, and the
+    /// cursor in UTF-16 units behind the new one, or at the end of the old.
+    fn firefox(f: &mut Focus, left: &mut String, right: &str, text: &str) -> bool {
+        let old = format!("{left}{right}");
+        left.push_str(text);
+        f.sent(insert(text));
+        let units = left.encode_utf16().count().min(old.encode_utf16().count());
+        let cursor = String::from_utf16(&old.encode_utf16().take(units).collect::<Vec<_>>()).unwrap().len() as u32;
+        f.surrounding_text(old, cursor, cursor)
+    }
+
+    #[test]
+    fn a_cursor_ahead_of_its_text_is_not_a_move() {
+        for right in [" cd ef", "\n", "", "l", "é cd", "\nAn example"] {
+            for typed in ["ill", "élé", "l🙂l", "lll"] {
+                let mut f = Focus::default();
+                let mut left = String::from("ab still ");
+                f.surrounding_text(format!("{left}{right}"), 9, 9);
+                for ch in typed.chars() {
+                    assert!(!firefox(&mut f, &mut left, right, &ch.to_string()), "{typed} before {right}");
+                }
+                assert!(!firefox(&mut f, &mut left, right, "egally "));
+                assert!(!firefox(&mut f, &mut left, right, "a"));
+                assert_eq!(f.expected_before().as_deref(), Some(left.as_str()), "{typed} before {right}");
+                assert_eq!(f.replace_plan("egally a"), Replace::InputMethod);
+                // After a click, the text is up to date.
+                assert!(f.surrounding_text(format!("{left}{right}"), 8, 8));
+                assert_eq!(f.replace_plan("a"), Replace::Cancel);
+                // And typing goes on from there.
+                let (mut left, right) = (left[..8].to_owned(), format!("{}{right}", &left[8..]));
+                for ch in ["i", "l", "l"] {
+                    assert!(!firefox(&mut f, &mut left, &right, ch));
+                    f.moved = false;
+                }
+                assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_can_move_with_the_cursor_ahead() {
+        // As recorded: the right edge gives way while the line grows.
+        let mut f = Focus::default();
+        f.surrounding_text("\nAn example sentence".into(), 0, 0);
+        for (letter, text, cursor) in [
+            (" ", "\nAn example sentenc", 1),
+            ("i", " \nAn example sente", 2),
+            ("l", " i\nAn example sent", 3),
+            ("l", " il\nAn example sen", 4),
+        ] {
+            f.sent(insert(letter));
+            assert!(!f.surrounding_text(text.into(), cursor, cursor), "{letter}");
+        }
+        assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
+        // The left edge too, with a correction sent before the last report.
+        let mut f = Focus::default();
+        f.surrounding_text("keep il later on".into(), 7, 7);
+        f.sent(insert("l"));
+        assert!(!f.surrounding_text("eep il later".into(), 7, 7));
+        f.sent(Edit::Replace { delete: "ill".into(), text: "I'll ".into() });
+        assert!(!f.surrounding_text("ep ill later".into(), 8, 8));
+        f.sent(insert("a"));
+        assert!(!f.surrounding_text(" I'll  late".into(), 7, 7));
+        assert_eq!(f.expected_before().as_deref(), Some(" I'll a"));
+    }
+
+    #[test]
+    fn a_text_we_did_not_expect_still_shows_where_the_cursor_is() {
+        // Enter starts a new line, and the field reports from there on. The
+        // word after it must not lose its first letters.
+        let mut f = Focus::default();
+        f.surrounding_text("stil\nlater".into(), 4, 4);
+        f.sent(insert("l"));
+        assert!(!f.surrounding_text("stil\nlater".into(), 5, 5));
+        f.sent_key();
+        f.sent(insert("i"));
+        assert!(!f.surrounding_text("\nlater".into(), 1, 1));
+        for (letter, text, cursor) in [("l", "i\nlater", 2), ("l", "il\nlater", 3)] {
+            f.sent(insert(letter));
+            assert!(!f.surrounding_text(text.into(), cursor, cursor));
+        }
+        assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
+        // On an empty line, Firefox 162 first reports the line above, up to the
+        // cursor, and then this one and the next.
+        let mut f = Focus::default();
+        f.surrounding_text("An example. \n".into(), 13, 13);
+        for (letter, text, cursor) in [("i", "\nlater", 1), ("l", "i\nlater", 2), ("l", "il\nlater", 3)] {
+            f.sent(insert(letter));
+            assert!(!f.surrounding_text(text.into(), cursor, cursor), "{letter}");
+        }
+        assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
+        // The page changed the text. One odd report can be Firefox's, but two
+        // can't, and then typing goes on from there.
+        let mut f = Focus::default();
+        f.surrounding_text("teh later".into(), 4, 4);
+        for (letter, text, cursor, elsewhere) in [
+            ("a", "teh later", 5, false),
+            ("b", "the new alater", 10, false),
+            ("c", "the new ablater", 11, true),
+            ("d", "the new abclater", 12, false),
+            ("e", "the new abcdlater", 13, false),
+        ] {
+            f.sent(insert(letter));
+            assert_eq!(f.surrounding_text(text.into(), cursor, cursor), elsewhere, "{letter}");
+            assert!(!f.surrounding_text(text.into(), cursor, cursor), "{letter} again");
         }
     }
 

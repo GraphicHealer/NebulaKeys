@@ -695,6 +695,30 @@ def run_checks(binary, data):
         t.click(0)
         check("Late reports: correction after a Backspace", t.events, corrected)
 
+    # Firefox 162, as recorded: the text from before the last letter, and the
+    # cursor from after it. At the end of a text that only looks late, but with
+    # text behind the cursor it looks like a click one letter further on. A
+    # real click brings the text up to date.
+    for right in (" cd ef", "\n", "é cd", "\n" + "An example sentence. " * 300):
+        for clicked in (False, True):
+            with app() as t:
+                left = "ab "
+                t.focus((left + right)[:3900], 3)
+                for key, new in [*zip("hel", "hel"), (0, "lo "), *zip("kno", "kno")]:
+                    old = left + right
+                    t.click(key)
+                    left += new
+                    t.report(old[:3900], len(old[: len(left)].encode()))
+                if clicked:
+                    t.report((left + right)[:3900], 5)
+                t.events.clear()
+                t.click(0)
+                check(
+                    f"Cursor ahead of the text, before {right[:8]!r}" + (", then a click" if clicked else ""),
+                    t.events,
+                    [] if clicked else [("text", "w ")],
+                )
+
     # LibreOffice Writer leaves out the spaces at the end of a paragraph. The
     # word typed after them must not lose its first letter ("bk" is Backspace).
     for keys in [["k", "n", "o"], ["w", "bk", "k", "n", "o"]]:
