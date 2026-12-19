@@ -695,6 +695,23 @@ def run_checks(binary, data):
         t.click(0)
         check("Late reports: correction after a Backspace", t.events, corrected)
 
+    # LibreOffice Writer leaves out the spaces at the end of a paragraph. The
+    # word typed after them must not lose its first letter ("bk" is Backspace).
+    for keys in [["k", "n", "o"], ["w", "bk", "k", "n", "o"]]:
+        with app() as t:
+            t.focus()
+            t.type("hel")
+            t.click(0)
+            t.report("hello")
+            text = "hello "
+            for key in keys:
+                t.click(key)
+                text = text[:-1] if key == "bk" else text + key
+                t.report(text.rstrip(" "))
+            t.events.clear()
+            t.click(0)
+            check("Spaces left out of the reports, then " + " ".join(keys), t.events, [("text", "w ")])
+
     # A client can trim the start of the surrounding text it sends.
     # The two cursor positions both end in "ill" in the new window.
     for backspace in [False, True]:

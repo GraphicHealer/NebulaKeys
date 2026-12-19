@@ -159,9 +159,23 @@ impl Focus {
         // A client can recenter its window around the new cursor. An
         // insertion leaves the right side unchanged up to the shorter
         // edge. Compare the left side after each possible batch as well.
+        let predictable = self.predictable_insert();
         let window = text.split_at_checked(cursor).filter(|(left, right)| {
-            !left.is_empty() && (after.starts_with(right) || right.starts_with(after)) && self.predictable_insert()
+            predictable
+                && !left.is_empty()
+                && right.is_empty() == after.is_empty()
+                && (after.starts_with(right) || right.starts_with(after))
         });
+        // LibreOffice Writer leaves out the spaces at the end of a paragraph:
+        // "hello " is reported as "hello", and an "i" after it as "hello i".
+        // `typed` is what we added, without the spaces around it. A Backspace
+        // with nothing left in it deleted a space we can't see.
+        let shown = text
+            .strip_prefix(previous)
+            .filter(|_| predictable && after.is_empty() && cursor == text.len())
+            .map(|shown| shown.trim_matches(' '))
+            .filter(|shown| !shown.is_empty());
+        let mut typed = String::new();
         let mut shifted = None;
         for (i, edit) in self.unanswered.iter_mut().enumerate() {
             match edit {
@@ -170,8 +184,12 @@ impl Focus {
                     // A hypothesis only. If the editor deleted a whole
                     // grapheme or did something else, fall back as before.
                     before.pop()?;
+                    typed.pop();
                 }
-                Edit::Insert(inserted) => before += inserted,
+                Edit::Insert(inserted) => {
+                    before += inserted;
+                    typed += inserted;
+                }
                 Edit::Replace { delete, text: inserted } => {
                     before.truncate(before.strip_suffix(delete.as_str())?.len());
                     if reported == Some(before.as_str()) {
@@ -185,11 +203,8 @@ impl Focus {
             if reported == Some(before.as_str()) {
                 return Some((i + 1, before.len()));
             }
-            if shifted.is_none()
-                && let Some((left, _)) = window
-                && !before.is_empty()
-                && (left.ends_with(&before) || before.ends_with(left))
-            {
+            let recentered = window.is_some_and(|(left, _)| !before.is_empty() && (left.ends_with(&before) || before.ends_with(left)));
+            if shifted.is_none() && (recentered || shown == Some(typed.trim_matches(' '))) {
                 // Still prefer an exact match if a later edit explains it.
                 shifted = Some((i + 1, cursor));
             }
@@ -223,6 +238,8 @@ impl Focus {
             && self.cursor == self.anchor
             && matches!(self.unanswered.back(), Some(Edit::Insert(_)))
             && self.unanswered.iter().all(|edit| matches!(edit, Edit::Insert(_) | Edit::Backspace))
+            // A Backspace can reach back past the start of the report.
+            && self.with_unanswered().is_some()
     }
 
     /// Returns whether the text or cursor changed without our doing.
@@ -839,6 +856,57 @@ mod tests {
             assert!(!f.surrounding_text("still ill later on".into(), 9, 9));
             assert!(f.unanswered.is_empty());
             assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
+        }
+    }
+
+    #[test]
+    fn spaces_left_out_at_the_end_are_not_a_move() {
+        // LibreOffice Writer reports "hello " as "hello".
+        let bk = || Edit::Backspace;
+        for (edits, report) in [
+            (vec![insert("k")], "hello k"),
+            (vec![insert(" "), insert("k")], "hello  k"),
+            (vec![bk(), insert("s")], "hellos"),
+            (vec![insert("k"), bk(), insert("n")], "hello n"),
+            (vec![insert("there ")], "hello there"),
+        ] {
+            let mut f = Focus::default();
+            f.surrounding_text("hello".into(), 5, 5);
+            for edit in edits {
+                f.sent(edit);
+            }
+            let end = report.len() as u32;
+            assert!(!f.surrounding_text(report.into(), end, end), "{report}");
+            assert!(f.unanswered.is_empty());
+        }
+        // Not if the cursor isn't behind what we typed, or the text differs.
+        for (report, cursor) in [("hello k", 5), ("hello ok", 8), ("hello k", 6), ("help k", 6)] {
+            let mut f = Focus::default();
+            f.surrounding_text("hello".into(), 5, 5);
+            f.sent(insert("k"));
+            assert!(f.surrounding_text(report.into(), cursor, cursor), "{report} at {cursor}");
+        }
+    }
+
+    #[test]
+    fn a_backspace_past_the_start_of_the_report_is_not_a_move() {
+        let mut f = Focus::default();
+        f.surrounding_text("later".into(), 0, 0);
+        f.sent(Edit::Backspace);
+        f.sent(insert("l"));
+        // The line joined the one above.
+        assert!(!f.surrounding_text("firstllater".into(), 6, 6));
+    }
+
+    #[test]
+    fn a_word_at_the_end_of_another_line_is_not_the_one_typed() {
+        // Kate reports only the cursor's line.
+        for (old, pos, new) in [("a still il", 10, "ill will"), ("a still il later", 10, "ill")] {
+            let mut f = Focus::default();
+            f.surrounding_text(old.into(), pos, pos);
+            f.sent(insert("l"));
+            assert!(f.surrounding_text(new.into(), 3, 3), "{new}");
+            assert_eq!(f.replace_plan("ill"), Replace::Cancel);
         }
     }
 
