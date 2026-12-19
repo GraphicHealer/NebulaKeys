@@ -681,6 +681,68 @@ def run_checks(binary, data):
         t.click(0)
         check("Late reports: correction after a Backspace", t.events, corrected)
 
+    # A client can trim the start of the surrounding text it sends.
+    # The two cursor positions both end in "ill" in the new window.
+    for backspace in [False, True]:
+        for pos in [5, 9]:
+            with app() as t:
+                t.focus("prefix still ")
+                t.type("ilx" if backspace else "il", pre="prefix still ")
+                if backspace:
+                    t.click("bk")
+                t.click("l")
+                t.report("still ill", pos)
+                t.events.clear()
+                t.click(0)
+                how = "Backspace and L" if backspace else "L"
+                check(f"Clipped report: {how}, cursor {pos}", t.events, [] if pos == 5 else corrected)
+
+    # A client can also remove or add text on the other side.
+    for tail in ["", " later on"]:
+        for pos in [5, 9]:
+            with app() as t:
+                t.focus("still  later", 6)
+                t.click("i")
+                t.report("still i later", 7)
+                t.click("l")
+                t.report("still il later", 8)
+                t.click("l")
+                t.report("still ill" + tail, pos)
+                t.events.clear()
+                t.click(0)
+                change = "expanded" if tail else "clipped"
+                check(f"Right edge {change}, cursor {pos}", t.events, [] if pos == 5 else corrected)
+
+    # Some clients retain the input-method object across resets. Signal a
+    # change to a different field purpose on that same object (dummy data).
+    for key in ("bk", "x", "enter", "shift", "tab"):
+        with app() as t:
+            t.focus("test")
+            hold(t, key)
+            t.events.clear()
+            t.send(t.ctx, 1)  # reset
+            t.send(t.ctx, 2, 0, 8)  # content type
+            t.report("")
+            t.run(0.6)
+            release(t)
+            if key == "tab":
+                check("Tab still repeats across a reset", ("key", 15, 1) in t.events, True)
+            elif key == "shift":
+                t.click("a")
+                check("Reset cancels a pending Shift hold", t.events, [("text", "a")])
+            else:
+                check(f"Reset and new field purpose while holding {key}", t.events, [])
+
+    # A cursor report in the same field must not break Backspace repeat.
+    with app() as t:
+        t.focus("test")
+        hold(t, "bk")
+        t.events.clear()
+        t.report("tes")
+        t.run(0.6)
+        release(t)
+        check("Same field after a deletion", ("key", 14, 1) in t.events, True)
+
     # A smaller screen pushes the keyboard up by 50 pixels, one row of keys.
     # The mouse rests, so no new position comes, but "s" is under it now.
     place = "x = 400\ny = 400\nwidth = 800\nheight = 300\n"
@@ -695,7 +757,46 @@ def run_checks(binary, data):
         t.press_again()
         check("Keyboard moves under a resting mouse", (moved_to, t.events), ((350, 0, 0, 400), [("text", "s")]))
 
-    version = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=10)
+    # A drag can also change which key lies under a stationary mouse.
+    # Exercise both sources of absolute motion, with and without a fresh
+    # pointer position before the click.
+    for finger in [True, False]:
+        for motion in [False, True]:
+            with app(config=place, screen=(1280, 800)) as t:
+                t.focus()
+                t.click("w")
+                t.report("w")
+                t.events.clear()
+                x, y = t.pos("w")
+                if finger:
+                    # Grab the top border at (2, 2) and drag it up a row.
+                    t.send("wl_touch", 0, 51, 53, t.ids["wl_surface"], 2, 512, 512)
+                    t.send("wl_touch", 3)
+                    t.send("wl_touch", 2, 60, 2, 512, 512 - 50 * 256)
+                    t.send("wl_touch", 3)
+                    t.send("wl_touch", 1, 52, 70, 2)
+                    t.send("wl_touch", 3)
+                    y += 50 * 256
+                    source, top, letter = "Finger", 350, "s"
+                else:
+                    # The middle button drags W down with the pointer.
+                    t.send("wl_pointer", 3, 31, 31, 274, 1)
+                    t.send("wl_pointer", 5)
+                    t.point(x, y + 50 * 256)
+                    t.send("wl_pointer", 3, 32, 36, 274, 0)
+                    t.send("wl_pointer", 5)
+                    source, top, letter = "Middle button", 450, "w"
+                t.run(0.2)
+                if motion:
+                    t.point(x + 256, y)
+                t.press_again()
+                check(
+                    f"{source} drag, new mouse position {motion}",
+                    (t.margin, t.events),
+                    ((top, 0, 0, 400), [("text", letter)]),
+                )
+
+    version = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=10, check=False)
     check("--version", (version.returncode, version.stdout[:10]), (0, "pointkeys "))
 
     print(f"\n{total - len(failures)} passed, {len(failures)} failed")

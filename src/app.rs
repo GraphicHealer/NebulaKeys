@@ -335,8 +335,17 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
         match app.sink.context_event(ctx, event) {
             // A suffix completion ("hel" + "lo ") is sent as plain text.
             // Drop it, along with any pending accent, when its prefix is gone.
-            Notice::WordReset | Notice::MovedElsewhere => app.reset_field(),
+            Notice::WordReset => {
+                // A client can switch fields without replacing the context.
+                // Ordinary cursor and surrounding-text reports are separate.
+                app.stop_repeat_of_old_field();
+                app.reset_field();
+            }
+            Notice::MovedElsewhere => app.reset_field(),
             Notice::Sensitive(sensitive) => {
+                if sensitive != app.typing.sensitive {
+                    app.stop_repeat_of_old_field();
+                }
                 app.typing.sensitive = sensitive;
                 if sensitive {
                     // A password field: drop the word, which clears the strip now.
@@ -1229,12 +1238,8 @@ impl App {
         if (w, h, x, y) == (self.config.width, self.config.height, self.config.x, self.config.y) {
             return;
         }
-        // KWin sends no new position when we move under a resting mouse:
-        // correct it, or a click without moving hits the wrong key.
-        self.mouse_pos.0 -= f64::from(x - self.config.x);
-        self.mouse_pos.1 -= f64::from(y - self.config.y);
-        self.hover = None;
-        (self.config.width, self.config.height, self.config.x, self.config.y) = (w, h, x, y);
+        self.record_position(x, y);
+        (self.config.width, self.config.height) = (w, h);
         if let Some(layer) = &self.layer {
             layer.set_size(w, h);
             layer.set_margin(y, 0, 0, x);
@@ -1729,6 +1734,16 @@ impl App {
         }
     }
 
+    // Moving the surface changes where a stationary mouse is on it. This
+    // happens both when fitting a smaller screen and when dragging, e.g.
+    // with a finger. The next button event brings no coordinates.
+    fn record_position(&mut self, x: i32, y: i32) {
+        self.mouse_pos.0 -= f64::from(x) - f64::from(self.config.x);
+        self.mouse_pos.1 -= f64::from(y) - f64::from(self.config.y);
+        self.hover = None;
+        (self.config.x, self.config.y) = (x, y);
+    }
+
     /// Moves the panel (clamped to the output); returns whether it moved.
     fn set_position(&mut self, mut x: i32, mut y: i32) -> bool {
         if let Some((ow, oh)) = self.output_size() {
@@ -1738,7 +1753,7 @@ impl App {
         if (x, y) == (self.config.x, self.config.y) {
             return false;
         }
-        (self.config.x, self.config.y) = (x, y);
+        self.record_position(x, y);
         if let Some(layer) = &self.layer {
             layer.set_margin(y, 0, 0, x);
             layer.commit();

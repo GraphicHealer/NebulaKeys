@@ -196,6 +196,24 @@ export FAKE_REJECT_IM=pointkeys.desktop
 install_sh
 check "None, chosen by the user, stays None" '[ -z "$(im)" ] && [ "$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled)" = false ]'
 
+echo "A failed setup restores each setting independently"
+setup good
+printf '[Wayland]\nInputMethod=/usr/share/applications/default.desktop\nVirtualKeyboardEnabled=true\n' > "$work/system/kwinrc"
+kwriteconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled false
+export FAKE_REJECT_IM=pointkeys.desktop
+install_sh; status=$?
+check "mixed settings: the installer reported failure" '[ "$status" != 0 ]'
+check "the default launcher is still inherited" '[ "$(im)" = /usr/share/applications/default.desktop ] && [ -z "$(user_im)" ]'
+check "the user still has the keyboard disabled" 'grep -qx "VirtualKeyboardEnabled=false" "$kwinrc"'
+check "the settings were successfully restored" '! grep -q "restore the previous settings" "$work/out"'
+
+setup good
+export FAKE_REJECT_IM=pointkeys.desktop
+install_sh
+printf '[Wayland]\nInputMethod=/usr/share/applications/new.desktop\nVirtualKeyboardEnabled=true\n' > "$work/system/kwinrc"
+check "a later distro default still takes effect" '[ "$(im)" = /usr/share/applications/new.desktop ]'
+check "a later enable setting still takes effect" '[ "$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled)" = true ]'
+
 echo "PointKeys' own desktop file, edited: still ours"
 for exec in "env QT_SCALE_FACTOR=1 BIN --show" '"BIN" --show' "BIN"; do
     setup good
@@ -362,6 +380,19 @@ install_sh
 unset XDG_DATA_HOME
 install_sh --uninstall
 check "uninstall frees that slot too" '[ -z "$(im)" ] && [ ! -e "$outside/applications/pointkeys.desktop" ]'
+
+echo "Aliases for the default data directory"
+setup good
+export XDG_DATA_HOME="$HOME/.local/share/"
+install_sh; status=$?
+check "trailing slash: the selected launcher survives cleanup" '[ "$status" = 0 ] && [ -f "$(im)" ] && [ "$(im)" -ef "$desktop" ]'
+ln -s "$HOME/.local/share" "$HOME/data"
+export XDG_DATA_HOME="$HOME/data"
+install_sh; status=$?
+check "symlinked upgrade: old and new paths still open the launcher" '[ "$status" = 0 ] && [ -f "$(im)" ] && [ "$(im)" -ef "$desktop" ]'
+unset XDG_DATA_HOME
+install_sh; status=$?
+check "switching back to the default keeps the new launcher" '[ "$status" = 0 ] && [ "$(im)" = "$desktop" ] && [ -f "$desktop" ]'
 
 echo "Empty or relative XDG_DATA_HOME: the default, as PointKeys reads it"
 for value in "" "data"; do

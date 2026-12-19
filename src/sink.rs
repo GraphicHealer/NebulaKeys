@@ -150,8 +150,9 @@ impl Focus {
         }
         let previous = self.text.as_deref()?;
         let mut before = previous.get(..self.cursor)?.to_owned();
-        let reported = text.strip_suffix(previous.get(self.cursor..)?)?;
-        if reported == before && self.keys == 0 && !matches!(self.unanswered.front(), Some(Edit::Keys)) {
+        let after = previous.get(self.cursor..)?;
+        let reported = text.strip_suffix(after);
+        if reported == Some(before.as_str()) && self.keys == 0 && !matches!(self.unanswered.front(), Some(Edit::Keys)) {
             // Same text with a different cursor (repeats were filtered out).
             return Some((0, self.cursor));
         }
@@ -166,7 +167,7 @@ impl Focus {
                 Edit::Insert(inserted) => before += inserted,
                 Edit::Replace { delete, text: inserted } => {
                     before.truncate(before.strip_suffix(delete.as_str())?.len());
-                    if reported == before {
+                    if reported == Some(before.as_str()) {
                         // Only the deletion has landed. Keep the insertion pending.
                         *edit = Edit::Insert(std::mem::take(inserted));
                         return Some((i, before.len()));
@@ -174,9 +175,28 @@ impl Focus {
                     before += inserted;
                 }
             }
-            if reported == before {
+            if reported == Some(before.as_str()) {
                 return Some((i + 1, before.len()));
             }
+        }
+        // A surrounding-text window can shrink or grow at one edge. If
+        // the other edge and the entire overlap match, the cursor belongs
+        // at the end of the replayed insertion. Looking only at the letter
+        // before the reported cursor can match an earlier word instead.
+        // Require some context beyond the insertion, and keep the existing
+        // fallback for replacements that may still arrive in steps.
+        let Edit::Insert(last) = self.unanswered.back()? else { return None };
+        if let Some(left) = reported
+            && left.len().min(before.len()) > last.len()
+            && (before.ends_with(left) || left.ends_with(&before))
+        {
+            return Some((self.unanswered.len(), left.len()));
+        }
+        if let Some(right) = text.strip_prefix(&before)
+            && before.len() > last.len()
+            && (after.starts_with(right) || right.starts_with(after))
+        {
+            return Some((self.unanswered.len(), before.len()));
         }
         None
     }
@@ -721,6 +741,47 @@ mod tests {
         // Both positions end in "ill", but the user clicked after "still".
         assert!(f.surrounding_text("still ill".into(), 5, 5));
         assert_eq!(f.replace_plan("ill"), Replace::Cancel);
+    }
+
+    #[test]
+    fn a_changing_left_edge_does_not_disguise_a_move_to_another_word() {
+        for (old, new, earlier, end) in
+            [("prefix still il", "still ill", 5, 9), ("still il", "prefix still ill", 12, 16), ("é still il!", "still ill!", 5, 9)]
+        {
+            for pos in [earlier, end] {
+                let mut f = Focus::default();
+                let start = old.trim_end_matches('!').len() as u32;
+                f.surrounding_text(old.into(), start, start);
+                f.sent(insert("l"));
+                assert_eq!(f.surrounding_text(new.into(), pos, pos), pos != end);
+                assert_eq!(f.replace_plan("ill"), if pos == end { Replace::InputMethod } else { Replace::Cancel });
+            }
+        }
+    }
+
+    #[test]
+    fn changing_the_right_edge_still_checks_the_cursor() {
+        for new in ["still ill", "still ill later on"] {
+            for pos in [5, 9] {
+                let mut f = Focus::default();
+                f.surrounding_text("still il later".into(), 8, 8);
+                f.sent(insert("l"));
+                assert_eq!(f.surrounding_text(new.into(), pos, pos), pos != 9);
+                assert!(f.unanswered.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_clipped_report_can_acknowledge_a_backspace_and_letter_together() {
+        for pos in [5, 9] {
+            let mut f = Focus::default();
+            f.surrounding_text("prefix still ilx".into(), 16, 16);
+            f.sent(Edit::Backspace);
+            f.sent(insert("l"));
+            assert_eq!(f.surrounding_text("still ill".into(), pos, pos), pos != 9);
+            assert_eq!(f.replace_plan("ill"), if pos == 9 { Replace::InputMethod } else { Replace::Cancel });
+        }
     }
 
     #[test]

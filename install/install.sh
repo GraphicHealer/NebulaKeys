@@ -162,15 +162,29 @@ take_slot() {
     return 1
 }
 
-# Put KWin's settings back as they were before take_slot. A distribution's
-# default must not come back as the user's own choice, or the next install
-# would leave it alone.
+# A missing entry and a user who explicitly chose "None" can both read
+# as empty. Keep the distinction for each key, even with no distro default.
+user_setting() {
+    XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file kwinrc --group Wayland --key "$1" --default @inherited@
+}
+
+# Notify KWin of the old values, then remove only the entries that had
+# been inherited. As in release_slot, --delete would mask the defaults.
 restore_slot() {
-    if [[ "$current_im" == "$user_im" ]]; then
-        set_slot "$current_im" "$old_enabled" || true
-    else
-        release_slot || true
+    local file="$config_dir/kwinrc" im enabled
+    kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$current_im" || true
+    kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled "$old_enabled" || true
+    if [[ -f "$file" ]]; then
+        if [[ "$old_user_im" == @inherited@ ]]; then
+            sed -i '/^\[Wayland\]/,/^\[/{/^InputMethod[=[]/d;}' "$file" || return 1
+        fi
+        if [[ "$old_user_enabled" == @inherited@ ]]; then
+            sed -i '/^\[Wayland\]/,/^\[/{/^VirtualKeyboardEnabled[=[]/d;}' "$file" || return 1
+        fi
     fi
+    im="$(user_setting InputMethod)" || return 1
+    enabled="$(user_setting VirtualKeyboardEnabled)" || return 1
+    [[ "$im" == "$old_user_im" && "$enabled" == "$old_user_enabled" ]] || return 1
     slot_matches "$current_im" "$old_enabled"
 }
 
@@ -284,6 +298,8 @@ fi
 
 if $use_slot; then
     old_enabled="$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled --default false)"
+    old_user_im="$(user_setting InputMethod)"
+    old_user_enabled="$(user_setting VirtualKeyboardEnabled)"
     if take_slot; then
         echo "Installed. PointKeys is running and selected as KWin's virtual keyboard."
     elif [[ $? == 1 ]]; then
@@ -320,7 +336,9 @@ fi
 
 # A desktop file from an earlier install somewhere else: this one replaces it.
 for other in "$earlier_desktop" "$current_im"; do
-    if [[ "$other" != "$desktop" ]] && ours "$other"; then
+    # Different spellings (a trailing slash in XDG_DATA_HOME or a
+    # symlinked directory) can name the file we just installed.
+    if [[ "$other" != "$desktop" && ! "$other" -ef "$desktop" ]] && ours "$other"; then
         rm -f "$other"
     fi
 done
