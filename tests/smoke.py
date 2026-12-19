@@ -719,6 +719,68 @@ def run_checks(binary, data):
                     [] if clicked else [("text", "w ")],
                 )
 
+    # A report from a different line can be temporary. During that gap,
+    # the old slots must not type at the new position or delete there.
+    def delayed(t, keys):
+        left, right = "ab ", " next"
+        t.focus(left + right, len(left))
+        for key in keys:
+            t.click(key)
+            t.report(left + right, len(left) + 1)
+            left += key
+        return left, right
+
+    for prefix, result in (("il", corrected), ("he", [("text", "lo ")])):
+        for mode in ("different line", "repeat", "caught up", "normal"):
+            with app() as t:
+                left, right = delayed(t, prefix)
+                t.click("l")
+                if mode != "normal":
+                    t.report("Please send today", 11)
+                    if mode == "repeat":
+                        t.report("Please send today", 11)
+                confirmed = mode in ("caught up", "normal")
+                if confirmed:
+                    t.report(left + "l" + right, len(left) + 1)
+                t.events.clear()
+                t.click(0)
+                check(f"Delayed {prefix}l, {mode}", t.events, result if confirmed else [])
+
+    for key in (0, "."):
+        for confirmed in (False, True):
+            with app() as t:
+                left, right = delayed(t, "hel")
+                t.click(0)
+                t.report("Please send today", 11)
+                if confirmed:
+                    t.report(left + "lo " + right, len(left) + 3)
+                t.events.clear()
+                t.click(key)
+                if key == ".":
+                    expected = ([("delete", -1, 1)] if confirmed else []) + [("text", ".")]
+                else:
+                    expected = [("text", "to ")] if confirmed else []
+                check(f"After hello, key {key}, line confirmed {confirmed}", t.events, expected)
+
+    # Both edges move and each of the first two reports is a character
+    # behind. The last one may combine the last edit with a real click.
+    for moved in (False, True):
+        with app() as t:
+            left = "An example sentence. " * 110 + "still "
+            right = " Another sentence follows." * 100
+            t.focus(left[-2000:] + right[:2000], 2000)
+            for i, letter in enumerate("ill"):
+                t.click(letter)
+                if not moved or i < 2:
+                    t.report((left + "ill"[:i])[-1999:] + right[:2001], 2000)
+            if moved:
+                text = left + "ill" + right
+                pos = len(left) - 1
+                t.report(text[pos - 2000 : pos + 2000], 2000)
+            t.events.clear()
+            t.click(0)
+            check(f"Delayed text in a moving window, clicked {moved}", t.events, [] if moved else corrected)
+
     # LibreOffice Writer leaves out the spaces at the end of a paragraph. The
     # word typed after them must not lose its first letter ("bk" is Backspace).
     for keys in [["k", "n", "o"], ["w", "bk", "k", "n", "o"]]:
@@ -735,6 +797,29 @@ def run_checks(binary, data):
             t.events.clear()
             t.click(0)
             check("Spaces left out of the reports, then " + " ".join(keys), t.events, [("text", "w ")])
+
+    # Encode each side of the advanced UTF-16 cursor separately. The
+    # two halves of an old supplementary character each turn into U+FFFD.
+    for right in ("🙂", "🧑‍💻 next", "𐐀 next"):
+        for word in ("ill", "hel"):
+            for moved in (False, True):
+                with app() as t:
+                    left = "ab "
+                    t.focus(left + right, len(left))
+                    for letter in word:
+                        t.click(letter)
+                        old = (left + right).encode("utf-16-le")
+                        left += letter
+                        n = len(left.encode("utf-16-le"))
+                        pre = old[:n].decode("utf-16-le", "replace")
+                        post = old[n:].decode("utf-16-le", "replace")
+                        t.report(pre + post, len(pre.encode()))
+                    if moved:
+                        t.report(left + right, 2)
+                    t.events.clear()
+                    t.click(0)
+                    expected = corrected if word == "ill" else [("text", "lo ")]
+                    check(f"{word} before {right!r}, click {moved}", t.events, [] if moved else expected)
 
     # A client can trim the start of the surrounding text it sends.
     # The two cursor positions both end in "ill" in the new window.

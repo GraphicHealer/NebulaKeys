@@ -338,6 +338,7 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
         _: &Connection,
         _: &QueueHandle<App>,
     ) {
+        let was_uncertain = app.sink.text_uncertain();
         match app.sink.context_event(ctx, event) {
             // A suffix completion ("hel" + "lo ") is sent as plain text.
             // Drop it, along with any pending accent, when its prefix is gone.
@@ -360,7 +361,10 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
                     app.update_suggestions();
                 }
             }
-            Notice::Reported => app.confirm_learning(true),
+            Notice::Reported => {
+                app.dirty |= was_uncertain != app.sink.text_uncertain();
+                app.confirm_learning(true);
+            }
             Notice::Nothing => {}
         }
     }
@@ -1065,6 +1069,9 @@ impl App {
     /// later report. Held learning is dropped when the field changes or
     /// another word is finished. `reported`: the field just reported its text.
     fn confirm_learning(&mut self, reported: bool) {
+        if self.sink.text_uncertain() {
+            return;
+        }
         if !self.recording() {
             self.unconfirmed.clear();
             return;
@@ -1111,8 +1118,17 @@ impl App {
         self.dirty = true;
     }
 
+    /// Paint and accept the same slots. Keep the ordering while waiting
+    /// for the next report to confirm which line has the cursor.
+    fn visible_suggestion(&self, index: usize) -> Option<&String> {
+        if self.sink.text_uncertain() {
+            return None;
+        }
+        self.suggestions.get(index)?.as_ref()
+    }
+
     fn accept_suggestion(&mut self, index: usize) {
-        let Some(Some(suggestion)) = self.suggestions.get(index).cloned() else { return };
+        let Some(suggestion) = self.visible_suggestion(index).cloned() else { return };
         let out = self.typing.accept(&suggestion);
         self.send(out);
     }
@@ -1460,7 +1476,7 @@ impl App {
                 }
                 Target::Suggestion(i) => {
                     small = true;
-                    (p.suggestion, self.suggestions.get(i).cloned().flatten().unwrap_or_default())
+                    (p.suggestion, self.visible_suggestion(i).cloned().unwrap_or_default())
                 }
                 Target::Esc => {
                     small = true;

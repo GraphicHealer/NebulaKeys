@@ -175,6 +175,7 @@ struct Focus {
 impl Focus {
     fn reset(&mut self) {
         self.seen_reset = true;
+        self.ignored = None;
         // Another field can report the same content type. Require fresh
         // evidence that it reports text before allowing learning there.
         self.shows_text = false;
@@ -385,11 +386,39 @@ impl Focus {
             && self.with_unanswered().is_some()
     }
 
+    /// Firefox 162 converts the two sides of its UTF-16 cursor separately
+    /// (IMContextWrapper::OnRetrieveSurroundingNative). A cursor one unit
+    /// ahead of old text can split a surrogate pair into two U+FFFDs.
+    /// Restore the old scalar only in our comparison copy, and only with
+    /// the whole prefix, suffix and one pending UTF-16 unit accounted for.
+    fn split_scalar(&self, text: &mut String, cursor: usize) -> Option<Answer> {
+        let (left, right) = text.split_at_checked(cursor)?;
+        let left = left.strip_suffix(char::REPLACEMENT_CHARACTER)?;
+        let right = right.strip_prefix(char::REPLACEMENT_CHARACTER)?;
+        let Edit::Insert(last) = self.unanswered.back()? else { return None };
+        if self.keys != 0
+            || self.cursor != self.anchor
+            || utf16_len(last) != 1
+            || !self.unanswered.iter().all(|e| matches!(e, Edit::Insert(_)))
+        {
+            return None;
+        }
+        let after = self.text.as_deref()?.get(self.cursor..)?;
+        let scalar = after.chars().next()?;
+        if scalar.len_utf16() != 2 || after.strip_prefix(scalar)? != right || self.with_unanswered()?.strip_suffix(last.as_str())? != left {
+            return None;
+        }
+        let place = left.len();
+        text.replace_range(place..cursor + char::REPLACEMENT_CHARACTER.len_utf8(), &after[..scalar.len_utf8()]);
+        Some(Answer { answered: self.unanswered.len() - 1, deleted: false, cursor: Some(place) })
+    }
+
     /// Returns whether the text or cursor changed without our doing.
-    fn surrounding_text(&mut self, text: String, cursor: u32, anchor: u32) -> bool {
+    fn surrounding_text(&mut self, mut text: String, cursor: u32, anchor: u32) -> bool {
         if self.repeats(&text, cursor, anchor) {
             return false;
         }
+        let split = if cursor == anchor { self.split_scalar(&mut text, cursor as usize) } else { None };
         let since_report = std::mem::take(&mut self.since_report);
         if self.text.as_ref().is_some_and(|t| *t != text) {
             // The text changed, so a text field has focus again.
@@ -402,7 +431,7 @@ impl Focus {
         let (mut place, mut pending) = (cursor as usize, 0);
         let ours = if !changed {
             false
-        } else if let Some(answer) = self.replay_report(&text, cursor as usize) {
+        } else if let Some(answer) = split.or_else(|| self.replay_report(&text, cursor as usize)) {
             self.answered(answer.answered);
             if answer.deleted
                 && let Some(edit) = self.unanswered.front_mut()
@@ -492,7 +521,9 @@ impl Focus {
     /// field that shows its text: it can stay, and a Backspace there could
     /// land where a click moved the cursor.
     fn replace_plan(&self, delete: &str) -> Replace {
-        if !self.moved {
+        // A report of a different line may be transient. Until it is
+        // explained, the old position cannot authorize a deletion.
+        if !self.moved && self.ignored.is_none() {
             match self.expected_before() {
                 Some(before) if self.anchor == self.cursor && before.ends_with(delete) => return Replace::InputMethod,
                 Some(_) => {}
@@ -560,8 +591,12 @@ impl Focus {
     fn sent(&mut self, edit: Edit) {
         // A field that never answers (Konsole) needs no record.
         if self.unanswered.len() >= 64 {
-            self.unanswered.clear();
-            self.since_report = 0;
+            // Forget the old edits and their boundary together. If an
+            // Enter or shortcut still awaits a report, keep the edits
+            // after it so the next word can still be reconstructed.
+            let discard = if self.keys > 0 && self.before_keys > 0 { self.before_keys } else { self.unanswered.len() };
+            self.answered(discard);
+            self.since_report = self.since_report.min(self.unanswered.len());
         }
         self.unanswered.push_back(edit);
         self.since_report += 1;
@@ -641,6 +676,12 @@ impl Sink {
     /// keyboard slot no field does either.
     pub fn field_learnable(&self) -> bool {
         self.context.is_some() && self.focus.content.is_some() && self.focus.shows_text
+    }
+
+    /// The editor may have reported a different line temporarily. Keep
+    /// the word intact, but wait for a reliable position before using it.
+    pub fn text_uncertain(&self) -> bool {
+        self.focus.ignored.is_some()
     }
 
     /// Whether the focused field shows `words` (a word, or a word and the
@@ -1056,9 +1097,47 @@ mod tests {
         let old = format!("{left}{right}");
         left.push_str(text);
         f.sent(insert(text));
-        let units = left.encode_utf16().count().min(old.encode_utf16().count());
-        let cursor = String::from_utf16(&old.encode_utf16().take(units).collect::<Vec<_>>()).unwrap().len() as u32;
-        f.surrounding_text(old, cursor, cursor)
+        let units: Vec<_> = old.encode_utf16().collect();
+        let (before, after) = units.split_at(left.encode_utf16().count().min(units.len()));
+        let mut reported = String::from_utf16_lossy(before);
+        let cursor = reported.len() as u32;
+        reported.push_str(&String::from_utf16_lossy(after));
+        f.surrounding_text(reported, cursor, cursor)
+    }
+
+    #[test]
+    fn typing_immediately_before_a_supplementary_character() {
+        for right in ["🙂", "🧑‍💻 next", "𐐀 test"] {
+            let mut f = Focus::default();
+            let mut left = String::from("ab ");
+            f.surrounding_text(format!("{left}{right}"), 3, 3);
+            for ch in ["i", "l", "l"] {
+                assert!(!firefox(&mut f, &mut left, right, ch));
+                assert_eq!(f.expected_before().as_deref(), Some(left.as_str()));
+            }
+            assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
+            // A real click has up-to-date text and still cancels.
+            assert!(f.surrounding_text(format!("{left}{right}"), 2, 2));
+            assert_eq!(f.replace_plan("ill"), Replace::Cancel);
+        }
+    }
+
+    #[test]
+    fn two_replacement_characters_alone_do_not_prove_a_split() {
+        for (previous, reported, cursor, anchor, typed) in [
+            ("ab c next", "ab �� next", 6, 6, "i"),
+            ("ab 🙂 next", "ax �� next", 6, 6, "i"),
+            ("ab 🙂 next", "ab �� new", 6, 6, "i"),
+            ("ab 🙂 next", "ab �� next", 6, 3, "i"),
+            ("ab 🙂 next", "ab �� next", 6, 6, "it"),
+            ("ab 🙂 next", "ab �� next", 3, 3, "i"),
+        ] {
+            let mut f = Focus::default();
+            f.surrounding_text(previous.into(), 3, 3);
+            f.sent(insert(typed));
+            assert!(f.surrounding_text(reported.into(), cursor, anchor));
+            assert_eq!(f.replace_plan(typed), Replace::Cancel);
+        }
     }
 
     #[test]
@@ -1363,6 +1442,49 @@ mod tests {
         assert!(!f.surrounding_text("he".into(), 2, 2));
         assert!(!f.surrounding_text("hep".into(), 3, 3));
         assert!(f.surrounding_text("hep".into(), 0, 0));
+    }
+
+    #[test]
+    fn a_key_cannot_drain_the_queue_that_replaced_its_own() {
+        let mut f = Focus::default();
+        f.surrounding_text(String::new(), 0, 0);
+        for _ in 0..60 {
+            f.sent(insert("a"));
+        }
+        f.sent_key(); // Enter
+        for _ in 0..4 {
+            f.sent(insert("b"));
+        }
+        assert_eq!(f.unanswered.len(), 64);
+        f.sent(insert("c"));
+        // The first report answers Enter. All five letters typed after
+        // Enter still belong to the next line.
+        let line = format!("{}\n", "a".repeat(60));
+        assert!(!f.surrounding_text(line.clone(), 61, 61));
+        assert_eq!(f.unanswered.len(), 5);
+        assert_eq!(f.expected_before(), Some(format!("{line}bbbbc")));
+        assert!(!f.surrounding_text(format!("{line}bbbbc"), 66, 66));
+        assert!(f.unanswered.is_empty());
+    }
+
+    #[test]
+    fn an_unexpected_line_cannot_authorize_a_replacement() {
+        let mut f = Focus::default();
+        f.surrounding_text("ab  next".into(), 3, 3);
+        f.sent(insert("i"));
+        f.surrounding_text("ab  next".into(), 4, 4);
+        f.sent(insert("l"));
+        f.surrounding_text("ab i next".into(), 5, 5);
+        f.sent(insert("l"));
+        for _ in 0..2 {
+            assert!(!f.surrounding_text("Please send today".into(), 11, 11));
+            assert_eq!(f.replace_plan("ill"), Replace::Cancel);
+            assert_eq!(f.replace_plan(" "), Replace::InsertOnly);
+        }
+        // A transient report can still be followed by the right line.
+        assert!(!f.surrounding_text("ab ill next".into(), 6, 6));
+        assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
+        assert!(f.ignored.is_none());
     }
 
     #[test]
