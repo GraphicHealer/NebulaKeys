@@ -448,6 +448,18 @@ def release(t, touch=False):
     t.run(0.05)
 
 
+def fingers(t, *steps):
+    """Several fingers: ("down", finger, key or position) or ("up", finger)."""
+    for step in steps:
+        if step[0] == "down":
+            x, y = t.pos(step[2]) if isinstance(step[2], str) else step[2]
+            t.send("wl_touch", 0, 51, 53, t.ids["wl_surface"], step[1], x, y)
+        else:
+            t.send("wl_touch", 1, 52, 70, step[1])
+        t.send("wl_touch", 3)
+        t.run(0.03)
+
+
 def refocus(t):
     t.send("zwp_input_method_v1", 1, t.ctx)
     t.focus("keep")
@@ -742,6 +754,80 @@ def run_checks(binary, data):
         t.run(0.6)
         release(t)
         check("Same field after a deletion", ("key", 14, 1) in t.events, True)
+
+    # Typing with two thumbs: each lands before the other lifts.
+    with app() as t:
+        t.focus()
+        fingers(t, ("down", 1, "w"), ("down", 2, "o"), ("up", 1), ("down", 1, "r"), ("up", 2), ("down", 2, "l"))
+        fingers(t, ("down", 3, "d"), ("up", 1), ("up", 3), ("up", 2))
+        check("Overlapping fingers", t.events, [("text", c) for c in "world"])
+
+    # A finger rests on a modifier while another types: on until it lifts,
+    # whether or not the long press that arms it came first.
+    for wait in (0, 0.8):
+        with app() as t:
+            t.focus()
+            fingers(t, ("down", 1, "shift"))
+            t.run(wait)
+            fingers(t, ("down", 2, "a"), ("up", 2), ("down", 2, "b"), ("up", 2), ("up", 1), ("down", 1, "c"), ("up", 1))
+            check(f"Letters while a finger holds Shift, after {wait} s", t.events, [("text", c) for c in "ABc"])
+
+    with app() as t:
+        t.focus("test")
+        fingers(t, ("down", 1, "ctrl"), ("down", 2, "c"), ("up", 1))
+        t.events.clear()
+        t.run(0.6)
+        fingers(t, ("up", 2))
+        check("Ctrl lifts first: no stream of plain letters", t.events, [])
+
+    # Shift on by itself (a long press) is still on after another finger typed.
+    with app() as t:
+        t.focus()
+        t.click("shift", hold=0.8)
+        t.click("shift", hold=0.8)
+        fingers(t, ("down", 1, "shift"), ("down", 2, "a"), ("up", 2), ("up", 1), ("down", 1, "b"), ("up", 1))
+        check("A locked Shift stays locked", t.events, [("text", "A"), ("text", "B")])
+
+    # A lone tap on a modifier is still a tap on that key.
+    with app() as t:
+        t.focus()
+        fingers(t, ("down", 1, "shift"), ("up", 1), ("down", 1, "a"), ("up", 1))
+        check("A finger taps Shift", t.events, [("key", 42, 1), ("key", 42, 0), ("text", "a")])
+
+    with app() as t:
+        t.focus("test")
+        hold(t, "bk", touch=True)
+        fingers(t, ("down", 3, "x"), ("up", 3))
+        t.events.clear()
+        t.run(0.6)
+        release(t, touch=True)
+        check("Another finger stops a held Backspace", t.events, [])
+
+    # A thumb that slips onto ×, the border or a gap must not hide or move the
+    # keyboard while another one types. The first finger's key goes on.
+    for name, place_at in [("x", "hide"), ("border", (512, 512))]:
+        with app() as t:
+            t.focus()
+            margin = t.margin
+            hold(t, "e", touch=True)
+            fingers(t, ("down", 3, place_at))
+            t.send("wl_touch", 2, 60, 3, 512, 512 + 50 * 256)
+            t.send("wl_touch", 3)
+            t.events.clear()
+            t.run(0.6)
+            release(t, touch=True)
+            fingers(t, ("up", 3), ("down", 1, "a"), ("up", 1))
+            check(f"A second finger on the {name}", (t.margin, t.events[:1], t.events[-1:]), (margin, [("text", "e")], [("text", "a")]))
+
+    # A finger that drags the keyboard has it to itself.
+    with app(config="x = 400\ny = 400\nwidth = 800\nheight = 300\n", screen=(1280, 800)) as t:
+        t.focus()
+        fingers(t, ("down", 1, (512, 512)), ("down", 2, "a"), ("up", 2))
+        t.send("wl_touch", 2, 60, 1, 512, 512 - 50 * 256)
+        t.send("wl_touch", 3)
+        fingers(t, ("up", 1))
+        t.run(0.2)
+        check("A second finger during a drag", (t.margin, t.events), ((350, 0, 0, 400), []))
 
     # A smaller screen pushes the keyboard up by 50 pixels, one row of keys.
     # The mouse rests, so no new position comes, but "s" is under it now.

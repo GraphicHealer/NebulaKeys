@@ -136,6 +136,16 @@ impl Typing {
         self.mods.cycle(code);
     }
 
+    /// A finger rests on a modifier while others type: on until it lifts.
+    pub fn hold_modifier(&mut self, code: u16) {
+        self.mods.lock(code);
+    }
+
+    /// The finger lifted.
+    pub fn release_modifier(&mut self, code: u16) {
+        self.mods.release(code);
+    }
+
     /// End the current word, learning it if `learn` and it's worth learning.
     /// Anything but a space after it (see `finish_word`) means no next words.
     pub fn end_word(&mut self, learn: bool) -> Vec<Output> {

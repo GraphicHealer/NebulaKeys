@@ -141,9 +141,11 @@ pub struct App {
 
     pointer: Option<wl_pointer::WlPointer>,
     touch: Option<wl_touch::WlTouch>,
-    /// The finger on the keyboard, if any. Only one is followed at a time;
-    /// other fingers are ignored until it lifts.
+    /// The finger whose press is being handled, if any. Another one that
+    /// lands on a key takes over (see `TouchHandler::down`).
     finger: Option<i32>,
+    /// Modifiers that are on because a finger rests on them while others type.
+    held_mods: Vec<(i32, u16)>,
     pointer_serial: u32,
     relative_state: RelativePointerState,
     relative_pointer: Option<ZwpRelativePointerV1>,
@@ -491,6 +493,7 @@ pub fn run(mode: Mode) -> bool {
         pointer: None,
         touch: None,
         finger: None,
+        held_mods: Vec::new(),
         pointer_serial: 0,
         relative_state: RelativePointerState::bind(&globals, &qh),
         relative_pointer: None,
@@ -900,6 +903,7 @@ impl App {
         if self.layer.is_none() {
             return;
         }
+        self.touch_cancel();
         self.stop_repeat();
         self.drag = None;
         self.pressed = None;
@@ -1653,8 +1657,46 @@ impl App {
         self.dirty = true;
     }
 
+    /// Another finger landed on a key: typing with two thumbs, the next one
+    /// often lands before the last one lifts. End the last press as if it had
+    /// lifted. But a modifier stays on until its finger really lifts, as on
+    /// other keyboards.
+    fn next_finger(&mut self) {
+        if let (Some(finger), Some(Target::Key(r, i))) = (self.finger, self.pressed)
+            && let Key { code, kind: Kind::Modifier(_), .. } = self.rows[r][i]
+        {
+            let mods = self.typing.mods();
+            // Only if this press is what turns it on. One that was on before,
+            // or that the long press has just locked or turned off, stays so.
+            let turns_on = if self.hold.is_some() { !mods.is_active(code) } else { mods.is_active(code) && !mods.is_locked(code) };
+            self.stop_repeat();
+            if turns_on {
+                self.typing.hold_modifier(code);
+                self.held_mods.push((finger, code));
+            }
+        }
+        self.on_release();
+    }
+
+    /// Turn off the modifiers that `finger` held, or all of them.
+    fn release_held_mods(&mut self, finger: Option<i32>) {
+        for (id, code) in std::mem::take(&mut self.held_mods) {
+            if finger.is_some_and(|finger| finger != id) {
+                self.held_mods.push((id, code));
+                continue;
+            }
+            self.typing.release_modifier(code);
+            self.dirty = true;
+            // A held Ctrl+C must not turn into a stream of plain c's.
+            if let Some((token, _)) = self.repeat.take() {
+                self.loop_handle.remove(token);
+            }
+        }
+    }
+
     /// End a finger's press without the click a release would make.
     fn touch_cancel(&mut self) {
+        self.release_held_mods(None);
         if self.finger.take().is_none() {
             return;
         }
@@ -1820,6 +1862,7 @@ impl OutputHandler for App {
 
 impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
+        self.touch_cancel();
         self.drop_fractional();
         self.layer = None;
         self.panel_output = None;
@@ -1996,8 +2039,16 @@ impl TouchHandler for App {
         position: (f64, f64),
     ) {
         let ours = self.surface().is_some_and(|s| s == surface);
-        if !ours || self.finger.is_some() || self.pressed.is_some() || self.drag.is_some() {
+        if !ours || self.drag.is_some() || (self.finger.is_none() && self.pressed.is_some()) {
             return;
+        }
+        if self.finger.is_some() {
+            // Only on what types: a thumb that slips onto a gap, the grip or ×
+            // must not move or hide the keyboard.
+            if !matches!(self.hit(position), Some(Target::Key(..) | Target::Suggestion(_) | Target::Esc)) {
+                return;
+            }
+            self.next_finger();
         }
         self.finger = Some(id);
         self.above_menu_again();
@@ -2011,6 +2062,7 @@ impl TouchHandler for App {
             self.on_release();
             self.finger = None;
         }
+        self.release_held_mods(Some(id));
     }
 
     fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch, _: u32, id: i32, position: (f64, f64)) {

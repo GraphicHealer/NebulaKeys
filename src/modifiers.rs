@@ -21,6 +21,12 @@ impl Modifiers {
         }
     }
 
+    /// Turn `code` on until it's released.
+    pub fn lock(&mut self, code: u16) {
+        self.release(code);
+        self.locked.push(code);
+    }
+
     /// Turn `code` off, whether one-shot or locked.
     pub fn release(&mut self, code: u16) {
         self.one_shot.retain(|&m| m != code);
