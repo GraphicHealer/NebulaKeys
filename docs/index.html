@@ -288,6 +288,10 @@
     box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
   }
   .key-btn:hover { background: var(--key-hi); }
+  /* Keep the full release command visible on small screens. Visual
+     wrapping leaves the copied shell commands unchanged. */
+  #p-release pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (max-width: 520px) { #p-release pre { padding-inline: 14px; font-size: .86rem; } }
   .code-bar .key-btn { margin-left: auto; }
   :not(pre) > code { background: rgba(0,0,0,.08); padding: .1em .35em; border-radius: 3px; }
   .install :not(pre) > code { background: rgba(0,0,0,.25); }
@@ -486,7 +490,7 @@
         <li>
           <h3>Unpack it and run the installer</h3>
           <p>Open a terminal (Konsole) and run:</p>
-<div class="code"><div class="code-bar"></div><pre><code>cd ~/Downloads &amp;&amp;
+<div class="code"><div class="code-bar"><span>Release install</span></div><pre><code>cd ~/Downloads &amp;&amp;
 tar xzf <span data-tarball>pointkeys-0.5.7-x86_64-linux.tar.gz</span> &amp;&amp;
 cd <span data-folder>pointkeys-0.5.7-x86_64-linux</span> &amp;&amp;
 ./install/install.sh</code></pre></div>
@@ -514,7 +518,7 @@ cd <span data-folder>pointkeys-0.5.7-x86_64-linux</span> &amp;&amp;
         <li>
           <h3>Get the code and install</h3>
           <p>The installer builds the program first.</p>
-<div class="code"><div class="code-bar"></div><pre><code>git clone https://github.com/dlnkd/pointkeys &amp;&amp;
+<div class="code"><div class="code-bar"><span>Source build</span></div><pre><code>git clone https://github.com/dlnkd/pointkeys &amp;&amp;
 cd pointkeys &amp;&amp;
 ./install/install.sh</code></pre></div>
         </li>
@@ -528,7 +532,7 @@ cd pointkeys &amp;&amp;
         <li>
           <h3>Build and install the package</h3>
           <p>The release download works on Arch too. This is for when you'd rather have pacman track the files.</p>
-<div class="code"><div class="code-bar"></div><pre><code>sudo pacman -S --needed git base-devel &amp;&amp;
+<div class="code"><div class="code-bar"><span>Arch package</span></div><pre><code>sudo pacman -S --needed git base-devel &amp;&amp;
 git clone https://github.com/dlnkd/pointkeys &amp;&amp;
 cd pointkeys/packaging/arch &amp;&amp;
 makepkg -si</code></pre></div>
@@ -570,7 +574,7 @@ makepkg -si</code></pre></div>
         <summary>Letters type, but Enter, Backspace and shortcuts don't work</summary>
         <div>
           <p>KWin didn't give PointKeys its fake-input protocol, so it needs <code>/dev/uinput</code> instead. PointKeys shows a notification when this happens. Run this in the folder you installed from:</p>
-<div class="code"><div class="code-bar"></div><pre><code>sudo ./install/install.sh --system</code></pre></div>
+<div class="code"><div class="code-bar"><span>Install input rule</span></div><pre><code>sudo ./install/install.sh --system</code></pre></div>
           <p>The keys work right away, without logging out.</p>
         </div>
       </details>
@@ -618,9 +622,9 @@ makepkg -si</code></pre></div>
         <summary>How do I uninstall it?</summary>
         <div>
           <p>In the folder you installed from, run:</p>
-<div class="code"><div class="code-bar"></div><pre><code>./install/install.sh --uninstall</code></pre></div>
+<div class="code"><div class="code-bar"><span>Uninstall PointKeys</span></div><pre><code>./install/install.sh --uninstall</code></pre></div>
           <p>If you also installed the uinput rule, remove it too:</p>
-<div class="code"><div class="code-bar"></div><pre><code>sudo ./install/install.sh --system --uninstall</code></pre></div>
+<div class="code"><div class="code-bar"><span>Remove input rule</span></div><pre><code>sudo ./install/install.sh --system --uninstall</code></pre></div>
           <p>Your settings and learned words are kept. To remove them too, delete <code>~/.config/pointkeys</code> and <code>~/.local/share/pointkeys</code>.</p>
         </div>
       </details>
@@ -689,7 +693,7 @@ makepkg -si</code></pre></div>
     b.type = 'button';
     b.className = 'key-btn';
     b.textContent = 'Copy';
-    if (name) b.setAttribute('aria-label', `Copy the ${name} command`);
+    if (name) b.setAttribute('aria-label', `Copy command, ${name}`);
     const status = document.createElement('span');
     status.className = 'copy-status';
     status.setAttribute('role', 'status');
@@ -737,12 +741,24 @@ makepkg -si</code></pre></div>
   }
   // Point download links, and the commands that unpack the download, at the
   // newest release's tarball (the HTML has 0.5.7 as a fallback).
+  // A slow response must not switch the installation commands after
+  // someone has already used the download or copied the commands.
+  let releaseChosen = false;
+  const keepRelease = () => { releaseChosen = true; };
+  for (const el of document.querySelectorAll('[data-asset], #p-release .code')) {
+    for (const event of ['pointerdown', 'click', 'contextmenu', 'copy']) {
+      el.addEventListener(event, keepRelease);
+    }
+  }
   fetch('https://api.github.com/repos/dlnkd/pointkeys/releases/latest')
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(rel => {
-      const a = rel.assets.find(x => /x86_64-linux\.tar\.gz$/.test(x.name));
+      if (releaseChosen) return;
+      const current = document.querySelector('[data-tarball]').textContent.match(/\d+\.\d+\.\d+/)?.[0];
+      const v = rel.tag_name.match(/^v?(\d+\.\d+\.\d+)$/)?.[1];
+      if (!v || !current || v.localeCompare(current, 'en', {numeric: true}) <= 0) return;
+      const a = rel.assets.find(x => x.name === 'pointkeys-' + v + '-x86_64-linux.tar.gz');
       if (!a) return;
-      const v = rel.tag_name.replace(/^v/, '');
       for (const el of document.querySelectorAll('[data-asset]')) {
         el.href = a.browser_download_url;
         el.textContent = (el.dataset.label || 'Download PointKeys %v →').replace('%v', v);
