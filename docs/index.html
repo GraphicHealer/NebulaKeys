@@ -7,7 +7,7 @@
 <meta name="description" content="A small, fast on-screen keyboard for KDE Plasma on Wayland. Works with a mouse or a touch screen, has Ctrl, Alt, Super and arrow keys, follows your layout, and suggests words.">
 <meta property="og:title" content="PointKeys">
 <meta property="og:description" content="A small, fast on-screen keyboard for KDE Plasma on Wayland, for mouse and touch.">
-<meta property="og:image" content="https://dlnkd.github.io/pointkeys/screenshot.png">
+<meta property="og:image" content="https://dlnkd.com/pointkeys/screenshot.png">
 <style>
   /* Atkinson Hyperlegible Next and Mono, SIL Open Font License (fonts/OFL.txt). */
   @font-face { font-family: "Atkinson"; src: url(fonts/atkinson-next.woff2) format("woff2"); font-weight: 200 800; font-display: swap; }
@@ -218,6 +218,7 @@
 
   /* ---------- Install ---------- */
   .install { background: var(--blue-deep); color: #fff; }
+  .install :focus-visible { outline-color: #fff; }
   .install h2 { color: #fff; }
   .install .lede { color: #dbe6f7; }
   .tabs { display: flex; flex-wrap: wrap; gap: 6px 30px; margin: 40px 0 34px; border-bottom: 2px solid rgba(255,255,255,.22); }
@@ -226,6 +227,10 @@
     font: 700 1.05rem/1 "Atkinson", system-ui, sans-serif;
     color: #b9cbe9; padding: 14px 0 16px; margin-bottom: -2px;
     border-bottom: 4px solid transparent; min-height: 44px;
+  }
+  @media (max-width: 595px) {
+    .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .tab { font-size: 1rem; line-height: 1.15; padding: 10px 0; text-wrap: balance; }
   }
   .tab:hover { color: #fff; }
   .tab[aria-selected="true"] { color: #fff; border-bottom-color: #fff; }
@@ -259,6 +264,7 @@
   .steps a.go:hover { background: #e9f0fb; }
   /* A command: a bar with its name and Copy button, above code that scrolls on its own. */
   .code { margin: 6px 0 0; }
+  .copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .code + .code { margin-top: 12px; }
   .code-bar {
     display: flex; align-items: center; gap: 12px;
@@ -487,7 +493,7 @@ cd <span data-folder>pointkeys-0.5.4-x86_64-linux</span> &amp;&amp;
         </li>
         <li>
           <h3>Start typing</h3>
-          <p>The keyboard opens right away and starts again when you log in. Show or hide it with the tray icon. If the installer couldn't confirm that PointKeys is running, log out and back in.</p>
+          <p>The keyboard opens right away, and after you log in it comes back the way you left it. Show or hide it with the tray icon. If the installer couldn't confirm that PointKeys is running, log out and back in.</p>
         </li>
       </ol>
       <p class="aside"><b>Updating?</b> Install the new release the same way. Your settings and learned words stay, and <b>About</b> in the tray menu shows the version that is running. If you built the Arch package, rebuild it from the new PKGBUILD.</p>
@@ -681,12 +687,28 @@ makepkg -si</code></pre></div>
     b.className = 'key-btn';
     b.textContent = 'Copy';
     if (name) b.setAttribute('aria-label', `Copy the ${name} command`);
+    const status = document.createElement('span');
+    status.className = 'copy-status';
+    status.setAttribute('role', 'status');
+    let timer;
     b.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(pre.textContent.trim()); b.textContent = 'Copied'; }
-      catch { b.textContent = 'Select and copy'; }
-      setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+      clearTimeout(timer);
+      try {
+        await navigator.clipboard.writeText(pre.textContent.trim());
+        b.textContent = 'Copied';
+        status.textContent = 'Command copied.';
+      } catch {
+        // Clipboard access may be unavailable. Select only the command
+        // so the browser's normal Copy action still works.
+        const sel = window.getSelection();
+        sel?.selectAllChildren(pre);
+        const selected = sel?.toString().trim() === pre.textContent.trim();
+        b.textContent = selected ? 'Copy manually' : 'Select and copy';
+        status.textContent = selected ? 'Command selected, ready to copy.' : 'Select and copy the command manually.';
+      }
+      timer = setTimeout(() => { b.textContent = 'Copy'; status.textContent = ''; }, 2500);
     });
-    bar.appendChild(b);
+    bar.append(b, status);
   }
 
   // The demo plays once, unless the system asks for less motion. The button
