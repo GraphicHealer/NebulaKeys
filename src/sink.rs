@@ -142,6 +142,9 @@ struct Focus {
     /// The same two as they were reported. Firefox can report a cursor that
     /// is ahead of its text (see `replay_report`).
     reported: (u32, u32),
+    /// The text as it was reported, if we put an emoji in it back together
+    /// (see `split_scalar`).
+    cut: Option<String>,
     /// It did so in this field.
     ahead: bool,
     /// A report in this field lacked something we had sent before it.
@@ -156,6 +159,8 @@ struct Focus {
     /// The text and cursor of the last report, if it was ignored because it
     /// made no sense (see `surrounding_text`).
     ignored: Option<(String, u32)>,
+    /// It is the line that the cursor runs into from ours, so that explains it.
+    ran_on: bool,
     /// Keys we sent whose effect can't be known (Enter, an arrow, a
     /// shortcut or a Backspace over a selection), so a change may be the
     /// app reporting one. Some change nothing (Ctrl+C), so none of them
@@ -199,7 +204,7 @@ impl Focus {
         if cursor == anchor && self.ignored.as_ref().is_some_and(|ignored| (ignored.0.as_str(), ignored.1) == (text, cursor)) {
             return true;
         }
-        if self.text.as_deref() != Some(text) {
+        if self.cut.as_deref().or(self.text.as_deref()) != Some(text) {
             return false;
         }
         if self.reported == (cursor, anchor) {
@@ -387,38 +392,109 @@ impl Focus {
     }
 
     /// Firefox 162 converts the two sides of its UTF-16 cursor separately
-    /// (IMContextWrapper::OnRetrieveSurroundingNative). A cursor one unit
-    /// ahead of old text can split a surrogate pair into two U+FFFDs.
-    /// Restore the old scalar only in our comparison copy, and only with
-    /// the whole prefix, suffix and one pending UTF-16 unit accounted for.
-    fn split_scalar(&self, text: &mut String, cursor: usize) -> Option<Answer> {
+    /// (IMContextWrapper::OnRetrieveSurroundingNative). A cursor ahead of old
+    /// text can split a surrogate pair into two U+FFFDs. Return the text with
+    /// the old scalar restored, but only if the last edit puts the cursor
+    /// right there and the text on both sides is what we expect.
+    fn split_scalar(&self, text: &str, cursor: usize) -> Option<(String, Answer)> {
         let (left, right) = text.split_at_checked(cursor)?;
         let left = left.strip_suffix(char::REPLACEMENT_CHARACTER)?;
         let right = right.strip_prefix(char::REPLACEMENT_CHARACTER)?;
         let Edit::Insert(last) = self.unanswered.back()? else { return None };
-        if self.keys != 0
-            || self.cursor != self.anchor
-            || utf16_len(last) != 1
-            || !self.unanswered.iter().all(|e| matches!(e, Edit::Insert(_)))
-        {
+        if self.keys != 0 || self.cursor != self.anchor {
             return None;
         }
         let after = self.text.as_deref()?.get(self.cursor..)?;
-        let scalar = after.chars().next()?;
-        if scalar.len_utf16() != 2 || after.strip_prefix(scalar)? != right || self.with_unanswered()?.strip_suffix(last.as_str())? != left {
+        let (passed, rest) = after.split_at(shift(after, 0, utf16_len(last) - 1)?);
+        let scalar = rest.chars().next()?;
+        let place = left.strip_suffix(passed)?.len();
+        if scalar.len_utf16() != 2
+            || utf16_len(passed) + 1 != utf16_len(last)
+            || !same_after(right, rest.strip_prefix(scalar)?, true)
+            || self.with_unanswered()?.strip_suffix(last.as_str())? != &left[..place]
+        {
             return None;
         }
-        let place = left.len();
-        text.replace_range(place..cursor + char::REPLACEMENT_CHARACTER.len_utf8(), &after[..scalar.len_utf8()]);
-        Some(Answer { answered: self.unanswered.len() - 1, deleted: false, cursor: Some(place) })
+        let answer = Answer { answered: self.unanswered.len() - 1, deleted: false, cursor: Some(place) };
+        Some((format!("{left}{scalar}{right}"), answer))
+    }
+
+    /// How many bytes to delete for `delete`, right before the cursor.
+    ///
+    /// GTK turns them into characters in the text that it got from the app.
+    /// Firefox corrects the old text that it reported after an edit, without
+    /// telling us, but not if the cursor in there was right (as recorded with
+    /// Firefox 162 and GTK 3.24.52). Behind an "é" there, 3 bytes are only 2
+    /// characters, so ask for as many as our characters take up there.
+    fn delete_len(&self, delete: &str) -> usize {
+        self.reported_len(delete).unwrap_or(delete.len())
+    }
+
+    /// The same, if the text has our cursor further on, and `delete.len()`
+    /// would be wrong there.
+    fn reported_len(&self, delete: &str) -> Option<usize> {
+        let text = self.text.as_deref().filter(|_| self.ignored.is_none())?;
+        let cursor = self.reported.0 as usize;
+        let mut passed = text.get(self.cursor..cursor).unwrap_or_default().to_owned();
+        if passed.is_empty() && cursor > self.cursor {
+            // Firefox cut the character there in two, and we put it back
+            // together (see `split_scalar`).
+            let whole = (self.cursor..cursor).rev().find(|&at| text.is_char_boundary(at))?;
+            passed = text[self.cursor..whole].to_owned();
+            passed.push(char::REPLACEMENT_CHARACTER);
+        }
+        let before = self.before_cursor()?;
+        if passed.is_empty() || utf16_len(&passed) != utf16_len(&self.with_unanswered()?) - utf16_len(before) {
+            return None;
+        }
+        let text = before.to_owned() + &passed;
+        let count = delete.chars().count();
+        // It also counts each byte in the middle of the first character.
+        let counted = text.len().checked_sub(delete.len()).map(|from| {
+            let partial = (from..text.len()).take_while(|&at| !text.is_char_boundary(at)).count();
+            partial + text[from + partial..].chars().count()
+        });
+        let start = text.char_indices().rev().nth(count.checked_sub(1)?)?.0;
+        (counted != Some(count)).then_some(text.len() - start)
+    }
+
+    /// Whether the last report was about a line that we can't place.
+    fn uncertain(&self) -> bool {
+        self.ignored.is_some() && !self.ran_on
+    }
+
+    /// Whether `text` is the line that Firefox reports when some of the last
+    /// `sent` edits take the cursor past the end of our line in the old text.
+    /// Only several letters at once do: one gets it to the line break.
+    fn runs_into(&self, text: &str, cursor: usize, sent: usize) -> bool {
+        let Some(after) = self.text.as_deref().and_then(|t| t.get(self.cursor..)) else { return false };
+        let Some(cursor) = text.get(..cursor).map(utf16_len) else { return false };
+        let mut moved = 0;
+        self.unanswered.iter().rev().take(sent).any(|edit| {
+            if let Edit::Insert(inserted) | Edit::Replace { text: inserted, .. } = edit {
+                moved += utf16_len(inserted);
+            }
+            // The line it got to, if that starts in the text we know.
+            let passed = shift(after, 0, moved - 1).and_then(|end| after.get(..end)).unwrap_or_default();
+            let known = passed.rfind('\n').map(|at| after.split_at(at + 1)).is_some_and(|(head, line)| {
+                let at_end = cursor == utf16_len(text) && text == line;
+                same_after(text, line, true) && (cursor == moved - utf16_len(head) || at_end)
+            });
+            // Or we don't know that line yet, but the cursor can't be further
+            // in it than it got behind our line and the line break.
+            known || cursor > 0 && cursor < moved - utf16_len(after)
+        })
     }
 
     /// Returns whether the text or cursor changed without our doing.
-    fn surrounding_text(&mut self, mut text: String, cursor: u32, anchor: u32) -> bool {
+    fn surrounding_text(&mut self, text: String, cursor: u32, anchor: u32) -> bool {
         if self.repeats(&text, cursor, anchor) {
             return false;
         }
-        let split = if cursor == anchor { self.split_scalar(&mut text, cursor as usize) } else { None };
+        let (text, cut, split) = match self.split_scalar(&text, cursor as usize).filter(|_| cursor == anchor) {
+            Some((whole, answer)) => (whole, Some(text), Some(answer)),
+            None => (text, None, None),
+        };
         let since_report = std::mem::take(&mut self.since_report);
         if self.text.as_ref().is_some_and(|t| *t != text) {
             // The text changed, so a text field has focus again.
@@ -429,6 +505,7 @@ impl Focus {
         let changed = self.text.is_some();
         // Our cursor in this text, and the last edits that it doesn't show yet.
         let (mut place, mut pending) = (cursor as usize, 0);
+        let ran_on = self.runs_into(&text, cursor as usize, since_report);
         let ours = if !changed {
             false
         } else if let Some(answer) = split.or_else(|| self.replay_report(&text, cursor as usize)) {
@@ -448,11 +525,12 @@ impl Focus {
             self.late |= answer.cursor.is_some() && !self.unanswered.is_empty();
             self.ignored = None;
             answer.cursor.is_some()
-        } else if self.ahead && since_report > 0 && self.keys == 0 && cursor == anchor && self.ignored.is_none() {
+        } else if self.ahead && since_report > 0 && self.keys == 0 && cursor == anchor && (self.ignored.is_none() || ran_on) {
             // Several letters at once can take the cursor past the end of the
             // line in the old text. Firefox then reports the next line. It
             // reports ours again with the next letter. A click isn't an
             // answer to something we sent.
+            self.ran_on = ran_on;
             self.ignored = Some((text, cursor));
             return false;
         } else {
@@ -473,6 +551,7 @@ impl Focus {
         self.reported = (cursor, anchor);
         (self.cursor, self.anchor) = if cursor == anchor { (place, place) } else { (cursor as usize, anchor as usize) };
         self.text = Some(text);
+        self.cut = cut;
         elsewhere
     }
 
@@ -523,7 +602,7 @@ impl Focus {
     fn replace_plan(&self, delete: &str) -> Replace {
         // A report of a different line may be transient. Until it is
         // explained, the old position cannot authorize a deletion.
-        if !self.moved && self.ignored.is_none() {
+        if !self.moved && !self.uncertain() {
             match self.expected_before() {
                 Some(before) if self.anchor == self.cursor && before.ends_with(delete) => return Replace::InputMethod,
                 Some(_) => {}
@@ -575,7 +654,7 @@ impl Focus {
 
     /// The app has reported the first `count` edits we sent.
     fn answered(&mut self, count: usize) {
-        self.unanswered.drain(..count);
+        self.unanswered.drain(..count.min(self.unanswered.len()));
         self.before_keys = self.before_keys.saturating_sub(count);
     }
 
@@ -681,7 +760,7 @@ impl Sink {
     /// The editor may have reported a different line temporarily. Keep
     /// the word intact, but wait for a reliable position before using it.
     pub fn text_uncertain(&self) -> bool {
-        self.focus.ignored.is_some()
+        self.focus.uncertain()
     }
 
     /// Whether the focused field shows `words` (a word, or a word and the
@@ -762,7 +841,8 @@ impl Sink {
             }
             Output::Replace { delete, text } => match (self.target(), plan) {
                 (Some((context, serial)), Some(Replace::InputMethod)) => {
-                    context.delete_surrounding_text(-(delete.len() as i32), delete.len() as u32);
+                    let len = self.focus.delete_len(&delete);
+                    context.delete_surrounding_text(-(len as i32), len as u32);
                     context.commit_string(serial, text.clone());
                     self.focus.sent(Edit::Replace { delete, text });
                 }
@@ -823,7 +903,7 @@ impl Sink {
 
 #[cfg(test)]
 mod tests {
-    use super::{Edit, Focus, Replace, field_shows, last_word_start};
+    use super::{Edit, Focus, Replace, field_shows, last_word_start, utf16_len};
 
     fn insert(text: &str) -> Edit {
         Edit::Insert(text.into())
@@ -1103,6 +1183,121 @@ mod tests {
         let cursor = reported.len() as u32;
         reported.push_str(&String::from_utf16_lossy(after));
         f.surrounding_text(reported, cursor, cursor)
+    }
+
+    /// A text field in Firefox 162 (with GTK 3.24.52), as recorded.
+    struct Firefox {
+        left: String,
+        right: &'static str,
+        /// The text and cursor that GTK has.
+        gtk: (String, u32),
+    }
+
+    impl Firefox {
+        fn new(f: &mut Focus, left: &str, right: &'static str) -> Self {
+            let mut firefox = Firefox { left: left.into(), right, gtk: Default::default() };
+            firefox.gtk = Self::line(&firefox.units(), utf16_len(left) as usize);
+            f.surrounding_text(firefox.gtk.0.clone(), firefox.gtk.1, firefox.gtk.1);
+            firefox
+        }
+
+        fn units(&self) -> Vec<u16> {
+            format!("{}{}", self.left, self.right).encode_utf16().collect()
+        }
+
+        /// What it tells GTK: only the cursor's line.
+        fn line(units: &[u16], cursor: usize) -> (String, u32) {
+            let newline = |c: &u16| *c == u16::from(b'\n');
+            let start = units[..cursor.saturating_sub(1)].iter().rposition(newline).map_or(0, |at| at + 1);
+            let end = units[cursor..].iter().position(newline).map_or(units.len(), |at| cursor + at);
+            let [left, right] = [&units[start..cursor], &units[cursor..end]].map(String::from_utf16_lossy);
+            let cursor = left.len() as u32;
+            (left + &right, cursor)
+        }
+
+        /// Type `text`. We get a report of the old text, with the cursor
+        /// behind the new one. If that is past the end, we get what GTK had
+        /// before, and GTK gets the new text without our hearing of it.
+        fn types(&mut self, f: &mut Focus, text: &str) -> bool {
+            f.sent(insert(text));
+            let old = self.units();
+            self.left += text;
+            let cursor = utf16_len(&self.left) as usize;
+            let ahead = cursor <= old.len();
+            if ahead {
+                self.gtk = Self::line(&old, cursor);
+            }
+            let moved = f.surrounding_text(self.gtk.0.clone(), self.gtk.1, self.gtk.1);
+            if !ahead {
+                self.gtk = Self::line(&self.units(), cursor);
+            }
+            moved
+        }
+
+        /// How many characters it deletes for that many bytes. Each byte in
+        /// the middle of the first one counts, too.
+        fn deletes(&self, bytes: usize) -> usize {
+            let end = self.gtk.1 as usize;
+            let mut at = end - bytes;
+            let mut count = 0;
+            while at < end {
+                at += self.gtk.0[..end].get(at..).and_then(|rest| rest.chars().next()).map_or(1, char::len_utf8);
+                count += 1;
+            }
+            count
+        }
+    }
+
+    /// What follows the cursor in the next two tests.
+    #[rustfmt::skip]
+    const AFTER: [&str; 18] = [
+        "", ")", "”", "é cd", " next", "🙂 cd", "🙂🙂 next", "\n", "\n\n", "\nnext", "\n\nnext", "\nab", "\na\nb\nc",
+        ")\nnext", "”\nnext", " \nnext", "é\n\nnext", "🙂\nnext",
+    ];
+
+    #[test]
+    fn the_next_line_keeps_the_word() {
+        for right in AFTER {
+            for left in ["ab ", "", "line\nab "] {
+                let mut f = Focus::default();
+                let mut firefox = Firefox::new(&mut f, left, right);
+                for typed in ["h", "e", "l", "lo ", "there ", "w", "orld ", "a", "great "] {
+                    let moved = firefox.types(&mut f, typed);
+                    let case = format!("{typed:?} in {:?}, before {right:?}", firefox.left);
+                    assert!(!moved && !f.uncertain(), "{case}");
+                    if let Some(before) = f.expected_before() {
+                        assert!(before.ends_with(firefox.left.rsplit('\n').next().unwrap()), "{case}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn firefox_deletes_the_word() {
+        for right in AFTER {
+            for left in ["ab ", "“", "é ", "line\nab "] {
+                for word in ["ill", "café", "él"] {
+                    let mut f = Focus::default();
+                    let mut firefox = Firefox::new(&mut f, left, right);
+                    for letter in word.chars() {
+                        firefox.types(&mut f, &letter.to_string());
+                    }
+                    assert_eq!(f.replace_plan(word), Replace::InputMethod);
+                    let deleted = firefox.deletes(f.delete_len(word));
+                    assert_eq!(deleted, word.chars().count(), "{word:?} after {left:?}, before {right:?}");
+                }
+            }
+        }
+        // An app that reports everything we typed counts the word itself.
+        let mut f = Focus::default();
+        f.surrounding_text("“”".into(), 3, 3);
+        for (letter, text) in [("é", "“é”"), ("l", "“él”")] {
+            f.sent(insert(letter));
+            let cursor = (text.len() - 3) as u32;
+            assert!(!f.surrounding_text(text.into(), cursor, cursor));
+        }
+        assert_eq!(f.delete_len("él"), 3);
     }
 
     #[test]

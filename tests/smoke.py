@@ -798,28 +798,78 @@ def run_checks(binary, data):
             t.click(0)
             check("Spaces left out of the reports, then " + " ".join(keys), t.events, [("text", "w ")])
 
-    # Encode each side of the advanced UTF-16 cursor separately. The
-    # two halves of an old supplementary character each turn into U+FFFD.
+    # A text field in Firefox 162, as recorded. After each edit it reports the
+    # old text, only the cursor's line, with the cursor behind the new text. It
+    # encodes each side of its UTF-16 cursor separately, so a cursor inside an
+    # emoji turns both halves into U+FFFD. A cursor past the end of the old
+    # text gets us the last report again, and GTK the new text.
+    class Firefox:
+        def __init__(self, t, left, right):
+            self.t, self.left, self.right = t, left, right
+            self.gtk = self.line(left + right)
+            t.focus(*self.gtk)
+
+        def line(self, text):
+            units = text.encode("utf-16-le")
+            n = len(self.left.encode("utf-16-le"))
+            if n > len(units):
+                return None
+            pre, post = (part.decode("utf-16-le", "replace") for part in (units[:n], units[n:]))
+            pre = pre[pre.rfind("\n", 0, max(len(pre) - 1, 0)) + 1 :]
+            return pre + post.split("\n")[0], len(pre.encode())
+
+        def click(self, key, text):
+            old = self.left + self.right
+            self.t.click(key)
+            self.left += text
+            line = self.line(old)
+            self.t.report(*(line or self.gtk))
+            self.gtk = line or self.line(self.left + self.right)
+
+        def type(self, word):
+            for letter in word:
+                self.click(letter, letter)
+
+        # What a click on `key` does, with the number of characters that GTK
+        # makes of the bytes to delete. It counts each byte of a half one.
+        def result(self, key):
+            self.t.events.clear()
+            self.t.click(key)
+            text, pos = self.gtk
+            before = text.encode()[:pos]
+            return [
+                ("delete", len(before[e[1] :].decode(errors="surrogateescape"))) if e[0] == "delete" else e
+                for e in self.t.events
+            ]
+
     for right in ("🙂", "🧑‍💻 next", "𐐀 next"):
         for word in ("ill", "hel"):
             for moved in (False, True):
                 with app() as t:
-                    left = "ab "
-                    t.focus(left + right, len(left))
-                    for letter in word:
-                        t.click(letter)
-                        old = (left + right).encode("utf-16-le")
-                        left += letter
-                        n = len(left.encode("utf-16-le"))
-                        pre = old[:n].decode("utf-16-le", "replace")
-                        post = old[n:].decode("utf-16-le", "replace")
-                        t.report(pre + post, len(pre.encode()))
+                    firefox = Firefox(t, "ab ", right)
+                    firefox.type(word)
                     if moved:
-                        t.report(left + right, 2)
-                    t.events.clear()
-                    t.click(0)
-                    expected = corrected if word == "ill" else [("text", "lo ")]
-                    check(f"{word} before {right!r}, click {moved}", t.events, [] if moved else expected)
+                        t.report(firefox.left + right, 2)
+                    expected = [("delete", 3), ("text", "I'll ")] if word == "ill" else [("text", "lo ")]
+                    check(f"{word} before {right!r}, click {moved}", firefox.result(0), [] if moved else expected)
+
+    for left, right in (("ab ", "”"), ("ab ", "é cd"), ("ab ", "”\nnext"), ("ab “", ""), ("ab é", "\nnext")):
+        with app() as t:
+            firefox = Firefox(t, left, right)
+            firefox.type("ill")
+            check(f"Correction between {left!r} and {right!r}", firefox.result(0), [("delete", 3), ("text", "I'll ")])
+
+    # A suggestion above other text takes the cursor past the line end in the
+    # old text, so Firefox reports the next line. That is no reason to hide
+    # the suggestions, or to keep the space before a period. Nor is a report
+    # that comes again, with half an emoji in it.
+    for right in ("\nnext", "\n\nnext", ")\nnext", "”\nnext", "🙂", "🙂 next"):
+        for key, expected in ((".", [("delete", 1), ("text", ".")]), (0, [("text", "to ")])):
+            with app() as t:
+                firefox = Firefox(t, "ab ", right)
+                firefox.type("hel")
+                firefox.click(0, "lo ")
+                check(f"After a suggestion before {right!r}, {key}", firefox.result(key), expected)
 
     # A client can trim the start of the surrounding text it sends.
     # The two cursor positions both end in "ill" in the new window.
