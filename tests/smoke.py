@@ -322,6 +322,8 @@ class Display:
             "ctrl": (0.6, 5.3),
             "enter": (14, 3.3),
             "hide": (14.6, 0.4),
+            "grip": (13.75, 0.4),
+            "resize": (14.6, 5.3),
             "left": (11.75, 5.3),
             "right": (13.75, 5.3),
             "shift": (0.6, 4.3),
@@ -828,6 +830,119 @@ def run_checks(binary, data):
         fingers(t, ("up", 1))
         t.run(0.2)
         check("A second finger during a drag", (t.margin, t.events), ((350, 0, 0, 400), []))
+
+    # The last finger to press a key can lift first. The older finger
+    # is still on the screen, even if it no longer repeats a key.
+    def hidden(t):
+        return "start_visible = false" in (t.home / ".config/pointkeys/config").read_text()
+
+    place = "x = 400\ny = 400\nwidth = 800\nheight = 300\n"
+    for first in ("shift", "x"):
+        for target in ("hide", "border", "grip", "resize"):
+            with app(config=place, screen=(1280, 800)) as t:
+                t.focus()
+                initial = (t.margin, t.size, False)
+                fingers(t, ("down", 1, first), ("down", 2, "a"), ("up", 2))
+                x, y = (512, 512) if target == "border" else t.pos(target)
+                fingers(t, ("down", 2, (x, y)))
+                t.send("wl_touch", 2, 80, 2, x + 40 * 256, y + 35 * 256)
+                t.send("wl_touch", 3)
+                fingers(t, ("up", 2), ("up", 1))
+                t.run(0.2)
+                check(f"{target} protected after handoff from {first}", (t.margin, t.size, hidden(t)), initial)
+
+    with app() as t:
+        t.focus()
+        fingers(t, ("down", 1, "x"), ("down", 2, "y"), ("up", 2), ("up", 1))
+        fingers(t, ("down", 1, "hide"), ("up", 1))
+        t.run(0.2)
+        check("Hide works after both fingers lift", hidden(t), True)
+
+    # A compositor can cancel a gesture instead of sending touch.up.
+    # Test both sides of the long-press timer and a pre-existing lock.
+    for wait in (0, 0.7):
+        with app() as t:
+            t.focus()
+            fingers(t, ("down", 1, "ctrl"))
+            t.run(wait)
+            t.send("wl_touch", 4)
+            t.run(0.1)
+            t.click("v", touch=True)
+            check(f"Canceled Ctrl after {wait} s", t.events, [("text", "v")])
+
+    with app() as t:
+        t.focus()
+        t.click("shift", touch=True, hold=0.7)
+        t.click("shift", touch=True, hold=0.7)
+        fingers(t, ("down", 1, "shift"))
+        t.run(0.7)
+        t.send("wl_touch", 4)
+        t.run(0.1)
+        t.click("a", touch=True)
+        t.click("b", touch=True)
+        check("Canceled unlock preserves locked Shift", t.events, [("text", "A"), ("text", "B")])
+
+    with app() as t:
+        t.focus()
+        fingers(t, ("down", 1, "ctrl"), ("down", 2, "a"), ("up", 2))
+        t.send("wl_touch", 4)
+        t.run(0.1)
+        t.events.clear()
+        t.click("v", touch=True)
+        check("Cancel releases a held Ctrl after a chord", t.events, [("text", "v")])
+        t.click("hide", touch=True)
+        check("Cancel clears contact protection", hidden(t), True)
+
+    # If the modifier was already armed, holding it with a finger must
+    # still affect the second key. Releasing it must end the shortcut.
+    for armed in (False, True):
+        with app() as t:
+            t.focus()
+            if armed:
+                t.click("ctrl", touch=True, hold=0.7)
+            fingers(t, ("down", 1, "ctrl"), ("down", 2, "a"), ("up", 2))
+            fingers(t, ("down", 2, "c"), ("up", 2), ("up", 1))
+            t.click("b", touch=True)
+            select = [("key", 29, 1), ("key", 30, 1), ("key", 30, 0), ("key", 29, 0)]
+            check(f"Ctrl+A then Ctrl+C, pre-armed {armed}", t.events, select + shortcut + [("text", "b")])
+
+    # Package a new key down and the previous key up in one touch frame.
+    with app() as t:
+        t.focus()
+        word = "hello world"
+        for i, letter in enumerate(word):
+            finger = i % 2 + 1
+            x, y = t.pos(letter)
+            t.send("wl_touch", 0, 51, 100 + i * 80, t.ids["wl_surface"], finger, x, y)
+            if i:
+                t.send("wl_touch", 1, 52, 120 + i * 80, 3 - finger)
+            t.send("wl_touch", 3)
+            t.run(0.04)
+        fingers(t, ("up", finger))
+        t.run(0.2)
+        check("Thumbs overlap within one frame", t.events, [("text", c) for c in word])
+
+    # Both edges of the reported text can change. Keep the cursor at
+    # byte 2000 in each 4000-byte window, even when it moves in the document.
+    for move in (False, True):
+        for backspace in (False, True):
+            with app() as t:
+                left = "An example sentence. " * 110 + "still "
+                right = " Another sentence follows." * 100
+                t.focus(left[-2000:] + right[:2000], 2000)
+                typed = "ilx" if backspace else "il"
+                for i, ch in enumerate(typed, 1):
+                    t.click(ch)
+                    t.report((left + typed[:i])[-2000:] + right[:2000], 2000)
+                if backspace:
+                    t.click("bk")
+                t.click("l")
+                text = left + "ill" + right
+                p = len(left) + (-1 if move else 3)
+                t.report(text[p - 2000:p + 2000], 2000)
+                t.events.clear()
+                t.click(0)
+                check(f"Sliding text, moved {move}, Backspace {backspace}", t.events, [] if move else corrected)
 
     # A smaller screen pushes the keyboard up by 50 pixels, one row of keys.
     # The mouse rests, so no new position comes, but "s" is under it now.

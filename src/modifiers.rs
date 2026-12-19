@@ -1,5 +1,12 @@
 //! On-screen modifier state: long-press once for one-shot, again to lock.
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Latch {
+    Off,
+    OneShot,
+    Locked,
+}
+
 #[derive(Default)]
 pub struct Modifiers {
     /// Apply to the next key, then clear.
@@ -9,6 +16,26 @@ pub struct Modifiers {
 }
 
 impl Modifiers {
+    pub fn latch(&self, code: u16) -> Latch {
+        if self.is_locked(code) {
+            Latch::Locked
+        } else if self.one_shot.contains(&code) {
+            Latch::OneShot
+        } else {
+            Latch::Off
+        }
+    }
+
+    /// Undo just the canceled touch. Other modifiers may have changed since.
+    pub fn restore(&mut self, code: u16, previous: Latch) {
+        self.release(code);
+        match previous {
+            Latch::Off => {}
+            Latch::OneShot => self.one_shot.push(code),
+            Latch::Locked => self.locked.push(code),
+        }
+    }
+
     /// Handle a long press on modifier `code`: off -> one-shot -> locked -> off.
     pub fn cycle(&mut self, code: u16) {
         if let Some(pos) = self.locked.iter().position(|&m| m == code) {
@@ -85,6 +112,21 @@ mod tests {
         m.clear_one_shot();
         assert!(!m.has_one_shot());
         assert!(m.is_locked(CTRL));
+    }
+
+    #[test]
+    fn canceled_cycle_restores_only_the_touched_modifier() {
+        let mut m = Modifiers::default();
+        for prior in [Latch::Off, Latch::OneShot, Latch::Locked] {
+            m.restore(CTRL, prior);
+            let saved = m.latch(CTRL);
+            m.cycle(CTRL);
+            m.lock(SHIFT);
+            m.restore(CTRL, saved);
+            assert_eq!(m.latch(CTRL), prior);
+            assert!(m.is_locked(SHIFT));
+            m.release(SHIFT);
+        }
     }
 
     #[test]

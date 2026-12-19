@@ -57,6 +57,7 @@ use crate::config::{Config, ThemeChoice, data_dir};
 use crate::keymap::SystemKeymap;
 use crate::keys::Keys;
 use crate::layout::{self, Key, Kind, Rect, SUGGESTION_SLOTS, Target};
+use crate::modifiers::Latch;
 use crate::predict::{self, Predictor};
 use crate::render::{Renderer, Rgba, rgba_to_argb};
 use crate::sink::{Notice, Sent, Sink};
@@ -144,8 +145,11 @@ pub struct App {
     /// The finger whose press is being handled, if any. Another one that
     /// lands on a key takes over (see `TouchHandler::down`).
     finger: Option<i32>,
-    /// Modifiers that are on because a finger rests on them while others type.
-    held_mods: Vec<(i32, u16)>,
+    /// Fingers still touching the panel after handing off their key press.
+    /// Only modifiers keep acting, but every contact protects the controls.
+    other_fingers: Vec<(i32, Option<u16>)>,
+    /// The active finger's long press has fired, but is still cancelable.
+    touch_cycle: Option<(u16, Latch)>,
     pointer_serial: u32,
     relative_state: RelativePointerState,
     relative_pointer: Option<ZwpRelativePointerV1>,
@@ -493,7 +497,8 @@ pub fn run(mode: Mode) -> bool {
         pointer: None,
         touch: None,
         finger: None,
-        held_mods: Vec::new(),
+        other_fingers: Vec::new(),
+        touch_cycle: None,
         pointer_serial: 0,
         relative_state: RelativePointerState::bind(&globals, &qh),
         relative_pointer: None,
@@ -709,6 +714,8 @@ impl App {
         let altgr = self.keymap.as_ref().is_some_and(|km| km.level3_code() == Some(layout::MOD_ALT_R));
         let rows = layout::rows(iso, altgr);
         if rows.iter().zip(&self.rows).any(|(a, b)| a.len() != b.len()) {
+            // Cancel before dropping modifiers that the new layout lacks.
+            self.touch_cancel();
             self.rows = rows;
             self.hover = None;
             self.pressed = None;
@@ -1133,6 +1140,9 @@ impl App {
         let token = self.loop_handle.insert_source(timer, move |_, _, app: &mut App| {
             app.hold = None;
             let code = app.rows[row][index].code;
+            if app.finger.is_some() {
+                app.touch_cycle = Some((code, app.typing.mods().latch(code)));
+            }
             app.typing.long_press(code);
             app.dirty = true;
             TimeoutAction::Drop
@@ -1422,7 +1432,9 @@ impl App {
                         }
                         Kind::Modifier(label) => {
                             small = true;
-                            locked_outline = self.typing.mods().is_locked(key.code);
+                            // The ring promises the key stays on after release.
+                            locked_outline = self.typing.mods().is_locked(key.code)
+                                && !self.other_fingers.iter().any(|&(_, held)| held == Some(key.code));
                             let active = self.typing.mods().is_active(key.code);
                             keep_fill = active;
                             if active {
@@ -1625,6 +1637,8 @@ impl App {
     }
 
     fn on_release(&mut self) {
+        // An actual release or handoff commits this finger's action.
+        self.touch_cycle = None;
         // A modifier let go before its long press fired: a click.
         if let Some((token, r, i)) = self.hold.take() {
             self.loop_handle.remove(token);
@@ -1662,41 +1676,50 @@ impl App {
     /// lifted. But a modifier stays on until its finger really lifts, as on
     /// other keyboards.
     fn next_finger(&mut self) {
-        if let (Some(finger), Some(Target::Key(r, i))) = (self.finger, self.pressed)
+        let Some(finger) = self.finger.take() else { return };
+        let mut held = None;
+        if let Some(Target::Key(r, i)) = self.pressed
             && let Key { code, kind: Kind::Modifier(_), .. } = self.rows[r][i]
         {
             let mods = self.typing.mods();
-            // Only if this press is what turns it on. One that was on before,
-            // or that the long press has just locked or turned off, stays so.
-            let turns_on = if self.hold.is_some() { !mods.is_active(code) } else { mods.is_active(code) && !mods.is_locked(code) };
+            // A quick chord also takes over an existing one-shot. Keep
+            // deliberate locks and a long press that turned a lock off.
+            let turns_on = !mods.is_locked(code) && (self.hold.is_some() || mods.is_active(code));
             self.stop_repeat();
             if turns_on {
                 self.typing.hold_modifier(code);
-                self.held_mods.push((finger, code));
+                held = Some(code);
             }
         }
+        self.other_fingers.push((finger, held));
         self.on_release();
     }
 
-    /// Turn off the modifiers that `finger` held, or all of them.
-    fn release_held_mods(&mut self, finger: Option<i32>) {
-        for (id, code) in std::mem::take(&mut self.held_mods) {
+    /// End an earlier contact, or all of them on cancellation.
+    fn release_other_fingers(&mut self, finger: Option<i32>) {
+        self.other_fingers.retain(|&(id, code)| {
             if finger.is_some_and(|finger| finger != id) {
-                self.held_mods.push((id, code));
-                continue;
+                return true;
             }
-            self.typing.release_modifier(code);
-            self.dirty = true;
-            // A held Ctrl+C must not turn into a stream of plain c's.
-            if let Some((token, _)) = self.repeat.take() {
-                self.loop_handle.remove(token);
+            if let Some(code) = code {
+                self.typing.release_modifier(code);
+                self.dirty = true;
+                // A held Ctrl+C must not turn into a stream of plain c's.
+                if let Some((token, _)) = self.repeat.take() {
+                    self.loop_handle.remove(token);
+                }
             }
-        }
+            false
+        });
     }
 
     /// End a finger's press without the click a release would make.
     fn touch_cancel(&mut self) {
-        self.release_held_mods(None);
+        if let Some((code, prior)) = self.touch_cycle.take() {
+            self.typing.cancel_long_press(code, prior);
+            self.dirty = true;
+        }
+        self.release_other_fingers(None);
         if self.finger.take().is_none() {
             return;
         }
@@ -2042,7 +2065,7 @@ impl TouchHandler for App {
         if !ours || self.drag.is_some() || (self.finger.is_none() && self.pressed.is_some()) {
             return;
         }
-        if self.finger.is_some() {
+        if self.finger.is_some() || !self.other_fingers.is_empty() {
             // Only on what types: a thumb that slips onto a gap, the grip or ×
             // must not move or hide the keyboard.
             if !matches!(self.hit(position), Some(Target::Key(..) | Target::Suggestion(_) | Target::Esc)) {
@@ -2062,7 +2085,7 @@ impl TouchHandler for App {
             self.on_release();
             self.finger = None;
         }
-        self.release_held_mods(Some(id));
+        self.release_other_fingers(Some(id));
     }
 
     fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch, _: u32, id: i32, position: (f64, f64)) {

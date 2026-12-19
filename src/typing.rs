@@ -136,6 +136,10 @@ impl Typing {
         self.mods.cycle(code);
     }
 
+    pub fn cancel_long_press(&mut self, code: u16, previous: crate::modifiers::Latch) {
+        self.mods.restore(code, previous);
+    }
+
     /// A finger rests on a modifier while others type: on until it lifts.
     pub fn hold_modifier(&mut self, code: u16) {
         self.mods.lock(code);

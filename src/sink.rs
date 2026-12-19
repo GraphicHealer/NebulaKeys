@@ -135,11 +135,11 @@ impl Focus {
         halfway || (self.cursor == cursor && self.anchor == anchor)
     }
 
-    /// If the app kept the same surrounding-text window, replay our edits
+    /// Replay our edits, allowing the surrounding-text window to move,
     /// against the previous report. Return (edits answered, expected cursor).
     /// Comparing both sides lets us distinguish a batch of repeated letters
     /// from one letter, and an echo at the wrong cursor from a normal echo.
-    fn replay_report(&mut self, text: &str) -> Option<(usize, usize)> {
+    fn replay_report(&mut self, text: &str, cursor: usize) -> Option<(usize, usize)> {
         if self.unanswered.is_empty() || self.cursor != self.anchor {
             return None;
         }
@@ -156,6 +156,13 @@ impl Focus {
             // Same text with a different cursor (repeats were filtered out).
             return Some((0, self.cursor));
         }
+        // A client can recenter its window around the new cursor. An
+        // insertion leaves the right side unchanged up to the shorter
+        // edge. Compare the left side after each possible batch as well.
+        let window = text.split_at_checked(cursor).filter(|(left, right)| {
+            !left.is_empty() && (after.starts_with(right) || right.starts_with(after)) && self.predictable_insert()
+        });
+        let mut shifted = None;
         for (i, edit) in self.unanswered.iter_mut().enumerate() {
             match edit {
                 Edit::Keys => return None,
@@ -178,6 +185,14 @@ impl Focus {
             if reported == Some(before.as_str()) {
                 return Some((i + 1, before.len()));
             }
+            if shifted.is_none()
+                && let Some((left, _)) = window
+                && !before.is_empty()
+                && (left.ends_with(&before) || before.ends_with(left))
+            {
+                // Still prefer an exact match if a later edit explains it.
+                shifted = Some((i + 1, cursor));
+            }
         }
         // A surrounding-text window can shrink or grow at one edge. If
         // the other edge and the entire overlap match, the cursor belongs
@@ -198,7 +213,16 @@ impl Focus {
         {
             return Some((self.unanswered.len(), before.len()));
         }
-        None
+        shifted
+    }
+
+    /// Simple insertions, possibly after a Backspace. No unknown key
+    /// effects, selection changes or replacements reported in stages.
+    fn predictable_insert(&self) -> bool {
+        self.keys == 0
+            && self.cursor == self.anchor
+            && matches!(self.unanswered.back(), Some(Edit::Insert(_)))
+            && self.unanswered.iter().all(|edit| matches!(edit, Edit::Insert(_) | Edit::Backspace))
     }
 
     /// Returns whether the text or cursor changed without our doing.
@@ -215,10 +239,13 @@ impl Focus {
         let changed = self.text.is_some();
         let ours = if !changed {
             false
-        } else if let Some((count, expected_cursor)) = self.replay_report(&text) {
+        } else if let Some((count, expected_cursor)) = self.replay_report(&text, cursor as usize) {
             self.unanswered.drain(..count);
             self.keys = 0;
             cursor as usize == expected_cursor
+        } else if self.predictable_insert() {
+            // The last letter alone could belong to an earlier word.
+            false
         } else {
             // Firefox can change the surrounding-text window mid-edit.
             // Retain suffix matching when the whole report can't be replayed.
@@ -770,6 +797,58 @@ mod tests {
                 assert!(f.unanswered.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn moving_a_fixed_window_cannot_retarget_a_correction() {
+        for backspace in [false, true] {
+            let mut f = Focus::default();
+            let old = if backspace { "56789 still ilx" } else { "456789 still il" };
+            f.surrounding_text(format!("{old} before bedtime"), 15, 15);
+            if backspace {
+                f.sent(Edit::Backspace);
+            }
+            f.sent(insert("l"));
+            // Same byte position and matching suffix, different word.
+            assert!(f.surrounding_text("123456789 still ill before bed".into(), 15, 15));
+            assert_eq!(f.replace_plan("ill"), Replace::Cancel);
+        }
+    }
+
+    #[test]
+    fn matching_right_context_alone_is_not_enough() {
+        let mut f = Focus::default();
+        f.surrounding_text("456789 still il ill ill".into(), 15, 15);
+        f.sent(insert("l"));
+        // Even the eight bytes after the cursor match exactly.
+        assert!(f.surrounding_text("123456789 still ill ill".into(), 15, 15));
+        assert_eq!(f.replace_plan("ill"), Replace::Cancel);
+    }
+
+    #[test]
+    fn a_recentered_report_can_acknowledge_one_or_both_letters() {
+        for split in [false, true] {
+            let mut f = Focus::default();
+            f.surrounding_text("prefix still i later".into(), 14, 14);
+            f.sent(insert("l"));
+            f.sent(insert("l"));
+            if split {
+                assert!(!f.surrounding_text("fix still il late".into(), 12, 12));
+                assert_eq!(f.unanswered.len(), 1);
+            }
+            assert!(!f.surrounding_text("still ill later on".into(), 9, 9));
+            assert!(f.unanswered.is_empty());
+            assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
+        }
+    }
+
+    #[test]
+    fn moving_both_edges_can_preserve_the_current_word() {
+        let mut f = Focus::default();
+        f.surrounding_text("é still il later".into(), 11, 11);
+        f.sent(insert("l"));
+        assert!(!f.surrounding_text("still ill later today".into(), 9, 9));
+        assert_eq!(f.replace_plan("ill"), Replace::InputMethod);
     }
 
     #[test]
