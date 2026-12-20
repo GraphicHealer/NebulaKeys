@@ -125,6 +125,13 @@ impl ksni::Tray for Tray {
             .into(),
             MenuItem::Separator,
             StandardItem {
+                label: "Settings…".into(),
+                icon_name: "configure".into(),
+                activate: Box::new(|_| crate::kde::open_settings(None)),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
                 label: "About".into(),
                 icon_name: "help-about".into(),
                 activate: Box::new(|tray: &mut Self| show_about(&tray.tx, tray.visible)),

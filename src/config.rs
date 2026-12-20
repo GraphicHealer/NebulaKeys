@@ -32,6 +32,31 @@ impl ThemeChoice {
     }
 }
 
+/// What a tap on a modifier does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModifierTap {
+    /// Samsung-style: tap cycles off → one-shot → locked (Shift: caps) → off;
+    /// long-press/right-click sends the modifier alone.
+    #[default]
+    Toggle,
+    /// A tap sends the modifier alone (or turns a live one off);
+    /// long-press/right-click cycles one-shot → locked → off.
+    Classic,
+}
+
+impl ModifierTap {
+    pub fn name(self) -> &'static str {
+        match self {
+            ModifierTap::Toggle => "toggle",
+            ModifierTap::Classic => "classic",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [ModifierTap::Toggle, ModifierTap::Classic].into_iter().find(|t| t.name() == value)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub x: i32,
@@ -49,6 +74,50 @@ pub struct Config {
     pub auto_show_tablet_only: bool,
     pub theme: ThemeChoice,
     pub start_visible: bool,
+    /// What a tap on a modifier does (see `ModifierTap`).
+    pub modifier_tap: ModifierTap,
+    /// Touch & hold alternates: keys get a corner hint naming the first
+    /// long-press alternate not already on the board.
+    pub hold_alternates: bool,
+    /// `hold_alternates` also hints at glyphs the board already shows
+    /// (the number row's digits and symbols), leading the popup with
+    /// them. Off, hints only point at what a tap can't reach.
+    pub symbol_hints: bool,
+    /// Shift one-shots at a field's start and after a sentence's ". ".
+    pub auto_caps: bool,
+    /// A second space right after a word types ". " instead.
+    pub double_space_period: bool,
+    /// A long press on "." opens a punctuation cluster.
+    pub punct_hold: bool,
+    /// Holding the spacebar and sliding moves the text cursor.
+    pub spacebar_cursor: bool,
+    /// Milliseconds a key is held before it repeats.
+    pub key_repeat_delay: u64,
+    /// Milliseconds between repeats of a held key.
+    pub key_repeat_interval: u64,
+    /// Sliding left on Backspace deletes a word (Ctrl+Backspace).
+    pub backspace_swipe: bool,
+    /// A click plays on each key press.
+    pub key_sound: bool,
+    /// The click's volume, 0-100.
+    pub key_sound_volume: u32,
+    /// A rumble plays on each key press.
+    pub key_vibrate: bool,
+    /// The rumble's length in milliseconds.
+    pub key_vibrate_ms: u32,
+    /// The modifiers a tap cycles (names, space or comma separated); a tap
+    /// on the rest sends the modifier alone.
+    pub tap_modifiers: String,
+    /// Milliseconds Shift's second tap has to engage caps, before it turns off.
+    pub caps_double_tap_ms: u64,
+    /// Pixels a finger must slide before a swipe gesture registers.
+    pub swipe_deadzone: u32,
+    /// Pixels of left-slide on Backspace per deleted word.
+    pub backspace_swipe_distance: u32,
+    /// Sliding on the spacebar moves the cursor faster the farther it goes.
+    pub spacebar_accel: bool,
+    /// How much the spacebar slide accelerates, 0-10.
+    pub spacebar_accel_level: u32,
 }
 
 impl Default for Config {
@@ -67,6 +136,26 @@ impl Default for Config {
             theme: ThemeChoice::Dark,
             // Shown on first run; after that, it starts as it was left.
             start_visible: true,
+            modifier_tap: ModifierTap::Toggle,
+            hold_alternates: false,
+            symbol_hints: false,
+            auto_caps: true,
+            double_space_period: true,
+            punct_hold: true,
+            spacebar_cursor: true,
+            key_repeat_delay: 400,
+            key_repeat_interval: 100,
+            backspace_swipe: true,
+            key_sound: false,
+            key_sound_volume: 50,
+            key_vibrate: false,
+            key_vibrate_ms: 20,
+            tap_modifiers: "shift ctrl alt".to_string(),
+            caps_double_tap_ms: 300,
+            swipe_deadzone: 12,
+            backspace_swipe_distance: 48,
+            spacebar_accel: true,
+            spacebar_accel_level: 3,
         }
     }
 }
@@ -129,6 +218,26 @@ impl Config {
                 "auto_show_tablet_only" => config.auto_show_tablet_only = value == "true",
                 "theme" => config.theme = ThemeChoice::parse(value).unwrap_or(config.theme),
                 "start_visible" => config.start_visible = value == "true",
+                "modifier_tap" => config.modifier_tap = ModifierTap::parse(value).unwrap_or(config.modifier_tap),
+                "hold_alternates" | "hold_for_symbols" => config.hold_alternates = value == "true",
+                "symbol_hints" => config.symbol_hints = value == "true",
+                "auto_caps" => config.auto_caps = value == "true",
+                "double_space_period" => config.double_space_period = value == "true",
+                "punct_hold" => config.punct_hold = value == "true",
+                "spacebar_cursor" => config.spacebar_cursor = value == "true",
+                "key_repeat_delay" => config.key_repeat_delay = value.parse().unwrap_or(config.key_repeat_delay),
+                "key_repeat_interval" => config.key_repeat_interval = value.parse().unwrap_or(config.key_repeat_interval),
+                "backspace_swipe" => config.backspace_swipe = value == "true",
+                "key_sound" => config.key_sound = value == "true",
+                "key_sound_volume" => config.key_sound_volume = value.parse().unwrap_or(config.key_sound_volume),
+                "key_vibrate" => config.key_vibrate = value == "true",
+                "key_vibrate_ms" => config.key_vibrate_ms = value.parse().unwrap_or(config.key_vibrate_ms),
+                "tap_modifiers" => config.tap_modifiers = value.to_string(),
+                "caps_double_tap_ms" => config.caps_double_tap_ms = value.parse().unwrap_or(config.caps_double_tap_ms),
+                "swipe_deadzone" => config.swipe_deadzone = value.parse().unwrap_or(config.swipe_deadzone),
+                "backspace_swipe_distance" => config.backspace_swipe_distance = value.parse().unwrap_or(config.backspace_swipe_distance),
+                "spacebar_accel" => config.spacebar_accel = value == "true",
+                "spacebar_accel_level" => config.spacebar_accel_level = value.parse::<u32>().unwrap_or(config.spacebar_accel_level).min(10),
                 _ => {}
             }
         }
@@ -138,7 +247,7 @@ impl Config {
     pub fn save(&self) {
         let _ = fs::create_dir_all(config_dir());
         let text = format!(
-            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\nauto_show_tablet_only = {}\ntheme = {}\nstart_visible = {}\n",
+            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\nauto_show_tablet_only = {}\ntheme = {}\nstart_visible = {}\nmodifier_tap = {}\nhold_alternates = {}\nsymbol_hints = {}\nauto_caps = {}\ndouble_space_period = {}\npunct_hold = {}\nspacebar_cursor = {}\nkey_repeat_delay = {}\nkey_repeat_interval = {}\nbackspace_swipe = {}\nkey_sound = {}\nkey_sound_volume = {}\nkey_vibrate = {}\nkey_vibrate_ms = {}\ntap_modifiers = {}\ncaps_double_tap_ms = {}\nswipe_deadzone = {}\nbackspace_swipe_distance = {}\nspacebar_accel = {}\nspacebar_accel_level = {}\n",
             self.x,
             self.y,
             self.width,
@@ -150,7 +259,27 @@ impl Config {
             self.auto_show,
             self.auto_show_tablet_only,
             self.theme.name(),
-            self.start_visible
+            self.start_visible,
+            self.modifier_tap.name(),
+            self.hold_alternates,
+            self.symbol_hints,
+            self.auto_caps,
+            self.double_space_period,
+            self.punct_hold,
+            self.spacebar_cursor,
+            self.key_repeat_delay,
+            self.key_repeat_interval,
+            self.backspace_swipe,
+            self.key_sound,
+            self.key_sound_volume,
+            self.key_vibrate,
+            self.key_vibrate_ms,
+            self.tap_modifiers,
+            self.caps_double_tap_ms,
+            self.swipe_deadzone,
+            self.backspace_swipe_distance,
+            self.spacebar_accel,
+            self.spacebar_accel_level,
         );
         if let Err(err) = write_atomic(&Self::path(), &text) {
             eprintln!("nebulakeys: could not save config: {err}");

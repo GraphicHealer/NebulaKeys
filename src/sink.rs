@@ -467,6 +467,21 @@ impl Focus {
         self.ignored.is_some() && !self.ran_on
     }
 
+    /// The state behind a cancelled replacement, for the debug log.
+    fn replace_blocked(&self, delete: &str) -> String {
+        format!(
+            "delete={delete:?} moved={} uncertain={} cursor={} anchor={} keys={} expected={:?} shows_text={} use_keys={}",
+            self.moved,
+            self.uncertain(),
+            self.cursor,
+            self.anchor,
+            self.keys,
+            self.expected_before(),
+            self.shows_text,
+            self.use_keys,
+        )
+    }
+
     /// Whether `text` is the line that Firefox reports when some of the last
     /// `sent` edits take the cursor past the end of our line in the old text.
     /// Only several letters at once do: one gets it to the line break.
@@ -753,6 +768,15 @@ impl Sink {
         self.context.is_some()
     }
 
+    /// The text before the cursor starts a sentence: it is empty, ends in
+    /// a newline, or ends in a sentence mark and a space. False while the
+    /// field hasn't shown its text.
+    pub fn at_sentence_start(&self) -> bool {
+        let Some(text) = &self.focus.text else { return false };
+        let before = text.get(..self.focus.cursor.min(text.len())).unwrap_or("");
+        before.trim_end().is_empty() || before.ends_with('\n') || before.ends_with(". ") || before.ends_with("! ") || before.ends_with("? ")
+    }
+
     /// Whether what is typed in the focused field may be learned: the field
     /// said what kind it is, so a password field would have said so, and it
     /// reports its text, which a terminal never does. Without KWin's virtual
@@ -765,6 +789,19 @@ impl Sink {
     /// the word intact, but wait for a reliable position before using it.
     pub fn text_uncertain(&self) -> bool {
         self.focus.uncertain()
+    }
+
+    /// The focus state behind a cancelled replacement, for the debug log.
+    pub fn replace_blocked(&self, delete: &str) -> String {
+        self.focus.replace_blocked(delete)
+    }
+
+    /// The text before the cursor we believe the field holds: its last
+    /// report with our unanswered edits applied. `None` where it can't be
+    /// known — the field doesn't show its text, or a sent key isn't
+    /// reported yet.
+    pub fn before_cursor(&self) -> Option<String> {
+        self.focus.expected_before()
     }
 
     /// Whether the focused field shows `words` (a word, or a word and the

@@ -2,6 +2,7 @@
 
 mod app;
 mod config;
+mod feedback;
 mod ipc;
 mod kde;
 mod keymap;
@@ -56,6 +57,12 @@ pub enum Msg {
     },
     /// Re-read the config file and apply it (--reload, the settings page).
     Reload,
+    /// kglobalacceld's answer for `mask`+each key: the global shortcuts an
+    /// armed modifier's corner hints name, as (key code, friendly name).
+    Shortcuts {
+        mask: i32,
+        hints: Vec<(u16, String)>,
+    },
 }
 
 const USAGE: &str = "Usage: nebulakeys [--toggle | --show | --hide | --reload | --forget | --quit | --version]\n\

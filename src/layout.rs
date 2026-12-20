@@ -13,8 +13,8 @@ pub enum Kind {
     Special(&'static str),
     /// One-shot modifier.
     Modifier(&'static str),
-    /// Local Caps Lock (affects labels and typed text).
-    Caps,
+    /// The "?123"/"ABC" symbols-page toggle (where Caps Lock used to sit).
+    Symbols,
     /// The resize grip, in the bottom-right corner.
     Resize,
 }
@@ -50,20 +50,9 @@ pub fn proportional_height(width: f32, function_row: bool) -> f32 {
     2.0 * PAD + rows_weight(function_row) * unit * KEY_ASPECT
 }
 
-/// Window width giving square keys at this height.
-pub fn proportional_width(height: f32, function_row: bool) -> f32 {
-    let unit = (height - 2.0 * PAD) / (rows_weight(function_row) * KEY_ASPECT);
-    2.0 * PAD + UNITS * unit
-}
-
-/// The proportional width closest to the size (target_w, target_h): the
-/// projection onto the line height = proportional_height(width). Continuous in
-/// the target, so dragging never jumps.
-pub fn proportional_fit(target_w: f32, target_h: f32, function_row: bool) -> f32 {
-    let slope = rows_weight(function_row) * KEY_ASPECT / UNITS;
-    let offset = proportional_height(0.0, function_row);
-    (target_w + slope * (target_h - offset)) / (1.0 + slope * slope)
-}
+/// How far a resize may squash or stretch keys from square.
+pub const KEY_ASPECT_MIN: f32 = 0.5;
+pub const KEY_ASPECT_MAX: f32 = 1.5;
 
 /// Something on the panel the pointer can hit.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,6 +63,8 @@ pub enum Target {
     Esc,
     Move,
     Resize,
+    /// The gear: opens System Settings on our page.
+    Settings,
     Hide,
 }
 
@@ -98,8 +89,8 @@ const KEY_GAP: f32 = 4.0;
 /// The top strip, left to right, in key units. Hide is in the top-right corner.
 fn strip() -> Vec<(Target, f32)> {
     let mut items = vec![(Target::Esc, 1.25)];
-    items.extend((0..SUGGESTION_SLOTS).map(|i| (Target::Suggestion(i), 12.0 / SUGGESTION_SLOTS as f32)));
-    items.extend([(Target::Move, 1.0), (Target::Hide, 0.75)]);
+    items.extend((0..SUGGESTION_SLOTS).map(|i| (Target::Suggestion(i), 11.25 / SUGGESTION_SLOTS as f32)));
+    items.extend([(Target::Move, 1.0), (Target::Settings, 0.75), (Target::Hide, 0.75)]);
     items
 }
 
@@ -134,17 +125,20 @@ pub fn targets(width: f32, height: f32, function_row: bool, rows: &[Vec<Key>; RO
 }
 
 /// Panel size for a resize drag that puts the bottom-right corner at `target`
-/// (width, height), clamped to `min` and `max`. Unless `free`, keeps square
-/// keys.
+/// (width, height), clamped to `min` and `max`. Unless `free`, height is
+/// further kept within `KEY_ASPECT_MIN..KEY_ASPECT_MAX` of square keys for
+/// that width — independent, but never a degenerate shape.
 pub fn resize(target: (f32, f32), free: bool, function_row: bool, min: (f32, f32), max: (f32, f32)) -> (u32, u32) {
     let max = (max.0.max(min.0), max.1.max(min.1));
     let (w, h) = if free {
         (target.0.clamp(min.0, max.0), target.1.clamp(min.1, max.1))
     } else {
-        let lo = min.0.max(proportional_width(min.1, function_row));
-        let hi = max.0.min(proportional_width(max.1, function_row)).max(lo);
-        let w = proportional_fit(target.0, target.1, function_row).clamp(lo, hi);
-        (w, proportional_height(w, function_row))
+        let w = target.0.clamp(min.0, max.0);
+        let rows_h = proportional_height(w, function_row) - 2.0 * PAD;
+        let band = (2.0 * PAD + KEY_ASPECT_MIN * rows_h, 2.0 * PAD + KEY_ASPECT_MAX * rows_h);
+        let h_lo = band.0.clamp(min.1, max.1);
+        let h_hi = band.1.clamp(min.1, max.1).max(h_lo);
+        (w, target.1.clamp(h_lo, h_hi))
     };
     (w.round() as u32, h.round() as u32)
 }
@@ -154,7 +148,14 @@ pub const KEY_BACKSPACE: u16 = 14;
 pub const KEY_TAB: u16 = 15;
 pub const KEY_ENTER: u16 = 28;
 pub const KEY_SPACE: u16 = 57;
-pub const KEY_CAPSLOCK: u16 = 58;
+pub const KEY_UP: u16 = 103;
+pub const KEY_LEFT: u16 = 105;
+pub const KEY_RIGHT: u16 = 106;
+pub const KEY_DOWN: u16 = 108;
+pub const KEY_DELETE: u16 = 111;
+/// Hold-to-repeat makes sense for destructive and cursor keys only —
+/// a letter held by accident typing `kkkk` is just noise.
+pub const REPEAT_KEYS: [u16; 6] = [KEY_BACKSPACE, KEY_UP, KEY_LEFT, KEY_RIGHT, KEY_DOWN, KEY_DELETE];
 /// The ISO key between left Shift and Z.
 pub const KEY_102ND: u16 = 86;
 
@@ -167,6 +168,239 @@ pub const MOD_SUPER_L: u16 = 125;
 
 pub fn is_shift(code: u16) -> bool {
     code == MOD_SHIFT_L || code == MOD_SHIFT_R
+}
+
+pub fn is_super(code: u16) -> bool {
+    code == MOD_SUPER_L
+}
+
+pub fn is_ctrl(code: u16) -> bool {
+    code == MOD_CTRL_L
+}
+
+/// Qt's modifier bit for a modifier code, for a kglobalaccel key sequence.
+pub fn qt_modifier(code: u16) -> i32 {
+    match code {
+        MOD_SHIFT_L | MOD_SHIFT_R => 0x0200_0000,
+        MOD_CTRL_L => 0x0400_0000,
+        MOD_ALT_L | MOD_ALT_R => 0x0800_0000,
+        MOD_SUPER_L => 0x1000_0000,
+        _ => 0,
+    }
+}
+
+/// Qt's key code for a non-character key, for a kglobalaccel key sequence
+/// (Alt+F4 and Meta+Up are bindings too, not just letters).
+pub fn qt_key(code: u16) -> Option<i32> {
+    Some(match code {
+        KEY_ESC => 0x0100_0000,
+        KEY_TAB => 0x0100_0001,
+        KEY_BACKSPACE => 0x0100_0003,
+        KEY_ENTER => 0x0100_0005,
+        KEY_SPACE => 0x20,
+        59..=68 => 0x0100_0030 + (code - 59) as i32, // F1-F10
+        87 => 0x0100_003a,                           // F11
+        88 => 0x0100_003b,                           // F12
+        102 => 0x0100_0010,                          // Home
+        103 => 0x0100_0013,                          // Up
+        105 => 0x0100_0012,                          // Left
+        106 => 0x0100_0014,                          // Right
+        107 => 0x0100_0011,                          // End
+        108 => 0x0100_0015,                          // Down
+        110 => 0x0100_0006,                          // Insert
+        111 => 0x0100_0007,                          // Delete
+        _ => return None,
+    })
+}
+
+/// The named modifiers `tap_modifiers` can list, in KCM order.
+pub const TAP_MODIFIERS: &[(&str, u16)] =
+    &[("shift", MOD_SHIFT_L), ("ctrl", MOD_CTRL_L), ("alt", MOD_ALT_L), ("altgr", MOD_ALT_R), ("super", MOD_SUPER_L)];
+
+/// Parse a `tap_modifiers` list (space or comma separated names) to codes.
+pub fn tap_modifiers(list: &str) -> Vec<u16> {
+    list.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|name| !name.is_empty())
+        .filter_map(|name| TAP_MODIFIERS.iter().find(|(n, _)| *n == name).map(|(_, code)| *code))
+        .collect()
+}
+
+/// The symbol a long press types on this key (GBoard's "touch & hold for
+/// symbols" map), keyed by the key's unshifted glyph. Letter keys only,
+/// and every one of them is already on the board somewhere — used only
+/// when `symbol_hints` opts back into showing it.
+pub fn symbol_hint(base: &str) -> Option<char> {
+    let hint = match base {
+        "q" => '1',
+        "w" => '2',
+        "e" => '3',
+        "r" => '4',
+        "t" => '5',
+        "y" => '6',
+        "u" => '7',
+        "i" => '8',
+        "o" => '9',
+        "p" => '0',
+        "a" => '@',
+        "s" => '#',
+        "d" => '$',
+        "f" => '_',
+        "g" => '&',
+        "h" => '-',
+        "j" => '+',
+        "k" => '(',
+        "l" => ')',
+        "z" => '*',
+        "x" => '"',
+        "c" => '\'',
+        "v" => ':',
+        "b" => ';',
+        "n" => '!',
+        "m" => '?',
+        _ => return None,
+    };
+    Some(hint)
+}
+
+/// What a character key types on the symbols layer (the "?123" page),
+/// keyed by evdev code. Unmapped keys (digits, `-=`, Space, ...) keep
+/// their normal label.
+pub fn symbol_label(code: u16) -> Option<&'static str> {
+    Some(match code {
+        16 => "~",
+        17 => "`",
+        18 => "%",
+        19 => "*",
+        20 => "(",
+        21 => ")",
+        22 => "|",
+        23 => "{",
+        24 => "}",
+        25 => "[",
+        26 => "]",
+        27 => "\\",
+        43 => "_",
+        30 => "@",
+        31 => "#",
+        32 => "$",
+        33 => "&",
+        34 => "^",
+        35 => "°",
+        36 => "-",
+        37 => "+",
+        38 => "=",
+        39 => ";",
+        40 => "\"",
+        44 => "<",
+        45 => ">",
+        46 => "€",
+        47 => "£",
+        48 => "¥",
+        49 => "§",
+        50 => "¶",
+        51 => ",",
+        52 => ".",
+        53 => "…",
+        _ => return None,
+    })
+}
+
+/// Long-press alternates for a glyph: accents, variants, related symbols.
+/// The popup lists them in order after the hinted symbol.
+pub fn alternates(glyph: &str) -> &'static str {
+    match glyph {
+        "a" => "àáâäæãåā",
+        "c" => "çćč",
+        "d" => "ðđ",
+        "e" => "èéêëē",
+        "g" => "ĝğ",
+        "h" => "ĥ",
+        "i" => "ìíîïī",
+        "j" => "ĵ",
+        "l" => "ł",
+        "n" => "ñń",
+        "o" => "òóôöõøōœ",
+        "r" => "ŕř",
+        "s" => "ßśšş",
+        "t" => "ŧþ",
+        "u" => "ùúûüū",
+        "w" => "ŵ",
+        "y" => "ýÿ",
+        "z" => "žźż",
+        "0" => "⁰₀",
+        "1" => "¹₁",
+        "2" => "²₂",
+        "3" => "³₃",
+        "4" => "⁴₄",
+        "5" => "⁵₅",
+        "6" => "⁶₆",
+        "7" => "⁷₇",
+        "8" => "⁸₈",
+        "9" => "⁹₉",
+        "$" => "€£¥₹¢",
+        "%" => "‰",
+        "+" => "±",
+        "=" => "≠≈",
+        "*" => "※",
+        "&" => "§",
+        "-" => "–—",
+        "_" => "–—",
+        "'" => "`´",
+        "\"" => "«»",
+        "(" => "[{<",
+        ")" => "]}>",
+        "/" => "\\",
+        "\\" => "|",
+        "?" => "¿‽",
+        "!" => "¡",
+        "," => ";",
+        ";" => ":",
+        "." => "…",
+        _ => "",
+    }
+}
+
+/// The corner hint on a letter key while Ctrl is armed, keyed by the key's
+/// unshifted glyph so it follows the letter across layouts.
+pub fn ctrl_hint(base: &str) -> Option<&'static str> {
+    let hint = match base {
+        "a" => "all",
+        "c" => "copy",
+        "f" => "find",
+        "n" => "new",
+        "o" => "open",
+        "p" => "print",
+        "s" => "save",
+        "t" => "tab",
+        "v" => "paste",
+        "w" => "close",
+        "x" => "cut",
+        "y" => "redo",
+        "z" => "undo",
+        _ => return None,
+    };
+    Some(hint)
+}
+
+/// The corner hint on a key while Super is armed: Plasma's Meta+key
+/// bindings, keyed by the key's unshifted glyph.
+pub fn super_hint(base: &str) -> Option<&'static str> {
+    let hint = match base {
+        "a" | "q" => "activ",
+        "b" => "power",
+        "d" => "desk",
+        "g" => "grid",
+        "l" => "lock",
+        "t" => "tiles",
+        "v" => "clip",
+        "w" => "view",
+        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => "app",
+        "0" => "zoom",
+        "-" => "out",
+        "=" => "in",
+        _ => return None,
+    };
+    Some(hint)
 }
 
 /// Esc, which sits in the top strip rather than a key row. It is an ordinary
@@ -208,7 +442,7 @@ pub fn rows(iso: bool, altgr: bool) -> [Vec<Key>; ROWS] {
             sp(88, 1.0, "F12"),
             sp(102, 1.0, "Home"),
             sp(107, 1.0, "End"),
-            sp(111, 1.0, "Del"),
+            sp(KEY_DELETE, 1.0, "Del"),
         ],
         // ` 1 2 3 4 5 6 7 8 9 0 - =  Backspace
         [41, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].into_iter().map(ch).chain([sp(KEY_BACKSPACE, 2.0, "⌫")]).collect(),
@@ -217,8 +451,8 @@ pub fn rows(iso: bool, altgr: bool) -> [Vec<Key>; ROWS] {
             .chain([16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27].into_iter().map(ch))
             .chain([Key { code: 43, width: 1.5, kind: Kind::Char }])
             .collect(),
-        // Caps A S D F G H J K L ; ' Enter
-        std::iter::once(Key { code: KEY_CAPSLOCK, width: 1.75, kind: Kind::Caps })
+        // ?123 A S D F G H J K L ; ' Enter
+        std::iter::once(Key { code: 0, width: 1.75, kind: Kind::Symbols })
             .chain([30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40].into_iter().map(ch))
             .chain([sp(KEY_ENTER, 2.25, "Enter")])
             .collect(),
@@ -227,7 +461,7 @@ pub fn rows(iso: bool, altgr: bool) -> [Vec<Key>; ROWS] {
             .iter()
             .copied()
             .chain([44, 45, 46, 47, 48, 49, 50, 51, 52, 53].into_iter().map(ch))
-            .chain([sp(103, 1.0, "↑"), md(MOD_SHIFT_R, 1.75, "Shift")])
+            .chain([sp(KEY_UP, 1.0, "↑"), md(MOD_SHIFT_R, 1.75, "Shift")])
             .collect(),
         [
             md(MOD_CTRL_L, 1.25, "Ctrl"),
@@ -237,7 +471,7 @@ pub fn rows(iso: bool, altgr: bool) -> [Vec<Key>; ROWS] {
         ]
         .into_iter()
         .chain(altgr.then(|| md(MOD_ALT_R, 1.0, "AltGr")))
-        .chain([sp(105, 1.0, "←"), sp(108, 1.0, "↓"), sp(106, 1.0, "→"), Key { code: 0, width: 0.75, kind: Kind::Resize }])
+        .chain([sp(KEY_LEFT, 1.0, "←"), sp(KEY_DOWN, 1.0, "↓"), sp(KEY_RIGHT, 1.0, "→"), Key { code: 0, width: 0.75, kind: Kind::Resize }])
         .collect(),
     ]
 }
@@ -245,7 +479,7 @@ pub fn rows(iso: bool, altgr: bool) -> [Vec<Key>; ROWS] {
 /// Codes of the main-block keys every keyboard has (used to prefer them when
 /// several keys could type a character).
 pub fn common_codes() -> Vec<u16> {
-    rows(false, false).iter().skip(1).flatten().filter(|k| k.kind != Kind::Resize).map(|k| k.code).collect()
+    rows(false, false).iter().skip(1).flatten().filter(|k| k.code != 0 && k.kind != Kind::Resize).map(|k| k.code).collect()
 }
 
 #[cfg(test)]
@@ -276,34 +510,13 @@ mod tests {
     }
 
     #[test]
-    fn proportional_size_round_trips_and_gives_square_keys() {
+    fn proportional_size_gives_square_keys() {
         for function_row in [true, false] {
             let h = super::proportional_height(1200.0, function_row);
-            assert!((super::proportional_width(h, function_row) - 1200.0).abs() < 1e-3);
             // A main row is exactly one key unit tall.
             let unit = (1200.0 - 2.0 * super::PAD) / super::UNITS;
             let row_h = (h - 2.0 * super::PAD) / (super::rows_weight(function_row));
             assert!((row_h - unit).abs() < 1e-3);
-        }
-    }
-
-    #[test]
-    fn proportional_fit_is_continuous_and_exact_on_the_line() {
-        for function_row in [true, false] {
-            let h = super::proportional_height(1000.0, function_row);
-            assert!((super::proportional_fit(1000.0, h, function_row) - 1000.0).abs() < 1e-3);
-            // Sweep a target around the start in all directions: no jumps.
-            let mut prev = None;
-            for step in 0..=720 {
-                let angle = (step as f32).to_radians();
-                let r = 150.0;
-                let w = super::proportional_fit(1292.0 + r * angle.cos(), 487.0 + r * angle.sin(), function_row);
-                if let Some(p) = prev {
-                    let d: f32 = w - p;
-                    assert!(d.abs() < 5.0, "jump of {d} px at {step} degrees");
-                }
-                prev = Some(w);
-            }
         }
     }
 
@@ -355,11 +568,18 @@ mod tests {
     }
 
     #[test]
-    fn resize_keeps_square_keys_and_limits() {
+    fn resize_keeps_reasonable_key_shapes_and_limits() {
         let fr = false;
         let (min, max) = ((420.0, 170.0), (3000.0, 600.0));
-        let (w, h) = super::resize((1200.0, 470.0), false, fr, min, max);
-        assert!((super::proportional_height(w as f32, fr) - h as f32).abs() <= 1.0);
+        // Inside the aspect band the corner follows the pointer freely.
+        assert_eq!(super::resize((1200.0, 600.0), false, fr, min, max), (1200, 600));
+        // Past the band, height clamps to its edge, not the pointer.
+        let rows_h = super::proportional_height(1200.0, fr) - 2.0 * super::PAD;
+        let (_, h) = super::resize((1200.0, 10.0), false, fr, min, max);
+        assert!((h as f32 - (2.0 * super::PAD + super::KEY_ASPECT_MIN * rows_h)).abs() <= 1.0);
+        let rows_h = super::proportional_height(800.0, fr) - 2.0 * super::PAD;
+        let (_, h) = super::resize((800.0, 5000.0), false, fr, min, max);
+        assert!((h as f32 - (2.0 * super::PAD + super::KEY_ASPECT_MAX * rows_h)).abs() <= 1.0);
         // Taller than there is room above the bottom edge: capped.
         let (_, h) = super::resize((3000.0, 2000.0), false, fr, min, max);
         assert!(h as f32 <= 600.5);

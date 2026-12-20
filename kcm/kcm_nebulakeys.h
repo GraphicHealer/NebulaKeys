@@ -19,6 +19,14 @@ class NebulaKeysModule : public KQuickConfigModule
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(bool inputMethod READ inputMethod CONSTANT)
     Q_PROPERTY(QString configPath READ configPath CONSTANT)
+    // Whether vibration can work here: a force-feedback device or feedbackd.
+    Q_PROPERTY(bool vibrateAvailable READ vibrateAvailable CONSTANT)
+    // Whether a click can play: pw-play/paplay/aplay on PATH.
+    Q_PROPERTY(bool soundAvailable READ soundAvailable CONSTANT)
+    // Whether this machine can be in tablet mode (KWin).
+    Q_PROPERTY(bool tabletModeAvailable READ tabletModeAvailable CONSTANT)
+    // Whether a touchscreen or digitizer is present (udev).
+    Q_PROPERTY(bool touchAvailable READ touchAvailable CONSTANT)
 
 public:
     NebulaKeysModule(QObject *parent, const KPluginMetaData &data);
@@ -29,6 +37,10 @@ public:
     // Whether KWin's virtual keyboard slot points at us.
     bool inputMethod() const;
     QString configPath() const;
+    bool vibrateAvailable() const;
+    bool soundAvailable() const;
+    bool tabletModeAvailable() const;
+    bool touchAvailable() const;
 
     // Stage a setting; it reaches the file on save().
     Q_INVOKABLE void set(const QString &key, const QVariant &value);

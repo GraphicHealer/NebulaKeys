@@ -2,9 +2,15 @@
 //! send; knows nothing about Wayland, uinput or the screen, so it can be tested
 //! against real XKB layouts.
 
+use std::time::{Duration, Instant};
+
 use crate::keymap::{self, SystemKeymap, Typed};
 use crate::layout::{self, Key, Kind};
 use crate::modifiers::Modifiers;
+
+/// How quickly the second space of `double_space_period` must follow. Two
+/// deliberate taps on a touch keyboard are slower than on a real one.
+const DOUBLE_SPACE: Duration = Duration::from_millis(700);
 
 /// Something for the app to send.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,7 +31,18 @@ pub enum Output {
 #[derive(Default)]
 pub struct Typing {
     mods: Modifiers,
-    caps: bool,
+    /// Samsung-style modifier taps (`modifier_tap`): a tap cycles
+    /// off → one-shot → locked → off and a locked Shift is caps.
+    /// Off: a tap sends the modifier alone; a long press cycles.
+    tap_mode: bool,
+    /// The modifiers `tap_mode` applies to (`tap_modifiers`): a tap on the
+    /// rest sends the modifier alone — the usual fire-once keys like Super.
+    tap_mods: Vec<u16>,
+    /// When Shift's one-shot was tapped on, for the caps double-tap window.
+    shift_tap_at: Option<Instant>,
+    /// `caps_double_tap_ms`: Shift's one-shot + a tap inside it is caps;
+    /// outside it, off.
+    caps_window: Duration,
     /// The word being typed, for suggestions.
     word: String,
     /// The last finished word, while only a space has come after it: next
@@ -40,6 +57,27 @@ pub struct Typing {
     restorable: Option<Undo>,
     /// The last key undid a digit or symbol (see `Undo`).
     undid: bool,
+    /// `auto_caps`: a sentence start arms a one-shot Shift.
+    auto_caps: bool,
+    /// `double_space_period`: a second space right after a word types ". ".
+    double_space: bool,
+    /// The "?123" symbols layer is up: Char keys type `symbol_label`.
+    symbols: bool,
+    /// The last character a key sent, for sentence boundaries.
+    last_char: Option<char>,
+    /// What preceded the last space emitted, and when.
+    last_space: Option<(char, Instant)>,
+    /// The sink's view of the text before the cursor, refreshed at each
+    /// press: a key can check the real field where our own bookkeeping
+    /// was cleared (a backspace, a field reset). `last_char` fills in
+    /// where the field can't be read.
+    field_before: Option<String>,
+    /// The ". " a double space just made: the very next Backspace undoes
+    /// it into "  ".
+    period_undo: bool,
+    /// A sentence boundary was just typed: arm Shift after the key's
+    /// modifiers clear (see `sentence_start`).
+    cap_next: bool,
 }
 
 /// The state before a digit or symbol ended a word (or the chain after a
@@ -77,8 +115,15 @@ impl Typing {
         self.previous.as_deref()
     }
 
+    /// Whether the "?123" symbols layer is up.
+    pub fn symbols(&self) -> bool {
+        self.symbols
+    }
+
+    /// Caps lock: under `tap_mode` a locked Shift is caps (letters only,
+    /// not shifted digits).
     pub fn caps(&self) -> bool {
-        self.caps
+        self.mods.active().iter().any(|&m| layout::is_shift(m) && self.tap_cycles(m) && self.mods.is_locked(m))
     }
 
     pub fn mods(&self) -> &Modifiers {
@@ -87,9 +132,21 @@ impl Typing {
 
     /// A modifier other than Shift is on, so keys go out as shortcuts.
     pub fn command_active(&self) -> bool {
-        self.mods.active().iter().any(|&m| !layout::is_shift(m))
+        self.command_modifier().is_some()
     }
 
+    /// The command modifier that is on, so its shortcut hints can show.
+    pub fn command_modifier(&self) -> Option<u16> {
+        self.mods.active().into_iter().find(|&m| !layout::is_shift(m))
+    }
+
+    /// Shift counts as held for what a key types: a one-shot always does;
+    /// under `tap_mode` a locked Shift is caps instead of a held Shift.
+    pub fn shift_held(&self) -> bool {
+        self.mods.active().iter().any(|&m| layout::is_shift(m) && (!self.tap_cycles(m) || !self.mods.is_locked(m)))
+    }
+
+    /// A Shift modifier is on at all (one-shot or locked).
     pub fn shift_active(&self) -> bool {
         self.mods.active().iter().any(|&m| layout::is_shift(m))
     }
@@ -97,6 +154,50 @@ impl Typing {
     /// Clear one-shot modifiers; locked ones stay.
     pub fn clear_mods(&mut self) {
         self.mods.clear_one_shot();
+    }
+
+    /// Set the `modifier_tap` mode.
+    pub fn set_tap_mode(&mut self, tap_mode: bool) {
+        self.tap_mode = tap_mode;
+    }
+
+    /// Set the `tap_modifiers` list (`tap_mode` must also be on).
+    pub fn set_tap_modifiers(&mut self, mods: Vec<u16>) {
+        self.tap_mods = mods;
+    }
+
+    /// Whether a tap on `code` cycles one-shot → locked → off (vs. sending
+    /// the modifier alone).
+    pub fn tap_cycles(&self, code: u16) -> bool {
+        self.tap_mode && self.tap_mods.contains(&code)
+    }
+
+    /// `caps_double_tap_ms`.
+    pub fn set_caps_window(&mut self, ms: u64) {
+        self.caps_window = Duration::from_millis(ms);
+    }
+
+    /// Set `auto_caps`.
+    pub fn set_auto_caps(&mut self, on: bool) {
+        self.auto_caps = on;
+    }
+
+    /// Set `double_space_period`.
+    pub fn set_double_space(&mut self, on: bool) {
+        self.double_space = on;
+    }
+
+    /// The sink's view of the text before the cursor (see `field_before`).
+    pub fn set_field_before(&mut self, text: Option<String>) {
+        self.field_before = text;
+    }
+
+    /// A sentence start (an empty field, after a ". ", after a newline):
+    /// with `auto_caps`, Shift one-shots for the next letter. Never disarms.
+    pub fn sentence_start(&mut self) {
+        if self.auto_caps && !self.shift_active() && !self.caps() {
+            self.mods.cycle(layout::MOD_SHIFT_L);
+        }
     }
 
     /// A click on a modifier. One that's on (one-shot or locked) turns off;
@@ -128,12 +229,32 @@ impl Typing {
         // A reset can also mean that learning has just been enabled.
         // Do not flush undo's previous word into the new state.
         self.restorable = None;
+        self.last_char = None;
+        self.last_space = None;
+        self.period_undo = false;
+        self.cap_next = false;
         self.end_word(false)
     }
 
-    /// A long press (or right click) on a modifier: off -> one key -> locked -> off.
-    pub fn long_press(&mut self, code: u16) {
-        self.mods.cycle(code);
+    /// A long press (or right click) on a modifier. On a tap-cycling
+    /// modifier the cycle is the tap; its long press instead sends the
+    /// modifier alone — except Shift, where it engages caps (locked
+    /// Shift). On the rest a long press cycles off → one-shot → locked →
+    /// off: the "hold to arm" gesture for fire-once keys like Super.
+    pub fn long_press(&mut self, code: u16) -> Vec<Output> {
+        if !self.tap_cycles(code) {
+            self.mods.cycle(code);
+            return Vec::new();
+        }
+        if layout::is_shift(code) {
+            self.mods.lock(code);
+            Vec::new()
+        } else if self.mods.is_active(code) {
+            self.mods.release(code);
+            Vec::new()
+        } else {
+            vec![Output::Key { code, held: Vec::new() }]
+        }
     }
 
     pub fn cancel_long_press(&mut self, code: u16, previous: crate::modifiers::Latch) {
@@ -141,8 +262,9 @@ impl Typing {
     }
 
     /// A finger rests on a modifier while others type: on until it lifts.
+    /// Not a lock, so a held Shift is not caps under tap mode.
     pub fn hold_modifier(&mut self, code: u16) {
-        self.mods.lock(code);
+        self.mods.hold(code);
     }
 
     /// The finger lifted.
@@ -199,6 +321,8 @@ impl Typing {
     pub fn key(&mut self, key: Key, right_click: bool, keymap: Option<&mut SystemKeymap>) -> Vec<Output> {
         // Only the very next key can take back the space after a suggestion.
         let auto_space = std::mem::take(&mut self.auto_space);
+        // And only the very next Backspace undoes a double space's ". ".
+        let period_undo = std::mem::take(&mut self.period_undo);
         // Likewise, only the very next key can undo a digit or symbol.
         self.undid = false;
         let undo = self.restorable.take();
@@ -213,6 +337,8 @@ impl Typing {
                 self.word = undo.word;
                 self.previous = undo.previous;
                 self.undid = true;
+                self.last_char = None;
+                self.last_space = None;
                 out.push(Output::Key { code: key.code, held: self.mods.active() });
                 self.clear_mods();
                 return out;
@@ -222,19 +348,47 @@ impl Typing {
         match key.kind {
             Kind::Resize => return out,
             Kind::Modifier(_) => {
-                out.extend(self.modifier_click(key.code));
-                return out;
-            }
-            Kind::Caps => {
-                self.caps = !self.caps;
-                if let Some(km) = keymap {
-                    km.reset_compose();
+                // Tap-cycling modifiers go one-shot → locked → off on a
+                // tap; a locked Shift is caps, but only on a quick second
+                // tap — a slow second tap turns it off. A tap on the rest
+                // sends the modifier alone, as a click always has.
+                if self.tap_cycles(key.code) {
+                    if layout::is_shift(key.code) && self.mods.is_one_shot(key.code) {
+                        if self.shift_tap_at.is_some_and(|t| t.elapsed() < self.caps_window) {
+                            self.mods.lock(key.code);
+                        } else {
+                            self.mods.release(key.code);
+                        }
+                    } else {
+                        self.mods.cycle(key.code);
+                        if layout::is_shift(key.code) && self.mods.is_one_shot(key.code) {
+                            self.shift_tap_at = Some(Instant::now());
+                        }
+                    }
+                } else {
+                    out.extend(self.modifier_click(key.code));
                 }
                 return out;
             }
+            Kind::Symbols => {
+                self.symbols = !self.symbols;
+                self.clear_mods();
+                return out;
+            }
             Kind::Special(_) => {
+                // Enter is the way off the symbols layer, like on GBoard;
+                // Backspace keeps it — it deletes the symbol just typed.
+                if key.code == layout::KEY_ENTER {
+                    self.symbols = false;
+                }
                 let backspace = key.code == layout::KEY_BACKSPACE && !self.command_active();
-                if backspace
+                if backspace && period_undo {
+                    // Undo the ". " a double space just made — the quick
+                    // way to type real double spaces, e.g. in code.
+                    out.push(Output::Replace { delete: ". ".into(), text: "  ".into() });
+                    self.last_char = Some(' ');
+                    self.last_space = None;
+                } else if backspace
                     && let Some(km) = keymap
                     && km.compose_pending()
                 {
@@ -242,6 +396,10 @@ impl Typing {
                     km.reset_compose();
                 } else {
                     out.push(Output::Key { code: key.code, held: self.mods.active() });
+                    // A newline also starts a sentence.
+                    self.cap_next |= key.code == layout::KEY_ENTER;
+                    self.last_char = None;
+                    self.last_space = None;
                     if !backspace {
                         let learn = matches!(key.code, layout::KEY_ENTER | layout::KEY_TAB);
                         out.extend(self.end_word(learn));
@@ -252,26 +410,67 @@ impl Typing {
                 }
             }
             Kind::Space | Kind::Char => match keymap {
-                Some(km) if !self.command_active() => {
-                    let shift = right_click || self.shift_active();
-                    if let Typed::Text(text) = km.press(key.code, shift, self.caps) {
+                Some(km) if !self.command_active() || self.symbols => {
+                    let shift = right_click || self.shift_held();
+                    // The symbols layer replaces what the keymap gives.
+                    let symbol = self.symbols.then(|| layout::symbol_label(key.code)).flatten();
+                    let typed = match symbol {
+                        Some(text) => Typed::Text(text.to_string()),
+                        None => km.press(key.code, shift, self.caps()),
+                    };
+                    // A key the layer has no symbol for is the way back to
+                    // letters (GBoard's ?123 convention) — except the digits
+                    // row, which belongs to the symbol page's number band.
+                    let digit_row = (2..=13).contains(&key.code) || key.code == 41;
+                    if self.symbols && symbol.is_none() && !digit_row {
+                        self.symbols = false;
+                    }
+                    if let Typed::Text(text) = typed {
                         let wordy = text.chars().all(|c| c.is_alphabetic() || c == '\'');
                         let replaced = auto_space && attaches_to_word(&text);
-                        if replaced {
-                            out.push(Output::Replace { delete: " ".into(), text: text.clone() });
+                        // A second space right after a word: ". " instead.
+                        let double_space = text == " "
+                            && self.double_space
+                            && self
+                                .last_space
+                                .is_some_and(|(before, at)| at.elapsed() < DOUBLE_SPACE && (before.is_alphanumeric() || before == '\''));
+                        if double_space {
+                            self.last_space = None;
+                            self.last_char = Some(' ');
+                            self.cap_next = true;
+                            self.period_undo = true;
+                            out.push(Output::Replace { delete: " ".into(), text: ". ".into() });
                         } else {
-                            out.push(Output::Text(text.clone()));
-                        }
-                        if wordy {
-                            self.word.push_str(&text);
-                        } else if text != " " && !replaced && text.chars().count() == 1 {
-                            // One Backspace deletes exactly this character, so
-                            // keep what it ended in case that comes next.
-                            let (word, previous) = (self.word.clone(), self.previous.clone());
-                            let learn = self.finish_word(true, false);
-                            self.restorable = Some(Undo { word, previous, learn });
-                        } else {
-                            out.extend(self.finish_word(true, text == " "));
+                            if text == " " {
+                                // The char before this space: the field's
+                                // own text where it can be read — it
+                                // survives the backspaces and resets that
+                                // clear `last_char` — which is the fallback.
+                                let before = self.field_before.as_deref().and_then(|t| t.chars().last()).or(self.last_char);
+                                self.cap_next |= matches!(before, Some('.' | '!' | '?'));
+                                self.last_space = before.map(|c| (c, Instant::now()));
+                            } else {
+                                // The window is for a second space right
+                                // after the first — a key between ends it.
+                                self.last_space = None;
+                            }
+                            if replaced {
+                                out.push(Output::Replace { delete: " ".into(), text: text.clone() });
+                            } else {
+                                out.push(Output::Text(text.clone()));
+                            }
+                            if wordy {
+                                self.word.push_str(&text);
+                            } else if text != " " && !replaced && text.chars().count() == 1 {
+                                // One Backspace deletes exactly this character, so
+                                // keep what it ended in case that comes next.
+                                let (word, previous) = (self.word.clone(), self.previous.clone());
+                                let learn = self.finish_word(true, false);
+                                self.restorable = Some(Undo { word, previous, learn });
+                            } else {
+                                out.extend(self.finish_word(true, text == " "));
+                            }
+                            self.last_char = text.chars().last();
                         }
                     }
                 }
@@ -282,11 +481,45 @@ impl Typing {
                     }
                     out.push(Output::Key { code: key.code, held });
                     out.extend(self.end_word(false));
+                    self.last_char = None;
+                    self.last_space = None;
                 }
             },
         }
         self.clear_mods();
+        if std::mem::take(&mut self.cap_next) {
+            self.sentence_start();
+        }
         out
+    }
+
+    /// A word delete from a backspace swipe (Ctrl+Backspace): the word in
+    /// the field is gone, so the word and the space before it are forgotten.
+    pub fn word_delete(&mut self) -> Vec<Output> {
+        self.restorable = None;
+        self.word.clear();
+        self.previous = None;
+        self.last_char = None;
+        self.last_space = None;
+        vec![Output::Key { code: layout::KEY_BACKSPACE, held: vec![layout::MOD_CTRL_L] }]
+    }
+
+    /// A pick from the alternates popup: the press's `typed` was held back
+    /// and never sent, so `pick` simply goes out. `word` already recorded
+    /// `typed`, so its end swaps to the pick.
+    pub fn pick_alternate(&mut self, typed: &str, pick: &str) -> Vec<Output> {
+        self.undid = false;
+        self.auto_space = false;
+        self.last_char = pick.chars().last();
+        self.last_space = None;
+        if self.word.ends_with(typed) {
+            self.word.truncate(self.word.len() - typed.len());
+            if pick.chars().all(|c| c.is_alphabetic() || c == '\'') {
+                self.word.push_str(pick);
+            }
+        }
+        self.clear_mods();
+        vec![Output::Text(pick.into())]
     }
 
     /// A click on a suggestion: complete the word and add a space.
@@ -301,6 +534,9 @@ impl Typing {
         self.word = suggestion.to_string();
         out.extend(self.finish_word(true, true));
         self.auto_space = true;
+        // The suggestion went out with a space after it, for double-space.
+        self.last_char = Some(' ');
+        self.last_space = suggestion.chars().last().map(|c| (c, Instant::now()));
         self.clear_mods();
         out
     }
@@ -426,6 +662,13 @@ mod tests {
             }
             text
         }
+
+        /// `modifier_tap = toggle`, with every named modifier tap-cycling.
+        fn tap_mode(&mut self) {
+            self.typing.set_tap_mode(true);
+            self.typing.set_tap_modifiers(layout::tap_modifiers("shift ctrl alt altgr super"));
+            self.typing.set_caps_window(300);
+        }
     }
 
     fn text(s: &str) -> Output {
@@ -539,10 +782,13 @@ mod tests {
     #[test]
     fn caps_shifts_letters_but_not_digits() {
         let mut t = Test::new("us");
-        t.click(layout::KEY_CAPSLOCK);
+        t.tap_mode();
+        t.click(MOD_SHIFT_L);
+        t.click(MOD_SHIFT_L);
         assert!(t.typing.caps());
         assert_eq!(t.type_keys(&[KEY_H, KEY_I, KEY_1]), "HI1");
-        t.click(layout::KEY_CAPSLOCK);
+        t.click(MOD_SHIFT_L);
+        assert!(!t.typing.caps());
         assert_eq!(t.type_keys(&[KEY_H]), "h");
     }
 
@@ -663,11 +909,14 @@ mod tests {
     }
 
     #[test]
-    fn caps_cancels_a_pending_dead_key() {
+    fn a_dead_key_composes_under_caps() {
         let mut t = Test::new("de");
+        t.tap_mode();
         t.click(KEY_GRAVE);
-        t.click(layout::KEY_CAPSLOCK);
-        assert_eq!(t.type_keys(&[KEY_E]), "E");
+        t.click(MOD_SHIFT_L);
+        t.click(MOD_SHIFT_L);
+        assert!(t.typing.caps());
+        assert_eq!(t.type_keys(&[KEY_E]), "Ê");
     }
 
     #[test]
@@ -1068,5 +1317,332 @@ mod tests {
         f.held.hold(learn("we"));
         f.held.clear();
         assert!(f.held.confirmed(|_| true).is_empty());
+    }
+
+    #[test]
+    fn a_tap_cycles_shift_oneshot_caps_off() {
+        let mut t = Test::new("us");
+        t.tap_mode();
+        assert_eq!(t.click(MOD_SHIFT_L), []);
+        assert!(t.typing.shift_held());
+        assert!(!t.typing.caps());
+        assert_eq!(t.click(MOD_SHIFT_L), []);
+        // A locked Shift is caps: it doesn't count as a held Shift.
+        assert!(!t.typing.shift_held());
+        assert!(t.typing.caps());
+        assert_eq!(t.click(MOD_SHIFT_L), []);
+        assert!(!t.typing.shift_active());
+        assert!(!t.typing.caps());
+    }
+
+    #[test]
+    fn caps_capitalizes_letters_but_not_digits() {
+        let mut t = Test::new("us");
+        t.tap_mode();
+        t.click(MOD_SHIFT_L);
+        t.click(MOD_SHIFT_L);
+        assert_eq!(t.type_keys(&[KEY_H, KEY_I]), "HI");
+        assert_eq!(t.type_keys(&[KEY_4, KEY_5]), "45");
+    }
+
+    /// The `?123` key — found by kind since it shares code 0 with the grip.
+    fn symbols_key() -> Key {
+        [false, true]
+            .iter()
+            .flat_map(|&iso| layout::rows(iso, true))
+            .flatten()
+            .find(|k| matches!(k.kind, Kind::Symbols))
+            .expect("a ?123 key")
+    }
+
+    #[test]
+    fn the_symbols_layer_types_symbols_until_toggled_back() {
+        let mut t = Test::new("us");
+        let symbols = symbols_key();
+        t.typing.key(symbols, false, Some(&mut t.km));
+        assert!(t.typing.symbols());
+        assert_eq!(t.type_keys(&[KEY_A, KEY_Q, KEY_SLASH]), "@~…");
+        // The layer is sticky — a second tap returns to letters.
+        t.typing.key(symbols, false, Some(&mut t.km));
+        assert!(!t.typing.symbols());
+        assert_eq!(t.type_keys(&[KEY_A]), "a");
+    }
+
+    #[test]
+    fn keys_off_the_symbol_map_still_type_normally_on_the_layer() {
+        let mut t = Test::new("us");
+        t.typing.key(symbols_key(), false, Some(&mut t.km));
+        assert_eq!(t.type_keys(&[KEY_1, KEY_4]), "14");
+    }
+
+    #[test]
+    fn space_and_enter_leave_the_symbols_layer() {
+        let mut t = Test::new("us");
+        t.typing.key(symbols_key(), false, Some(&mut t.km));
+        assert_eq!(t.type_keys(&[KEY_A, KEY_SPACE]), "@ ");
+        assert!(!t.typing.symbols());
+        t.typing.key(symbols_key(), false, Some(&mut t.km));
+        t.click(KEY_ENTER);
+        assert!(!t.typing.symbols());
+    }
+
+    #[test]
+    fn digits_and_backspace_keep_the_symbols_layer() {
+        let mut t = Test::new("us");
+        t.typing.key(symbols_key(), false, Some(&mut t.km));
+        t.type_keys(&[KEY_1]);
+        assert!(t.typing.symbols());
+        t.click(KEY_BACKSPACE);
+        assert!(t.typing.symbols());
+    }
+
+    #[test]
+    fn a_one_shot_shift_shifts_once() {
+        let mut t = Test::new("us");
+        t.tap_mode();
+        t.click(MOD_SHIFT_L);
+        assert_eq!(t.type_keys(&[KEY_H, KEY_I]), "Hi");
+        assert!(!t.typing.shift_active());
+    }
+
+    #[test]
+    fn a_shift_hold_engages_caps() {
+        let mut t = Test::new("us");
+        t.tap_mode();
+        assert_eq!(t.typing.long_press(MOD_SHIFT_L), []);
+        assert!(t.typing.caps());
+        assert_eq!(t.type_keys(&[KEY_H, KEY_I]), "HI");
+    }
+
+    #[test]
+    fn a_modifier_tap_sends_no_key() {
+        let mut t = Test::new("us");
+        t.tap_mode();
+        assert_eq!(t.click(MOD_SUPER_L), []);
+        assert!(t.typing.mods().is_active(MOD_SUPER_L));
+    }
+
+    #[test]
+    fn a_modifier_off_the_tap_list_fires_once_and_holds_to_arm() {
+        let mut t = Test::new("us");
+        t.typing.set_tap_mode(true);
+        t.typing.set_tap_modifiers(layout::tap_modifiers("shift ctrl alt"));
+        // Super fires once on tap, like the key.
+        assert_eq!(t.click(MOD_SUPER_L), [Output::Key { code: MOD_SUPER_L, held: vec![] }]);
+        assert!(!t.typing.mods().is_active(MOD_SUPER_L));
+        // Holding it arms it for a chord instead; the chord spends it.
+        assert_eq!(t.typing.long_press(MOD_SUPER_L), []);
+        assert!(t.typing.mods().is_active(MOD_SUPER_L));
+        assert_eq!(t.click(KEY_C), [Output::Key { code: KEY_C, held: vec![MOD_SUPER_L] }]);
+        assert!(!t.typing.mods().is_active(MOD_SUPER_L));
+        // Two holds lock it on for repeated chords; a tap takes it off.
+        t.typing.long_press(MOD_SUPER_L);
+        t.typing.long_press(MOD_SUPER_L);
+        assert_eq!(t.click(KEY_C), [Output::Key { code: KEY_C, held: vec![MOD_SUPER_L] }]);
+        assert_eq!(t.click(KEY_C), [Output::Key { code: KEY_C, held: vec![MOD_SUPER_L] }]);
+        t.click(MOD_SUPER_L);
+        assert!(!t.typing.mods().is_active(MOD_SUPER_L));
+    }
+
+    #[test]
+    fn a_slow_second_shift_tap_turns_off_not_caps() {
+        let mut t = Test::new("us");
+        t.tap_mode();
+        // The caps window is measured from the tap that armed Shift; an
+        // expired window (0ms here) makes the second tap just turn it off.
+        t.typing.set_caps_window(0);
+        assert_eq!(t.click(MOD_SHIFT_L), []);
+        assert!(t.typing.shift_held());
+        assert_eq!(t.click(MOD_SHIFT_L), []);
+        assert!(!t.typing.shift_active());
+        assert!(!t.typing.caps());
+    }
+
+    #[test]
+    fn a_modifier_hold_sends_it_alone() {
+        let mut t = Test::new("us");
+        t.tap_mode();
+        assert_eq!(t.typing.long_press(MOD_SUPER_L), [Output::Key { code: MOD_SUPER_L, held: vec![] }]);
+        // And it turns a live one off, like the click did.
+        t.click(MOD_CTRL_L); // one-shot
+        assert_eq!(t.typing.long_press(MOD_CTRL_L), []);
+        assert!(!t.typing.mods().is_active(MOD_CTRL_L));
+    }
+
+    #[test]
+    fn a_ctrl_tap_arms_a_shortcut() {
+        let mut t = Test::new("us");
+        t.tap_mode();
+        t.click(MOD_CTRL_L);
+        assert_eq!(t.click(KEY_C), [Output::Key { code: KEY_C, held: vec![MOD_CTRL_L] }]);
+        assert!(!t.typing.command_active());
+    }
+
+    #[test]
+    fn a_popup_pick_types_instead_of_the_held_back_press() {
+        let mut t = Test::new("us");
+        t.click(KEY_H);
+        t.click(KEY_E);
+        assert_eq!(t.typing.word(), "he");
+        assert_eq!(t.typing.pick_alternate("e", "é"), [text("é")]);
+        assert_eq!(t.typing.word(), "hé");
+        // The word the pick finished is what gets learned.
+        assert_eq!(t.click(KEY_SPACE), [text(" "), Output::Learn("hé".into())]);
+    }
+
+    #[test]
+    fn a_popup_pick_after_a_one_shot_shift_types_instead() {
+        let mut t = Test::new("us");
+        t.tap_mode();
+        // Shift armed then a key: the pick replaces the shifted glyph.
+        assert_eq!(t.click(MOD_SHIFT_L), []);
+        assert_eq!(t.click(KEY_SEMICOLON), [text(":")]);
+        assert_eq!(t.typing.pick_alternate(":", ";"), [text(";")]);
+        // Shift armed and tapped back off, then a key: same pick works.
+        t.typing.set_caps_window(0);
+        assert_eq!(t.click(MOD_SHIFT_L), []);
+        assert_eq!(t.click(MOD_SHIFT_L), []);
+        assert_eq!(t.click(KEY_SEMICOLON), [text(";")]);
+        assert_eq!(t.typing.pick_alternate(";", ":"), [text(":")]);
+    }
+
+    #[test]
+    fn a_popup_pick_after_a_symbol_keeps_the_word_gone() {
+        let mut t = Test::new("us");
+        t.type_keys(&[KEY_H, KEY_I]);
+        t.click(KEY_4);
+        assert_eq!(t.typing.pick_alternate("4", "⁴"), [text("⁴")]);
+        assert_eq!(t.typing.word(), "");
+    }
+
+    #[test]
+    fn a_sentence_start_arms_shift() {
+        let mut t = Test::new("us");
+        t.typing.set_auto_caps(true);
+        t.typing.sentence_start();
+        assert!(t.typing.shift_held());
+        // Again doesn't cycle to caps: it only arms.
+        t.typing.sentence_start();
+        assert!(t.typing.shift_held());
+        // And it spends on the next letter.
+        assert_eq!(t.type_keys(&[KEY_H, KEY_I]), "Hi");
+        assert!(!t.typing.shift_active());
+    }
+
+    #[test]
+    fn a_period_space_arms_shift() {
+        let mut t = Test::new("us");
+        t.typing.set_auto_caps(true);
+        t.type_keys(&[KEY_H, KEY_I]);
+        t.click(KEY_DOT);
+        assert!(!t.typing.shift_active());
+        t.click(KEY_SPACE);
+        assert!(t.typing.shift_held());
+    }
+
+    #[test]
+    fn sentence_marks_arm_shift() {
+        let mut t = Test::new("us");
+        t.typing.set_auto_caps(true);
+        // "!" and "?" count too; other marks (",") do not.
+        for mark in [KEY_1, KEY_SLASH] {
+            t.type_keys(&[KEY_H, KEY_I]);
+            t.arm(MOD_SHIFT_L);
+            t.click(mark);
+            assert!(!t.typing.shift_active());
+            t.click(KEY_SPACE);
+            assert!(t.typing.shift_held(), "mark {mark} should arm");
+            t.typing.clear_mods();
+        }
+        t.type_keys(&[KEY_H, KEY_I]);
+        t.click(KEY_COMMA);
+        t.click(KEY_SPACE);
+        assert!(!t.typing.shift_held());
+    }
+
+    #[test]
+    fn enter_arms_shift_for_the_new_line() {
+        let mut t = Test::new("us");
+        t.typing.set_auto_caps(true);
+        t.click(KEY_ENTER);
+        assert!(t.typing.shift_held());
+    }
+
+    #[test]
+    fn a_second_space_after_a_word_types_a_period() {
+        let mut t = Test::new("us");
+        t.typing.set_double_space(true);
+        t.typing.set_auto_caps(true);
+        t.type_keys(&[KEY_H, KEY_I]);
+        assert_eq!(t.click(KEY_SPACE), [text(" "), Output::Learn("hi".into())]);
+        assert_eq!(t.click(KEY_SPACE), [Output::Replace { delete: " ".into(), text: ". ".into() }]);
+        // The ". " is a sentence start: Shift one-shots for the next word.
+        assert!(t.typing.shift_held());
+        assert_eq!(t.type_keys(&[KEY_W]), "W");
+    }
+
+    #[test]
+    fn a_second_space_without_a_word_just_spaces() {
+        let mut t = Test::new("us");
+        t.typing.set_double_space(true);
+        assert_eq!(t.click(KEY_SPACE), [text(" ")]);
+        assert_eq!(t.click(KEY_SPACE), [text(" ")]);
+        // And after punctuation the space after it isn't a word's.
+        t.type_keys(&[KEY_H, KEY_I]);
+        t.click(KEY_DOT);
+        t.click(KEY_SPACE);
+        assert_eq!(t.click(KEY_SPACE), [text(" ")]);
+    }
+
+    #[test]
+    fn a_backspace_then_double_space_still_types_a_period() {
+        let mut t = Test::new("us");
+        t.typing.set_double_space(true);
+        t.type_keys(&[KEY_H, KEY_I]);
+        t.click(KEY_BACKSPACE);
+        // The Backspace cleared `last_char`, but the field still ends in
+        // "h" — the space's check reads the field where it can.
+        t.typing.set_field_before(Some("h".into()));
+        assert_eq!(t.click(KEY_SPACE), [text(" ")]);
+        t.typing.set_field_before(Some("h ".into()));
+        assert_eq!(t.click(KEY_SPACE), [Output::Replace { delete: " ".into(), text: ". ".into() }]);
+    }
+
+    #[test]
+    fn a_backspace_undoes_a_double_spaces_period() {
+        let mut t = Test::new("us");
+        t.typing.set_double_space(true);
+        t.type_keys(&[KEY_H, KEY_I]);
+        t.click(KEY_SPACE);
+        assert_eq!(t.click(KEY_SPACE), [Output::Replace { delete: " ".into(), text: ". ".into() }]);
+        // The very next Backspace turns it back into two spaces —
+        // the escape for typing code.
+        assert_eq!(t.click(KEY_BACKSPACE), [Output::Replace { delete: ". ".into(), text: "  ".into() }]);
+        // Only that one: the next Backspace is ordinary.
+        assert_eq!(t.click(KEY_BACKSPACE), [Output::Key { code: KEY_BACKSPACE, held: Vec::new() }]);
+    }
+
+    #[test]
+    fn a_key_between_ends_the_period_undo() {
+        let mut t = Test::new("us");
+        t.typing.set_double_space(true);
+        t.type_keys(&[KEY_H, KEY_I]);
+        t.click(KEY_SPACE);
+        t.click(KEY_SPACE);
+        t.type_keys(&[KEY_1]);
+        assert_eq!(t.click(KEY_BACKSPACE), [Output::Key { code: KEY_BACKSPACE, held: Vec::new() }]);
+    }
+
+    #[test]
+    fn a_held_shift_chords_without_being_caps() {
+        let mut t = Test::new("us");
+        t.tap_mode();
+        t.typing.hold_modifier(MOD_SHIFT_L);
+        assert!(t.typing.shift_held());
+        assert!(!t.typing.caps());
+        assert_eq!(t.type_keys(&[KEY_H, KEY_4]), "H$");
+        t.typing.release_modifier(MOD_SHIFT_L);
+        assert!(!t.typing.shift_active());
+        assert_eq!(t.type_keys(&[KEY_H]), "h");
     }
 }

@@ -52,8 +52,13 @@ use wayland_protocols::wp::input_method::zv1::client::{
 };
 use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::ZwpRelativePointerV1;
 use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
+use wayland_protocols::xdg::activation::v1::client::{
+    xdg_activation_token_v1::{self, XdgActivationTokenV1},
+    xdg_activation_v1::XdgActivationV1,
+};
 
-use crate::config::{Config, ThemeChoice, data_dir};
+use crate::config::{Config, ModifierTap, ThemeChoice, data_dir};
+use crate::feedback::Feedback;
 use crate::keymap::SystemKeymap;
 use crate::keys::Keys;
 use crate::layout::{self, Key, Kind, Rect, SUGGESTION_SLOTS, Target};
@@ -69,8 +74,6 @@ use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKd
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
-const REPEAT_DELAY: Duration = Duration::from_millis(400);
-const REPEAT_INTERVAL: Duration = Duration::from_millis(100);
 /// Holding a modifier this long arms it (or locks it, or turns it off).
 const LONG_PRESS: Duration = Duration::from_millis(500);
 /// How long the keyboard waits after a text field loses focus before an
@@ -93,6 +96,19 @@ const MIN_H: u32 = 170;
 /// Upper bound for a saved size, before any output is known to fit it to.
 const MAX_SIDE: u32 = 8192;
 
+/// Tracing for the press/popup/sink path: on while `data_dir()/debug`
+/// exists, appending to `debug.log` next to it. A file, so it needs no
+/// restart and works however the daemon was launched.
+fn dlog(msg: impl std::fmt::Display) {
+    use std::io::Write;
+    let dir = crate::config::data_dir();
+    if dir.join("debug").exists()
+        && let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("debug.log"))
+    {
+        let _ = writeln!(file, "{msg}");
+    }
+}
+
 enum Drag {
     /// Moved with relative pointer deltas (surface-local positions shift as it moves).
     Move { offset: (f64, f64), start_margin: (i32, i32) },
@@ -104,6 +120,68 @@ enum Drag {
     /// stays put, so surface-local positions stay valid. Keeps square keys
     /// unless `free`.
     Resize { start_local: (f64, f64), start_size: (u32, u32), free: bool },
+}
+
+/// A held key: a long press if it stays down, a tap if released first.
+struct Hold {
+    token: RegistrationToken,
+    row: usize,
+    index: usize,
+    kind: HoldKind,
+}
+
+enum HoldKind {
+    /// A modifier: firing is its long press.
+    Modifier,
+    /// A character, held back uncommitted: firing opens its alternates
+    /// popup, carrying the press's output for a tap to send or a pick to
+    /// replace in `word` only — the field never saw it, so nothing is
+    /// ever taken back.
+    Popup(PendingPress),
+    /// The spacebar: firing starts the cursor slide; released first it's
+    /// a tap, so the key types on release like a modifier's.
+    Cursor,
+}
+
+/// What a character press computed but did not send: held back while its
+/// long press could still become a popup pick. Committed on tap-release,
+/// or swapped for the pick — so the field never has to take a character
+/// back.
+struct PendingPress {
+    /// The text the press computed; `word` already recorded it.
+    typed: String,
+    outputs: Vec<Output>,
+}
+
+/// Holding the spacebar: horizontal drags emit arrows (`spacebar_cursor`).
+/// `swipe_deadzone` pixels do nothing; `spacebar_accel` scales the count by
+/// how far the drag has gone, so a long flick covers more text.
+struct CursorSlide {
+    /// The drag's start x; re-anchored to the deadzone's edge, so crossing
+    /// it doesn't emit a burst of arrows.
+    anchor: f64,
+    /// Whether the deadzone was crossed and the anchor moved.
+    armed: bool,
+    /// Arrows emitted so far, signed by direction.
+    emitted: i32,
+    /// Logical pixels per arrow before acceleration.
+    step: f64,
+    /// Acceleration: `accel` × distance-in-steps more arrows (0 = linear).
+    accel: f64,
+}
+
+/// The alternates strip a character's long press opened: sliding picks a
+/// cell, and on release the pick goes out instead of the held-back press.
+struct Popup {
+    row: usize,
+    index: usize,
+    /// The press's held-back output: a pick replaces it in `word`, and a
+    /// popup lost to a second finger commits it as a tap.
+    pending: PendingPress,
+    items: Vec<String>,
+    /// The cell under the pointer. `Some` right away under
+    /// `hold_alternates`: a hold-and-release types the hinted item.
+    selected: Option<usize>,
 }
 
 pub struct App {
@@ -159,12 +237,29 @@ pub struct App {
     /// The active finger's long press has fired, but is still cancelable.
     touch_cycle: Option<(u16, Latch)>,
     pointer_serial: u32,
+    /// The seat, and the serial of the last press on it: what an activation
+    /// token needs to prove a user asked for the settings window.
+    seat: Option<wl_seat::WlSeat>,
+    press_serial: u32,
+    /// Wayland's activation handshake, used to bring settings forward.
+    activation: Option<XdgActivationV1>,
+    /// A token is being minted for the settings gear: its press is done when
+    /// `Done` (or the fallback timer) arrives.
+    settings_token: Option<XdgActivationTokenV1>,
     relative_state: RelativePointerState,
     relative_pointer: Option<ZwpRelativePointerV1>,
     /// When relative motion last arrived: a recent one means the pointer is a mouse.
     last_relative: Option<Instant>,
     /// The output the panel is on (from wl_surface.enter); its size bounds the panel.
     panel_output: Option<wl_output::WlOutput>,
+    /// The global shortcuts kglobalacceld reported for `shortcut_mask`'s
+    /// modifier combo, as (key code, name): real bindings for the corner
+    /// hints an armed modifier shows.
+    shortcut_hints: Vec<(u16, String)>,
+    /// Qt modifier bits the hints were fetched for; 0 while none is armed.
+    shortcut_mask: i32,
+    /// kglobalacceld answered for the current mask.
+    shortcut_ready: bool,
     learned_save_pending: bool,
     /// Finished words waiting for their field to show them.
     unconfirmed: Unconfirmed,
@@ -182,8 +277,15 @@ pub struct App {
     drag: Option<Drag>,
     /// The held key's repeat timer, and the key's code.
     repeat: Option<(RegistrationToken, u16)>,
-    /// A modifier being held: released before `LONG_PRESS` it's a click.
-    hold: Option<(RegistrationToken, usize, usize)>,
+    /// A key being held: released before `LONG_PRESS` it's a click/tap.
+    hold: Option<Hold>,
+    /// The alternates popup a character's long press opened.
+    popup: Option<Popup>,
+    /// A held spacebar's cursor slide (`spacebar_cursor`).
+    cursor_slide: Option<CursorSlide>,
+    /// A held Backspace sliding left (`backspace_swipe`): the x the last
+    /// word delete fired at, and the logical pixels between them.
+    backspace_slide: Option<(f64, f64)>,
     /// Shown because a text field got focus (auto-show), not by the user.
     auto_shown: bool,
     /// On the top layer, below the tray menu, until the pointer comes back.
@@ -238,6 +340,8 @@ pub struct App {
 
     /// Settings, and the panel's position and size (x, y, width, height).
     config: Config,
+    /// The click and rumble on each key press.
+    feedback: Feedback,
     tray: Option<ksni::blocking::Handle<tray::Tray>>,
     renderer: Renderer,
     hits: Vec<(Rect, Target)>,
@@ -262,6 +366,17 @@ impl Dispatch2<OrgKdeKwinFakeInput, App> for ProtocolData {
         _: &mut App,
         _: &OrgKdeKwinFakeInput,
         _: <OrgKdeKwinFakeInput as wayland_client::Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+    }
+}
+impl Dispatch2<XdgActivationV1, App> for ProtocolData {
+    fn event(
+        &self,
+        _: &mut App,
+        _: &XdgActivationV1,
+        _: <XdgActivationV1 as wayland_client::Proxy>::Event,
         _: &Connection,
         _: &QueueHandle<App>,
     ) {
@@ -322,6 +437,29 @@ impl Dispatch2<WpFractionalScaleV1, App> for ProtocolData {
             app.scale120 = scale;
             app.pool = None;
             app.dirty = true;
+        }
+    }
+}
+
+/// The xdg_activation token being minted for a settings-window launch: the
+/// serial of the gear press is what KWin accepts as a raise request.
+struct SettingsToken;
+
+impl Dispatch2<XdgActivationTokenV1, App> for SettingsToken {
+    fn event(
+        &self,
+        app: &mut App,
+        token_obj: &XdgActivationTokenV1,
+        event: xdg_activation_token_v1::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if let xdg_activation_token_v1::Event::Done { token } = event {
+            token_obj.destroy();
+            if app.settings_token.as_ref() == Some(token_obj) {
+                app.settings_token = None;
+            }
+            kde::open_settings(Some(token));
         }
     }
 }
@@ -400,6 +538,11 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
             Notice::Reported => {
                 app.dirty |= was_uncertain != app.sink.text_uncertain();
                 app.confirm_learning(true);
+                // auto_caps: an empty field or a ". " before the cursor.
+                if app.sink.at_sentence_start() {
+                    app.typing.sentence_start();
+                    app.dirty = true;
+                }
             }
             Notice::Committed => app.field_state_committed(),
             Notice::Nothing => {}
@@ -513,6 +656,11 @@ pub fn run(mode: Mode) -> bool {
     }
     predictor.set_use_learned(config.learning);
     let tray = if keyboard { tray::spawn(tx.clone(), &config, input_method.is_some()) } else { None };
+    let feedback = if keyboard {
+        Feedback::new(config.key_sound, config.key_sound_volume, config.key_vibrate, config.key_vibrate_ms)
+    } else {
+        Feedback::disabled()
+    };
 
     let mut app = App {
         conn: conn.clone(),
@@ -547,10 +695,17 @@ pub fn run(mode: Mode) -> bool {
         other_fingers: Vec::new(),
         touch_cycle: None,
         pointer_serial: 0,
+        seat: None,
+        press_serial: 0,
+        activation: globals.bind(&qh, 1..=1, ProtocolData).ok(),
+        settings_token: None,
         relative_state: RelativePointerState::bind(&globals, &qh),
         relative_pointer: None,
         last_relative: None,
         panel_output: None,
+        shortcut_hints: Vec::new(),
+        shortcut_mask: 0,
+        shortcut_ready: false,
         learned_save_pending: false,
         unconfirmed: Unconfirmed::default(),
         config_dirty: false,
@@ -563,6 +718,9 @@ pub fn run(mode: Mode) -> bool {
         drag: None,
         repeat: None,
         hold: None,
+        popup: None,
+        cursor_slide: None,
+        backspace_slide: None,
         auto_shown: false,
         below_menu: false,
         auto_hide: None,
@@ -581,11 +739,20 @@ pub fn run(mode: Mode) -> bool {
         group: 0,
         sink: Sink::new(if keyboard { Keys::new(fake_input) } else { Keys::disabled() }),
         rows: layout::rows(false, false),
-        typing: Typing::new(),
+        typing: {
+            let mut typing = Typing::new();
+            typing.set_tap_mode(config.modifier_tap == ModifierTap::Toggle);
+            typing.set_tap_modifiers(layout::tap_modifiers(&config.tap_modifiers));
+            typing.set_caps_window(config.caps_double_tap_ms);
+            typing.set_auto_caps(config.auto_caps);
+            typing.set_double_space(config.double_space_period);
+            typing
+        },
         predictor,
         suggestions: vec![None; SUGGESTION_SLOTS],
         undo_slots: None,
         config,
+        feedback,
         tray,
         renderer: Renderer::new(),
         hits: Vec::new(),
@@ -739,6 +906,13 @@ impl App {
                 }
                 self.update_tray();
             }
+            Msg::Shortcuts { mask, hints } => {
+                if mask == self.shortcut_mask {
+                    self.shortcut_hints = hints;
+                    self.shortcut_ready = true;
+                    self.dirty = true;
+                }
+            }
             Msg::TabletMode(on) => {
                 self.tablet_mode = on;
                 if !self.auto_show_allowed() {
@@ -778,7 +952,7 @@ impl App {
                         let start_visible = self.config.start_visible;
                         self.hide();
                         self.config.start_visible = start_visible;
-                    } else if self.will_show == Some(true) && (show == Some(true) || self.auto_show_allowed()) {
+                    } else if self.will_show == Some(true) && self.tablet_gate() && (show == Some(true) || self.config.auto_show) {
                         self.queue_auto_show();
                     }
                 }
@@ -795,6 +969,32 @@ impl App {
                 self.config.auto_show = saved.auto_show;
                 self.config.auto_show_tablet_only = saved.auto_show_tablet_only;
                 self.config.opacity = saved.opacity;
+                self.config.modifier_tap = saved.modifier_tap;
+                self.config.hold_alternates = saved.hold_alternates;
+                self.config.auto_caps = saved.auto_caps;
+                self.config.double_space_period = saved.double_space_period;
+                self.config.punct_hold = saved.punct_hold;
+                self.config.spacebar_cursor = saved.spacebar_cursor;
+                self.config.key_repeat_delay = saved.key_repeat_delay;
+                self.config.key_repeat_interval = saved.key_repeat_interval;
+                self.config.backspace_swipe = saved.backspace_swipe;
+                self.config.key_sound = saved.key_sound;
+                self.config.key_sound_volume = saved.key_sound_volume;
+                self.config.key_vibrate = saved.key_vibrate;
+                self.config.key_vibrate_ms = saved.key_vibrate_ms;
+                self.config.tap_modifiers = saved.tap_modifiers;
+                self.config.caps_double_tap_ms = saved.caps_double_tap_ms;
+                self.config.swipe_deadzone = saved.swipe_deadzone;
+                self.config.backspace_swipe_distance = saved.backspace_swipe_distance;
+                self.config.spacebar_accel = saved.spacebar_accel;
+                self.config.spacebar_accel_level = saved.spacebar_accel_level;
+                // Rebuilt: it holds open devices and the click's volume.
+                self.feedback = Feedback::new(saved.key_sound, saved.key_sound_volume, saved.key_vibrate, saved.key_vibrate_ms);
+                self.typing.set_tap_mode(saved.modifier_tap == ModifierTap::Toggle);
+                self.typing.set_tap_modifiers(layout::tap_modifiers(&self.config.tap_modifiers));
+                self.typing.set_caps_window(saved.caps_double_tap_ms);
+                self.typing.set_auto_caps(saved.auto_caps);
+                self.typing.set_double_space(saved.double_space_period);
                 self.predictor.set_use_learned(saved.learning);
                 if pairing_changed {
                     // A word typed before the switch mustn't pair with one after it.
@@ -1067,8 +1267,15 @@ impl App {
 
     /// auto-show's gates that don't wait on KWin: the master switch and
     /// (when on) the tablet-mode policy.
+    /// "Only in tablet mode" — honored literally: on a machine that can
+    /// never be in tablet mode, picking it means never auto-showing.
+    fn tablet_gate(&self) -> bool {
+        !self.config.auto_show_tablet_only || self.tablet_mode
+    }
+
+    /// Whether a focus may pop the keyboard up.
     fn auto_show_allowed(&self) -> bool {
-        self.config.auto_show && (!self.config.auto_show_tablet_only || self.tablet_mode)
+        self.config.auto_show && self.tablet_gate()
     }
 
     /// A text field got focus. Ask KWin whether it would show a virtual
@@ -1132,7 +1339,8 @@ impl App {
                     && app.layer.is_none()
                     && app.sink.in_field()
                     && app.will_show == Some(true)
-                    && (requested || app.auto_show_allowed())
+                    && app.tablet_gate()
+                    && (requested || app.config.auto_show)
                 {
                     // Auto-show doesn't change whether the keyboard shows at login.
                     let start_visible = app.config.start_visible;
@@ -1227,6 +1435,20 @@ impl App {
 
     /// Send what a click typed, then refresh the suggestions.
     fn send(&mut self, outputs: Vec<Output>) {
+        self.send_impl(outputs, true)
+    }
+
+    /// `send` without the key tick: for output held back from a press that
+    /// already ticked — a deferred tap, or its popup pick.
+    fn send_quiet(&mut self, outputs: Vec<Output>) {
+        self.send_impl(outputs, false)
+    }
+
+    fn send_impl(&mut self, outputs: Vec<Output>, tick: bool) {
+        // A repeat, popup pick, or undo has no key press of its own to tick.
+        if tick && outputs.iter().any(|o| matches!(o, Output::Text(_) | Output::Key { .. } | Output::Replace { .. })) {
+            self.feedback.tick();
+        }
         for output in outputs {
             match output {
                 Output::Learn(_) | Output::LearnPair(..) => {
@@ -1238,7 +1460,9 @@ impl App {
                 }
                 output => {
                     self.own_output_at = Some(Instant::now());
+                    let deleted = if let Output::Replace { delete, .. } = &output { delete.clone() } else { String::new() };
                     if self.sink.send(output, self.keymap.as_mut()) == Sent::Cancelled {
+                        dlog(format!("send: replacement cancelled: {}", self.sink.replace_blocked(&deleted)));
                         // The cursor moved off the word the suggestion was
                         // for: start afresh where it is now.
                         let out = self.typing.field_reset(self.keymap.as_mut());
@@ -1322,10 +1546,20 @@ impl App {
         self.send(out);
     }
 
-    fn perform_key(&mut self, row: usize, index: usize, right_click: bool) {
+    /// What a key press computes: its outputs, and the text it types, for
+    /// an alternates popup to hold back. The undo-slot bookkeeping runs
+    /// here, with the compute.
+    fn compute_key(&mut self, row: usize, index: usize, right_click: bool) -> (Vec<Output>, Option<String>) {
         let key = self.rows[row][index];
         let shown = self.suggestions.clone();
+        // The field's text where it can be read, for double-space and
+        // sentence checks that outlast our own bookkeeping.
+        self.typing.set_field_before(self.sink.before_cursor());
         let out = self.typing.key(key, right_click, self.keymap.as_mut());
+        let typed = out.iter().find_map(|o| match o {
+            Output::Text(text) => Some(text.clone()),
+            _ => None,
+        });
         if self.typing.undid() {
             // Arranging from the old slots keeps every word where it was.
             if let Some(slots) = self.undo_slots.take() {
@@ -1334,38 +1568,209 @@ impl App {
         } else {
             self.undo_slots = self.typing.can_undo().then_some(shown);
         }
-        self.send(out);
+        (out, typed)
     }
 
-    /// A modifier was pressed: a long press if still held after `LONG_PRESS`,
-    /// otherwise a click when released (see `on_release`).
-    fn start_hold(&mut self, row: usize, index: usize) {
+    /// The text the key typed, for an alternates popup to take back.
+    fn perform_key(&mut self, row: usize, index: usize, right_click: bool) -> Option<String> {
+        let (out, typed) = self.compute_key(row, index, right_click);
+        self.send(out);
+        typed
+    }
+
+    /// A character key's long-press alternates: its shifted glyph unless
+    /// it's just a case change, then each glyph's accent variants. Every
+    /// symbol is already a tap or Shift-tap on the board, so the popup has
+    /// none. Returns the items and which one the corner hints at — the
+    /// first not already a visible key label.
+    fn alternates(&mut self, code: u16) -> (Vec<String>, Option<usize>) {
+        let Some(km) = self.keymap.as_mut() else { return (Vec::new(), None) };
+        // On the symbols layer the key's glyph is the symbol, not the
+        // keymap's letter.
+        let Some(base) = (if self.typing.symbols() {
+            layout::symbol_label(code).map(|s| s.to_string()).or_else(|| km.label(code, false, false))
+        } else {
+            km.label(code, false, false)
+        }) else {
+            return (Vec::new(), None);
+        };
+        let shifted = if self.typing.symbols() { None } else { km.label(code, true, false) };
+        let mut items: Vec<String> = Vec::new();
+        // `symbol_hints` opts back into leading with a glyph already on
+        // the board (GBoard's touch-&-hold-for-symbols map).
+        if self.config.symbol_hints
+            && let Some(hint) = layout::symbol_hint(&base)
+        {
+            items.push(hint.to_string());
+        }
+        if let Some(shifted) = &shifted
+            && *shifted != base
+            && shifted.to_lowercase() != base.to_lowercase()
+            && !items.contains(shifted)
+        {
+            items.push(shifted.clone());
+        }
+        for glyph in [Some(&base), shifted.as_ref()].into_iter().flatten() {
+            // `punct_hold`: "."'s long press is the punctuation cluster.
+            let table = if self.config.punct_hold && glyph == "." { ",;:!?'…" } else { layout::alternates(glyph) };
+            for ch in table.chars() {
+                let item = ch.to_string();
+                if !items.contains(&item) {
+                    items.push(item);
+                }
+            }
+        }
+        let hint_at = if self.config.symbol_hints {
+            // The user asked for hints at what's already a tap away, so
+            // the first item leads as the hint.
+            (!items.is_empty()).then_some(0)
+        } else {
+            let visible = self.visible_glyphs();
+            items.iter().position(|item| !visible.contains(item))
+        };
+        (items, hint_at)
+    }
+
+    /// Every glyph a key on the board already labels, plain or shifted: a
+    /// popup hint that names one of them only says what's a tap away.
+    fn visible_glyphs(&mut self) -> std::collections::HashSet<String> {
+        let mut glyphs = std::collections::HashSet::new();
+        let Some(km) = self.keymap.as_mut() else { return glyphs };
+        for key in self.rows.iter().flatten().filter(|k| matches!(k.kind, Kind::Char)) {
+            for shift in [false, true] {
+                if let Some(label) = km.label(key.code, shift, false) {
+                    glyphs.insert(label);
+                }
+            }
+        }
+        glyphs
+    }
+
+    /// A character's long press fired: open the alternates strip above it,
+    /// holding the press's output back for a pick or a late tap.
+    fn open_alternates(&mut self, row: usize, index: usize, pending: PendingPress) {
+        let code = self.rows[row][index].code;
+        let (mut items, _) = self.alternates(code);
+        if items.is_empty() {
+            dlog(format!("popup skipped for {code}: no alternates"));
+            self.send_quiet(pending.outputs);
+            return;
+        }
+        // Match the case the press typed: caps, or a one-shot Shift.
+        if self.typing.caps() || (pending.typed.chars().all(|c| c.is_alphabetic()) && pending.typed == pending.typed.to_uppercase()) {
+            for item in &mut items {
+                *item = item.to_uppercase();
+            }
+        }
+        // Nothing is pre-selected: releasing where the hold started
+        // commits the letter; only a deliberate slide onto a cell picks.
+        let selected = None;
+        dlog(format!("popup opened for {code}: typed={:?} selected={selected:?}", pending.typed));
+        self.popup = Some(Popup { row, index, pending, items, selected });
+    }
+
+    /// The popup strip over its key: one cell per item, kept on the panel.
+    /// Returns it and the cell width, in logical pixels.
+    fn popup_strip(&self) -> Option<(Rect, f32)> {
+        let popup = self.popup.as_ref()?;
+        let key = self.hits.iter().find(|(_, t)| *t == Target::Key(popup.row, popup.index))?.0;
+        let (w, _) = self.size();
+        let cell = (key.w * 0.85).max(30.0);
+        let h = key.h * 0.9;
+        let strip_w = cell * popup.items.len() as f32;
+        let x = (key.x + key.w / 2.0 - strip_w / 2.0).clamp(layout::PAD, w as f32 - strip_w - layout::PAD);
+        let y = (key.y - h - layout::PAD * 0.5).max(layout::PAD);
+        Some((Rect { x, y, w: strip_w, h }, cell))
+    }
+
+    /// The popup cell under `pos`: forgiving vertically so a slide keeps a
+    /// cell picked, and clamped at the ends so sliding past them picks the
+    /// edge cells.
+    /// The pointer is over the key a hold started on — where releasing
+    /// commits the press, not an escape.
+    fn on_held_key(&self, row: usize, index: usize) -> bool {
+        matches!(self.hit(self.pointer_pos), Some(Target::Key(r, i)) if r == row && i == index)
+    }
+
+    fn popup_cell(&self, pos: (f64, f64)) -> Option<usize> {
+        let popup = self.popup.as_ref()?;
+        let (rect, cell) = self.popup_strip()?;
+        let (px, py) = (pos.0 as f32, pos.1 as f32);
+        // Slop above and to the sides for overshooting fingers; none
+        // below — dropping back onto the key is an escape, not a pick.
+        if py < rect.y - rect.h * 0.6 || py > rect.y + rect.h || px < rect.x - cell * 0.5 || px > rect.x + rect.w + cell * 0.5 {
+            return None;
+        }
+        Some(((px - rect.x) / cell).clamp(0.0, popup.items.len() as f32 - 1.0) as usize)
+    }
+
+    /// A key was pressed: its long press fires after `LONG_PRESS`, otherwise
+    /// releasing is a click (see `on_release`). What firing does depends on
+    /// `kind` — a modifier's long press, a character's alternates popup,
+    /// the spacebar's cursor slide.
+    fn start_hold(&mut self, row: usize, index: usize, kind: HoldKind) {
         self.stop_repeat();
+        // A hold overwritten without a release leaves its timer armed: it
+        // would fire into (and consume) this one. Drop it.
+        if let Some(stale) = self.hold.take() {
+            self.loop_handle.remove(stale.token);
+            dlog("press: a pending hold was replaced");
+        }
         let timer = Timer::from_duration(LONG_PRESS);
         let token = self.loop_handle.insert_source(timer, move |_, _, app: &mut App| {
-            app.hold = None;
             let code = app.rows[row][index].code;
-            if app.finger.is_some() {
-                app.touch_cycle = Some((code, app.typing.mods().latch(code)));
+            // A tap-cycling modifier's hold is for two-thumb chords — no
+            // long-press action (double-tap is caps now); the release still
+            // taps. Leave the hold for it.
+            if app.hold.as_ref().is_some_and(|h| matches!(h.kind, HoldKind::Modifier)) && app.typing.tap_cycles(code) {
+                return TimeoutAction::Drop;
             }
-            app.typing.long_press(code);
+            // A deferred tap with no alternates opens no popup — the hold
+            // stays so the release still decides where the finger ended.
+            if matches!(app.hold.as_ref().map(|hold| &hold.kind), Some(HoldKind::Popup(_))) && app.alternates(code).0.is_empty() {
+                return TimeoutAction::Drop;
+            }
+            let hold = app.hold.take();
+            match hold.map(|hold| hold.kind) {
+                Some(HoldKind::Popup(pending)) => app.open_alternates(row, index, pending),
+                Some(HoldKind::Cursor) => {
+                    let step = app.hits.iter().find(|(_, t)| *t == Target::Key(row, index)).map(|hit| hit.0.h * 0.6).unwrap_or(24.0) as f64;
+                    app.cursor_slide = Some(CursorSlide {
+                        anchor: app.pointer_pos.0,
+                        armed: app.config.swipe_deadzone == 0,
+                        emitted: 0,
+                        step,
+                        accel: if app.config.spacebar_accel { app.config.spacebar_accel_level as f64 * 0.10 } else { 0.0 },
+                    });
+                }
+                _ => {
+                    dlog(format!("hold timer: non-popup hold fired on code {code}"));
+                    if app.finger.is_some() {
+                        app.touch_cycle = Some((code, app.typing.mods().latch(code)));
+                    }
+                    let out = app.typing.long_press(code);
+                    app.send(out);
+                }
+            }
             app.dirty = true;
             TimeoutAction::Drop
         });
         if let Ok(token) = token {
-            self.hold = Some((token, row, index));
+            self.hold = Some(Hold { token, row, index, kind });
         }
     }
 
     fn start_repeat(&mut self, row: usize, index: usize) {
         self.stop_repeat();
         let code = self.rows[row][index].code;
-        let timer = Timer::from_duration(REPEAT_DELAY);
+        let delay = Duration::from_millis(self.config.key_repeat_delay.max(50));
+        let interval = Duration::from_millis(self.config.key_repeat_interval.max(10));
+        let timer = Timer::from_duration(delay);
         self.repeat = self
             .loop_handle
             .insert_source(timer, move |_, _, app: &mut App| {
                 app.perform_key(row, index, false);
-                TimeoutAction::ToDuration(REPEAT_INTERVAL)
+                TimeoutAction::ToDuration(interval)
             })
             .ok()
             .map(|token| (token, code));
@@ -1376,17 +1781,25 @@ impl App {
     /// field must not go on in the new one, and neither must a modifier's
     /// long press. Except Tab: going from field to field is what it does.
     fn stop_repeat_of_old_field(&mut self) {
+        if self.popup.is_some() || self.hold.is_some() {
+            dlog("field event ended a pending press/popup");
+        }
         if !matches!(self.repeat, Some((_, layout::KEY_TAB))) {
             self.stop_repeat();
         }
+        // A popup's pick would replace the old field's last character, and
+        // a slide's arrows would go to the new one.
+        self.popup = None;
+        self.cursor_slide = None;
+        self.backspace_slide = None;
     }
 
     fn stop_repeat(&mut self) {
         if let Some((token, _)) = self.repeat.take() {
             self.loop_handle.remove(token);
         }
-        if let Some((token, ..)) = self.hold.take() {
-            self.loop_handle.remove(token);
+        if let Some(hold) = self.hold.take() {
+            self.loop_handle.remove(hold.token);
         }
     }
 
@@ -1399,7 +1812,7 @@ impl App {
         // On the lock screen KWin places the keyboard and shows or hides it,
         // so the grip, × and the resize corner aren't drawn.
         if self.locked() {
-            self.hits.retain(|&(_, target)| !matches!(target, Target::Move | Target::Hide | Target::Resize));
+            self.hits.retain(|&(_, target)| !matches!(target, Target::Move | Target::Hide | Target::Resize | Target::Settings));
         }
     }
 
@@ -1410,8 +1823,7 @@ impl App {
     fn set_cursor(&self, target: Option<Target>) {
         if let Some(device) = &self.cursor_device {
             let shape = match target {
-                // Empty space moves the keyboard, like the grip.
-                Some(Target::Move) | None => Shape::Move,
+                Some(Target::Move) => Shape::Move,
                 Some(Target::Resize) => Shape::NwseResize,
                 _ => Shape::Default,
             };
@@ -1589,8 +2001,62 @@ impl App {
         ((w as f32 * f).round() as i32, (h as f32 * f).round() as i32)
     }
 
+    /// The modifier combo armed now, as Qt bits: the mask the corner hints
+    /// name real bindings for. A held Shift joins in (Ctrl+Shift+S can be a
+    /// global shortcut). Fetch when it changes; the fetch is off-thread.
+    fn refresh_shortcut_hints(&mut self) {
+        let mask = if self.typing.command_modifier().is_some() {
+            self.typing.mods().active().iter().fold(0, |mask, &code| mask | layout::qt_modifier(code))
+        } else {
+            0
+        };
+        if mask == self.shortcut_mask {
+            return;
+        }
+        self.shortcut_mask = mask;
+        self.shortcut_ready = false;
+        self.shortcut_hints.clear();
+        if mask == 0 {
+            return;
+        }
+        // Every key with a mappable name: a Char key's unshifted glyph as a
+        // Qt key (uppercase ASCII), and the special keys' own Qt codes.
+        let mut keys = Vec::new();
+        if let Some(km) = self.keymap.as_mut() {
+            for row in &self.rows {
+                for key in row {
+                    match key.kind {
+                        Kind::Char => {
+                            if let Some(c) = km.label(key.code, false, false).and_then(|g| g.chars().next()).filter(|c| c.is_ascii()) {
+                                keys.push((key.code, c.to_ascii_uppercase() as i32));
+                            }
+                        }
+                        _ => {
+                            if let Some(qt) = layout::qt_key(key.code) {
+                                keys.push((key.code, qt));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !keys.is_empty() {
+            kde::fetch_shortcuts(self.tx.clone(), mask, keys);
+        }
+    }
+
+    /// The corner hint an armed command modifier gives `code`: its real
+    /// global binding, if kglobalacceld knows one.
+    fn shortcut_corner(&self, code: u16) -> Option<(String, Rgba)> {
+        let cmd = self.typing.command_modifier()?;
+        let p = self.palette();
+        let color = if layout::is_super(cmd) { p.positive } else { p.command };
+        self.shortcut_hints.iter().find(|(c, _)| *c == code).map(|(_, name)| (name.clone(), color))
+    }
+
     /// Paint the whole keyboard, at scale `f`, into a cleared `pixmap`.
     fn paint(&mut self, pixmap: &mut PixmapMut, f: f32) {
+        self.refresh_shortcut_hints();
         self.layout_hits();
         let p = self.palette();
         let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
@@ -1602,7 +2068,7 @@ impl App {
         // Size text from a main-row key, not the shorter function row.
         let unit_h = self.hits.iter().find(|h| h.1 == Target::Key(1, 0)).map_or(40.0, |h| h.0.h);
         let font_px = (unit_h * 0.42).clamp(9.0, 30.0) * f;
-        let shift = self.typing.shift_active();
+        let shift = self.typing.shift_held();
         let caps = self.typing.caps();
         let layout_name = self.keymap.as_ref().map(|km| km.layout_name()).unwrap_or_default();
 
@@ -1613,6 +2079,9 @@ impl App {
             let mut text_color = p.text;
             let mut small = false;
             let mut locked_outline = false;
+            // A small glyph in the key's top-right corner: the shifted
+            // character, or a Ctrl shortcut's name while Ctrl is armed.
+            let mut corner: Option<(String, Rgba)> = None;
             // An armed or locked modifier keeps its colour while held or
             // hovered, so a long press shows its result at once.
             let mut keep_fill = false;
@@ -1622,21 +2091,59 @@ impl App {
                     match key.kind {
                         Kind::Resize => continue,
                         Kind::Char => {
-                            let label = self.keymap.as_mut().and_then(|km| km.label(key.code, shift, caps)).unwrap_or_default();
+                            // The label is the shifted glyph when Shift or
+                            // caps is on; the only corner hint is the
+                            // long-press alternate (`hold_alternates`), which
+                            // press-and-hold types even while shifted.
+                            let label = if self.typing.symbols() {
+                                layout::symbol_label(key.code).map(|s| s.to_string()).unwrap_or_else(|| {
+                                    self.keymap.as_mut().and_then(|km| km.label(key.code, shift, caps)).unwrap_or_default()
+                                })
+                            } else {
+                                self.keymap.as_mut().and_then(|km| km.label(key.code, shift, caps)).unwrap_or_default()
+                            };
+                            if !self.typing.symbols()
+                                && let Some(cmd) = self.typing.command_modifier()
+                            {
+                                let is_super = layout::is_super(cmd);
+                                // A real global binding wins; else a guess
+                                // table, but only for a modifier that has
+                                // one (Ctrl's usual names, and Super's until
+                                // the live answer arrives).
+                                corner = self.shortcut_corner(key.code);
+                                if corner.is_none() && (layout::is_ctrl(cmd) || (is_super && !self.shortcut_ready)) {
+                                    let base = self.keymap.as_mut().and_then(|km| km.label(key.code, false, false));
+                                    corner = base.and_then(|base| {
+                                        if is_super {
+                                            layout::super_hint(&base).map(|hint| (hint.to_string(), p.positive))
+                                        } else {
+                                            layout::ctrl_hint(&base).map(|hint| (hint.to_string(), p.command))
+                                        }
+                                    });
+                                }
+                            } else if self.config.hold_alternates {
+                                // The corner names the item a hold types —
+                                // the first one not already a tap away.
+                                let (items, hint_at) = self.alternates(key.code);
+                                if let Some(hint) = hint_at.and_then(|at| items.get(at)) {
+                                    corner = Some((hint.clone(), p.text_dim));
+                                }
+                            }
                             (p.key, label)
                         }
                         Kind::Space => {
                             small = true;
                             text_color = p.text_dim;
+                            corner = self.shortcut_corner(key.code);
                             (p.key, layout_name.clone())
                         }
                         Kind::Special(label) => {
                             let label = if label == "⌫" && !self.renderer.has_glyph('⌫') { "Bksp" } else { label };
                             small = label.chars().count() > 1;
+                            corner = self.shortcut_corner(key.code);
                             (p.key_special, label.to_string())
                         }
                         Kind::Modifier(label) => {
-                            small = true;
                             // The ring promises the key stays on after release.
                             locked_outline = self.typing.mods().is_locked(key.code)
                                 && !self.other_fingers.iter().any(|&(_, held)| held == Some(key.code));
@@ -1652,14 +2159,25 @@ impl App {
                             } else {
                                 p.command
                             };
+                            // Shift carries the caps-lock glyph — ⇧ armed,
+                            // ⇪ locked — drawn as an icon since UI fonts
+                            // often lack it. Where the Caps key's logo went.
+                            let label = if layout::is_shift(key.code) {
+                                if self.typing.mods().is_locked(key.code) { "⇪" } else { "⇧" }
+                            } else {
+                                label
+                            };
+                            small = label.chars().count() > 1;
                             (fill, label.to_string())
                         }
-                        Kind::Caps => {
+                        Kind::Symbols => {
                             small = true;
-                            if caps {
+                            if self.typing.symbols() {
                                 text_color = p.on_accent;
+                                (p.accent, "ABC".to_string())
+                            } else {
+                                (p.key_special, "?123".to_string())
                             }
-                            (if caps { p.accent } else { p.key_special }, "Caps".to_string())
                         }
                     }
                 }
@@ -1672,6 +2190,7 @@ impl App {
                     (p.key_special, "Esc".to_string())
                 }
                 Target::Move => (p.suggestion, "@move".to_string()),
+                Target::Settings => (p.suggestion, "@gear".to_string()),
                 Target::Resize => (p.suggestion, "@resize".to_string()),
                 Target::Hide => {
                     text_color = p.text_dim;
@@ -1702,25 +2221,79 @@ impl App {
             if hovered && !empty_suggestion {
                 self.renderer.stroke_round_rect(pixmap, x + 0.5, y + 0.5, w - 1.0, h - 1.0, 6.0 * f, 1.0 * f, p.accent);
             }
-            if self.draw_icon(pixmap, &label, x, y, w, h, f) {
+            if self.draw_icon(pixmap, &label, x, y, w, h, f, fill, text_color) {
                 continue;
             }
             if !label.is_empty() {
                 let px = if small { font_px * 0.72 } else { font_px };
                 self.renderer.text_centered(pixmap, &label, x + w / 2.0, y + h / 2.0, w - 6.0 * f, px, text_color);
             }
+            if let Some((hint, color)) = &corner {
+                let px = font_px * 0.42;
+                self.renderer.text_centered(pixmap, hint, x + w - w * 0.2, y + px * 0.72, w * 0.36, px, *color);
+            }
+        }
+
+        // The alternates popup: a strip of cells floating above its key.
+        if let Some((rect, cell)) = self.popup_strip() {
+            let popup = self.popup.as_ref().unwrap();
+            let (items, selected) = (popup.items.clone(), popup.selected);
+            let (x, y, w, h) = (rect.x * f, rect.y * f, rect.w * f, rect.h * f);
+            self.renderer.fill_round_rect(pixmap, x, y, w, h, 8.0 * f, p.suggestion);
+            self.renderer.stroke_round_rect(pixmap, x + 0.5, y + 0.5, w - 1.0, h - 1.0, 8.0 * f, 1.0 * f, p.text_dim);
+            for (i, item) in items.iter().enumerate() {
+                let selected = selected == Some(i);
+                let cx = x + cell * f * (i as f32 + 0.5);
+                if selected {
+                    self.renderer.fill_round_rect(
+                        pixmap,
+                        x + cell * f * i as f32 + 1.5 * f,
+                        y + 2.0 * f,
+                        cell * f - 3.0 * f,
+                        h - 4.0 * f,
+                        6.0 * f,
+                        p.accent,
+                    );
+                }
+                let color = if selected { p.on_accent } else { p.text };
+                self.renderer.text_centered(pixmap, item, cx, y + h / 2.0, cell * f - 4.0 * f, font_px * 0.9, color);
+            }
         }
     }
 
     /// Vector icons for labels the UI font may not have. True if drawn.
+    /// `bg` is what the button was painted with — the gear's hole needs it;
+    /// `ink` is the label's colour, so an armed Shift's arrow matches.
     #[allow(clippy::too_many_arguments)]
-    fn draw_icon(&self, pixmap: &mut PixmapMut, label: &str, x: f32, y: f32, w: f32, h: f32, f: f32) -> bool {
+    fn draw_icon(&self, pixmap: &mut PixmapMut, label: &str, x: f32, y: f32, w: f32, h: f32, f: f32, bg: Rgba, ink: Rgba) -> bool {
         let (cx, cy) = (x + w / 2.0, y + h / 2.0);
         let r = (w.min(h) * 0.18).max(4.0 * f);
         let p = self.palette();
         let color = p.text;
         let dim = p.text_dim;
         match label {
+            "⇧" | "⇪" => {
+                // A thick up-arrow. Locked (⇪) leaves room for the bar
+                // underneath that marks caps.
+                let (neck, bot) = if label == "⇪" { (cy - r * 0.05, cy + r * 0.35) } else { (cy + r * 0.02, cy + r * 0.82) };
+                let (head_hw, stem_hw) = (r * 0.72, r * 0.34);
+                self.renderer.fill_polygon(
+                    pixmap,
+                    &[
+                        (cx, cy - r),
+                        (cx + head_hw, neck),
+                        (cx + stem_hw, neck),
+                        (cx + stem_hw, bot),
+                        (cx - stem_hw, bot),
+                        (cx - stem_hw, neck),
+                        (cx - head_hw, neck),
+                    ],
+                    ink,
+                );
+                if label == "⇪" {
+                    self.renderer.fill_round_rect(pixmap, cx - r * 0.62, cy + r * 0.58, r * 1.24, r * 0.26, r * 0.13, ink);
+                }
+            }
             "↑" => self.renderer.fill_polygon(pixmap, &[(cx, cy - r), (cx + r, cy + r * 0.6), (cx - r, cy + r * 0.6)], color),
             "↓" => self.renderer.fill_polygon(pixmap, &[(cx, cy + r), (cx + r, cy - r * 0.6), (cx - r, cy - r * 0.6)], color),
             "←" => self.renderer.fill_polygon(pixmap, &[(cx - r, cy), (cx + r * 0.6, cy - r), (cx + r * 0.6, cy + r)], color),
@@ -1753,6 +2326,35 @@ impl App {
                 let inset = head_len * s * 0.9;
                 self.renderer.line(pixmap, (cx - r + inset, cy - r + inset), (cx + r - inset, cy + r - inset), 1.6 * f, dim);
             }
+            "@gear" => {
+                // Eight trapezoid teeth, an octagon body, a hole.
+                let octagon = |r: f32, rot: f32| -> Vec<(f32, f32)> {
+                    (0..8)
+                        .map(|k| {
+                            let a = rot + k as f32 * std::f32::consts::FRAC_PI_4;
+                            (cx + r * a.cos(), cy + r * a.sin())
+                        })
+                        .collect()
+                };
+                let (inner, outer, wi, wo) = (r * 0.5, r * 1.05, r * 0.22, r * 0.15);
+                for k in 0..8 {
+                    let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                    let (dx, dy) = (a.cos(), a.sin());
+                    let (px, py) = (-dy, dx);
+                    self.renderer.fill_polygon(
+                        pixmap,
+                        &[
+                            (cx + dx * outer - px * wo, cy + dy * outer - py * wo),
+                            (cx + dx * outer + px * wo, cy + dy * outer + py * wo),
+                            (cx + dx * inner + px * wi, cy + dy * inner + py * wi),
+                            (cx + dx * inner - px * wi, cy + dy * inner - py * wi),
+                        ],
+                        dim,
+                    );
+                }
+                self.renderer.fill_polygon(pixmap, &octagon(r * 0.72, std::f32::consts::FRAC_PI_8), dim);
+                self.renderer.fill_polygon(pixmap, &octagon(r * 0.32, 0.0), bg);
+            }
             _ => return false,
         }
         true
@@ -1761,23 +2363,17 @@ impl App {
     // ------------------------------------------------------------ pointer
 
     fn on_press(&mut self, button: u32) {
-        // A middle-drag anywhere, or a left-drag on empty space (the border
-        // and the gaps between keys), moves the keyboard like the grip does.
+        // Only the grip moves the keyboard — a finger that lands between
+        // keys or on the border is just a miss.
         if button == BTN_MIDDLE {
-            if !self.locked() {
-                self.start_move();
-            }
             return;
         }
         let Some(target) = self.hit(self.pointer_pos) else {
-            if button == BTN_LEFT && !self.locked() {
-                self.start_move();
-            }
             return;
         };
         // On the lock screen KWin places the keyboard and shows or hides it:
         // the grip, the resize corner and × do nothing there.
-        if self.locked() && matches!(target, Target::Move | Target::Resize | Target::Hide) {
+        if self.locked() && matches!(target, Target::Move | Target::Resize | Target::Hide | Target::Settings) {
             return;
         }
         self.pressed = Some(target);
@@ -1786,13 +2382,28 @@ impl App {
             Target::Key(r, i) => {
                 let right = button == BTN_RIGHT;
                 let kind = self.rows[r][i].kind;
+                // Every other key's output ticks in send(); a tap-cycling
+                // modifier emits nothing for it to tick on, so tick on press.
+                if matches!(kind, Kind::Modifier(_)) && self.typing.tap_cycles(self.rows[r][i].code) {
+                    self.feedback.tick();
+                }
                 // A modifier acts on release (a click) or once held (a long
                 // press). A right click is a long press without the wait.
                 if matches!(kind, Kind::Modifier(_)) {
                     if right {
-                        self.typing.long_press(self.rows[r][i].code);
+                        let out = self.typing.long_press(self.rows[r][i].code);
+                        self.send(out);
                     } else {
-                        self.start_hold(r, i);
+                        self.start_hold(r, i, HoldKind::Modifier);
+                    }
+                    return;
+                }
+                // The "?123" key flips the symbols layer on press, like Esc.
+                if matches!(kind, Kind::Symbols) {
+                    if !right {
+                        self.feedback.tick();
+                        let (out, _) = self.compute_key(r, i, false);
+                        self.send(out);
                     }
                     return;
                 }
@@ -1800,12 +2411,37 @@ impl App {
                 if right && kind != Kind::Char {
                     return;
                 }
+                // spacebar_cursor: holding it slides the text cursor, so its
+                // space is typed only if the press ends as a tap.
+                if !right && kind == Kind::Space && self.config.spacebar_cursor {
+                    self.start_hold(r, i, HoldKind::Cursor);
+                    return;
+                }
                 // Check before perform_key consumes one-shot modifiers.
                 // A held Ctrl+C must not turn into a stream of plain c's.
-                let repeat = !right && !self.typing.mods().has_one_shot() && matches!(kind, Kind::Char | Kind::Space | Kind::Special(_));
-                self.perform_key(r, i, right);
-                if repeat {
-                    self.start_repeat(r, i);
+                let repeat = !right && !self.typing.mods().has_one_shot() && layout::REPEAT_KEYS.contains(&self.rows[r][i].code);
+                // backspace_swipe: the first word goes at deadzone + distance.
+                if self.config.backspace_swipe && self.rows[r][i].code == layout::KEY_BACKSPACE {
+                    let step = self.config.backspace_swipe_distance as f64;
+                    let next_x = self.pointer_pos.0 - self.config.swipe_deadzone as f64 - step;
+                    self.backspace_slide = Some((next_x, step));
+                }
+                let (out, typed) = self.compute_key(r, i, right);
+                // Any key that types text holds its output until the
+                // release: on the key commits, a hold opens the popup —
+                // or keeps waiting when there are no alternates — and a
+                // slide off escapes. The field never takes a letter back.
+                let deferred = !right && typed.as_deref().is_some_and(|t| !t.is_empty());
+                dlog(format!("press {}: typed={typed:?} deferred={deferred}", self.rows[r][i].code));
+                if deferred {
+                    // Tick for the press itself; the commit stays quiet.
+                    self.feedback.tick();
+                    self.start_hold(r, i, HoldKind::Popup(PendingPress { typed: typed.unwrap(), outputs: out }));
+                } else {
+                    self.send(out);
+                    if repeat {
+                        self.start_repeat(r, i);
+                    }
                 }
             }
             Target::Suggestion(i) if button == BTN_LEFT => self.accept_suggestion(i),
@@ -1827,8 +2463,47 @@ impl App {
                 self.pressed = None;
                 self.hide();
             }
+            Target::Settings if button == BTN_LEFT => {
+                self.pressed = None;
+                self.open_settings();
+            }
             _ => {}
         }
+    }
+
+    /// The gear: ask the compositor for an activation token off this press's
+    /// serial, so the settings window — new or already open — comes to the
+    /// front. If the compositor never answers, open without one.
+    fn open_settings(&mut self) {
+        if self.settings_token.is_some() {
+            return;
+        }
+        let Some(activation) = &self.activation else {
+            kde::open_settings(None);
+            return;
+        };
+        let token = activation.get_activation_token(&self.qh, SettingsToken);
+        if self.press_serial != 0
+            && let Some(seat) = &self.seat
+        {
+            token.set_serial(self.press_serial, seat);
+        }
+        token.set_app_id("nebulakeys".to_string());
+        if let Some(surface) = self.surface() {
+            token.set_surface(&surface);
+        }
+        token.commit();
+        self.settings_token = Some(token);
+        let timer = Timer::from_duration(Duration::from_millis(500));
+        self.loop_handle
+            .insert_source(timer, |_, _, app: &mut App| {
+                if let Some(token) = app.settings_token.take() {
+                    token.destroy();
+                    kde::open_settings(None);
+                }
+                TimeoutAction::Drop
+            })
+            .ok();
     }
 
     fn start_move(&mut self) {
@@ -1844,11 +2519,40 @@ impl App {
     fn on_release(&mut self) {
         // An actual release or handoff commits this finger's action.
         self.touch_cycle = None;
-        // A modifier let go before its long press fired: a click.
-        if let Some((token, r, i)) = self.hold.take() {
-            self.loop_handle.remove(token);
-            self.perform_key(r, i, false);
+        // Let go before the long press fired: a modifier's tap; a held
+        // spacebar's tap (it types on release); a character whose output
+        // was held back for a popup that never opened — the tap commits it.
+        // Off the key, though, a release is an escape: nothing commits.
+        if let Some(hold) = self.hold.take() {
+            self.loop_handle.remove(hold.token);
+            let on_key = self.on_held_key(hold.row, hold.index);
+            match hold.kind {
+                HoldKind::Popup(pending) if on_key => self.send_quiet(pending.outputs),
+                _ if on_key => {
+                    self.perform_key(hold.row, hold.index, false);
+                }
+                _ => {}
+            }
         }
+        // A pick goes out instead of the held-back press; back on the key
+        // commits the press as a tap; off both is an escape — nothing.
+        if self.popup.is_some() {
+            let cell = self.popup_cell(self.pointer_pos);
+            let on_key = self.popup.as_ref().is_some_and(|p| self.on_held_key(p.row, p.index));
+            let popup = self.popup.take().unwrap();
+            let pick = cell.and_then(|i| popup.items.get(i).cloned());
+            dlog(format!("release: popup typed={:?} pick={pick:?} on_key={on_key}", popup.pending.typed));
+            match pick {
+                Some(pick) => {
+                    let out = self.typing.pick_alternate(&popup.pending.typed, &pick);
+                    self.send_quiet(out);
+                }
+                None if on_key => self.send_quiet(popup.pending.outputs),
+                None => {}
+            }
+        }
+        self.cursor_slide = None;
+        self.backspace_slide = None;
         self.stop_repeat();
         if self.drag.take().is_some() {
             self.config_dirty = true;
@@ -1864,9 +2568,12 @@ impl App {
         if self.finger.is_some() {
             return;
         }
-        if let Some((token, ..)) = self.hold.take() {
-            self.loop_handle.remove(token);
+        if let Some(hold) = self.hold.take() {
+            self.loop_handle.remove(hold.token);
         }
+        self.popup = None;
+        self.cursor_slide = None;
+        self.backspace_slide = None;
         self.stop_repeat();
         if self.drag.take().is_some() {
             self.config_dirty = true;
@@ -1928,9 +2635,12 @@ impl App {
         if self.finger.take().is_none() {
             return;
         }
-        if let Some((token, ..)) = self.hold.take() {
-            self.loop_handle.remove(token);
+        if let Some(hold) = self.hold.take() {
+            self.loop_handle.remove(hold.token);
         }
+        self.popup = None;
+        self.cursor_slide = None;
+        self.backspace_slide = None;
         self.stop_repeat();
         if self.drag.take().is_some() {
             self.config_dirty = true;
@@ -1961,8 +2671,64 @@ impl App {
             }
             return;
         }
-        // No hover for a finger: it's only there while pressing.
-        if self.drag.is_some() || self.finger.is_some() {
+        // The alternates popup tracks the pointer across its cells; off
+        // the strip clears the pick, so releasing back on the key is an
+        // escape back to the letter.
+        if self.popup.is_some() {
+            let cell = self.popup_cell(self.pointer_pos);
+            if let Some(popup) = self.popup.as_mut()
+                && popup.selected != cell
+            {
+                popup.selected = cell;
+                self.dirty = true;
+            }
+            return;
+        }
+        // A held spacebar slides the text cursor: an arrow per `step` pixels,
+        // scaled by acceleration — but not until the deadzone is crossed.
+        if self.cursor_slide.is_some() {
+            let mut arrows = Vec::new();
+            if let Some(slide) = self.cursor_slide.as_mut() {
+                let deadzone = self.config.swipe_deadzone as f64;
+                if !slide.armed {
+                    // Re-anchor at the crossing instead of emitting the
+                    // arrows the deadzone held back.
+                    if (self.pointer_pos.0 - slide.anchor).abs() >= deadzone {
+                        slide.anchor = self.pointer_pos.0;
+                        slide.armed = true;
+                    }
+                } else {
+                    let total = self.pointer_pos.0 - slide.anchor;
+                    let scaled = total * (1.0 + slide.accel * total.abs() / slide.step);
+                    let steps = (scaled / slide.step).trunc() as i32;
+                    if steps != slide.emitted {
+                        let code = if steps > slide.emitted { 106 } else { 105 };
+                        arrows = (0..(steps - slide.emitted).unsigned_abs()).map(|_| Output::Key { code, held: Vec::new() }).collect();
+                        slide.emitted = steps;
+                    }
+                }
+            }
+            self.send(arrows);
+            return;
+        }
+        // Backspace swipe: each `step` left of the deadzone deletes a word.
+        if let Some((mut next_x, step)) = self.backspace_slide {
+            let mut out = Vec::new();
+            while next_x - self.pointer_pos.0 > 0.0 {
+                out.extend(self.typing.word_delete());
+                next_x -= step;
+            }
+            self.backspace_slide = Some((next_x, step));
+            if !out.is_empty() {
+                // Swiping replaces holding the key down.
+                self.stop_repeat();
+                self.send(out);
+            }
+            return;
+        }
+        // No hover while pressing: a finger is only there while pressing,
+        // and a mouse drag lighting up keys it slides over is misleading.
+        if self.drag.is_some() || self.finger.is_some() || self.pressed.is_some() {
             return;
         }
         let hover = self.hit(self.pointer_pos);
@@ -2127,6 +2893,7 @@ impl SeatHandler for App {
     }
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
     fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
+        self.seat.get_or_insert(seat.clone());
         if capability == Capability::Keyboard && self.keyboard.is_none() {
             // Only used to receive the system keymap; this surface never takes focus.
             self.keyboard = self.seat_state.get_keyboard(qh, &seat, None).ok();
@@ -2241,7 +3008,8 @@ impl PointerHandler for App {
                     }
                 }
                 PointerEventKind::Motion { .. } => self.on_motion(),
-                PointerEventKind::Press { button, .. } => {
+                PointerEventKind::Press { button, serial, .. } => {
+                    self.press_serial = serial;
                     self.above_menu_again();
                     self.on_press(button);
                 }
@@ -2253,14 +3021,14 @@ impl PointerHandler for App {
 }
 
 /// A finger works like the left mouse button: a tap is a click, a long press
-/// is a long press, and dragging the grip or empty space moves the keyboard.
+/// is a long press, and dragging the grip moves the keyboard.
 impl TouchHandler for App {
     fn down(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &wl_touch::WlTouch,
-        _: u32,
+        serial: u32,
         _: u32,
         surface: wl_surface::WlSurface,
         id: i32,
@@ -2270,6 +3038,7 @@ impl TouchHandler for App {
         if !ours || self.drag.is_some() || (self.finger.is_none() && self.pressed.is_some()) {
             return;
         }
+        self.press_serial = serial;
         if self.finger.is_some() || !self.other_fingers.is_empty() {
             // Only on what types: a thumb that slips onto a gap, the grip or ×
             // must not move or hide the keyboard.

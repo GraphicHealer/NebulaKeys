@@ -5,6 +5,8 @@ pub enum Latch {
     Off,
     OneShot,
     Locked,
+    /// A finger rests on it (chording): not sticky, off when it lifts.
+    Held,
 }
 
 #[derive(Default)]
@@ -13,11 +15,16 @@ pub struct Modifiers {
     one_shot: Vec<u16>,
     /// Stay on until turned off.
     locked: Vec<u16>,
+    /// A finger rests on the key: applies until it lifts, like Locked but
+    /// never sticky — a held Shift is not caps.
+    held: Vec<u16>,
 }
 
 impl Modifiers {
     pub fn latch(&self, code: u16) -> Latch {
-        if self.is_locked(code) {
+        if self.held.contains(&code) {
+            Latch::Held
+        } else if self.is_locked(code) {
             Latch::Locked
         } else if self.one_shot.contains(&code) {
             Latch::OneShot
@@ -33,6 +40,7 @@ impl Modifiers {
             Latch::Off => {}
             Latch::OneShot => self.one_shot.push(code),
             Latch::Locked => self.locked.push(code),
+            Latch::Held => self.held.push(code),
         }
     }
 
@@ -54,31 +62,47 @@ impl Modifiers {
         self.locked.push(code);
     }
 
-    /// Turn `code` off, whether one-shot or locked.
+    /// A finger rests on `code`: on until `release`, not sticky.
+    pub fn hold(&mut self, code: u16) {
+        self.release(code);
+        self.held.push(code);
+    }
+
+    /// Turn `code` off, whether one-shot, locked, or held.
     pub fn release(&mut self, code: u16) {
         self.one_shot.retain(|&m| m != code);
         self.locked.retain(|&m| m != code);
+        self.held.retain(|&m| m != code);
     }
 
-    /// One-shot and locked modifiers together.
+    /// One-shot, locked, and held modifiers together.
     pub fn active(&self) -> Vec<u16> {
         let mut active = self.locked.clone();
-        active.extend(self.one_shot.iter().filter(|m| !self.locked.contains(m)));
+        for m in self.one_shot.iter().chain(&self.held) {
+            if !active.contains(m) {
+                active.push(*m);
+            }
+        }
         active
     }
 
     pub fn is_active(&self, code: u16) -> bool {
-        self.one_shot.contains(&code) || self.locked.contains(&code)
+        self.one_shot.contains(&code) || self.locked.contains(&code) || self.held.contains(&code)
     }
 
     pub fn is_locked(&self, code: u16) -> bool {
         self.locked.contains(&code)
     }
 
+    pub fn is_one_shot(&self, code: u16) -> bool {
+        self.one_shot.contains(&code)
+    }
+
     /// Turn off every modifier that `keep` rejects, e.g. one whose key is gone.
     pub fn retain(&mut self, keep: impl Fn(u16) -> bool) {
         self.one_shot.retain(|&m| keep(m));
         self.locked.retain(|&m| keep(m));
+        self.held.retain(|&m| keep(m));
     }
 
     /// Repeating a press after consuming a one-shot would type a different key.
@@ -172,6 +196,30 @@ mod tests {
         m.cycle(CTRL);
         m.retain(|code| code != CTRL);
         assert_eq!(m.active(), vec![SHIFT]);
+    }
+
+    #[test]
+    fn a_held_modifier_outlives_keypresses_but_not_release() {
+        let mut m = Modifiers::default();
+        m.hold(SHIFT);
+        assert!(m.is_active(SHIFT));
+        assert!(!m.is_locked(SHIFT));
+        m.clear_one_shot(); // a key was pressed
+        assert!(m.is_active(SHIFT));
+        m.release(SHIFT);
+        assert!(!m.is_active(SHIFT));
+    }
+
+    #[test]
+    fn a_canceled_hold_comes_back_as_held() {
+        let mut m = Modifiers::default();
+        m.hold(CTRL);
+        let saved = m.latch(CTRL);
+        assert_eq!(saved, Latch::Held);
+        m.release(CTRL);
+        m.restore(CTRL, saved);
+        assert!(m.is_active(CTRL));
+        assert!(!m.is_locked(CTRL));
     }
 
     #[test]

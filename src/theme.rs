@@ -14,6 +14,8 @@ pub struct Palette {
     pub key_pressed: Rgba,
     pub accent: Rgba,
     pub command: Rgba,
+    /// Positive (green): the Super shortcut hints.
+    pub positive: Rgba,
     pub text: Rgba,
     pub text_dim: Rgba,
     pub suggestion: Rgba,
@@ -29,6 +31,7 @@ pub const DARK: Palette = Palette {
     key_pressed: Rgba(88, 101, 126, 255),
     accent: Rgba(61, 123, 217, 255),
     command: Rgba(194, 40, 40, 255),
+    positive: Rgba(90, 200, 125, 255),
     text: Rgba(236, 240, 246, 255),
     text_dim: Rgba(150, 160, 176, 255),
     suggestion: Rgba(30, 36, 47, 255),
@@ -43,6 +46,7 @@ pub const LIGHT: Palette = Palette {
     key_pressed: Rgba(196, 211, 235, 255),
     accent: Rgba(46, 108, 204, 255),
     command: Rgba(194, 40, 40, 255),
+    positive: Rgba(25, 145, 75, 255),
     text: Rgba(28, 33, 41, 255),
     text_dim: Rgba(98, 108, 124, 255),
     suggestion: Rgba(232, 236, 242, 255),
@@ -76,6 +80,7 @@ pub fn from_kde(scheme: &Scheme) -> Option<Palette> {
     // negative colour can't carry the accent text.
     // (The built-in red is at least 3:1 against both black and white.)
     let command = if contrast(on_accent, negative) >= 3.0 { negative } else { DARK.command };
+    let positive = readable_at(get("Button/ForegroundPositive").unwrap_or(DARK.positive), key, 2.5, DARK.positive);
 
     Some(Palette {
         bg,
@@ -85,6 +90,7 @@ pub fn from_kde(scheme: &Scheme) -> Option<Palette> {
         key_pressed: mix(key, accent, 0.45),
         accent,
         command,
+        positive,
         text,
         text_dim,
         suggestion: mix(bg, key, 0.35),

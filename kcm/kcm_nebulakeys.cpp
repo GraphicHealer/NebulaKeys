@@ -10,12 +10,16 @@
 #include <KLocalizedString>
 #include <KSharedConfig>
 
+#include <QDBusInterface>
 #include <QDir>
 #include <QFile>
 #include <QProcess>
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QStandardPaths>
+
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 
 K_PLUGIN_CLASS_WITH_JSON(NebulaKeysModule, "kcm_nebulakeys.json")
 
@@ -38,6 +42,26 @@ QVariantMap defaultSettings()
         {QStringLiteral("function_row"), false},
         {QStringLiteral("auto_show"), false},
         {QStringLiteral("auto_show_tablet_only"), true},
+        {QStringLiteral("modifier_tap"), QStringLiteral("toggle")},
+        {QStringLiteral("tap_modifiers"), QStringLiteral("shift ctrl alt")},
+        {QStringLiteral("caps_double_tap_ms"), 300},
+        {QStringLiteral("swipe_deadzone"), 12},
+        {QStringLiteral("backspace_swipe_distance"), 48},
+        {QStringLiteral("spacebar_accel"), true},
+        {QStringLiteral("spacebar_accel_level"), 3},
+        {QStringLiteral("hold_alternates"), false},
+        {QStringLiteral("symbol_hints"), false},
+        {QStringLiteral("auto_caps"), true},
+        {QStringLiteral("double_space_period"), true},
+        {QStringLiteral("punct_hold"), true},
+        {QStringLiteral("spacebar_cursor"), true},
+        {QStringLiteral("key_repeat_delay"), 400},
+        {QStringLiteral("key_repeat_interval"), 100},
+        {QStringLiteral("backspace_swipe"), true},
+        {QStringLiteral("key_sound"), false},
+        {QStringLiteral("key_sound_volume"), 50},
+        {QStringLiteral("key_vibrate"), false},
+        {QStringLiteral("key_vibrate_ms"), 20},
     };
 }
 
@@ -54,6 +78,89 @@ QString binPath()
     }
     const QString onPath = QStandardPaths::findExecutable(QStringLiteral("nebulakeys"));
     return onPath.isEmpty() ? QStringLiteral("nebulakeys") : onPath;
+}
+
+// A bit in a sysfs capability bitmap: the file prints 64-bit words most-
+// significant first, so bit N is bit N%64 of the N/64-th word from the end.
+bool hasBit(const QByteArray &bitmap, int bit)
+{
+    const QByteArrayList words = bitmap.trimmed().split(' ');
+    const int word = bit / 64;
+    if (words.size() <= word) {
+        return false;
+    }
+    bool ok = false;
+    const qulonglong bits = words.at(words.size() - 1 - word).toULongLong(&ok, 16);
+    return ok && (bits & (1ULL << (bit % 64)));
+}
+
+// The same probe the keyboard makes, via sysfs so no device permissions
+// are needed: FF_RUMBLE (0x50) in any event node's ff bitmap.
+bool hasForceFeedback()
+{
+    const QDir input(QStringLiteral("/sys/class/input"));
+    const QStringList events = input.entryList(QStringList() << QStringLiteral("event*"), QDir::Dirs);
+    for (const QString &event : events) {
+        QFile file(input.filePath(event + QStringLiteral("/device/capabilities/ff")));
+        if (file.open(QIODevice::ReadOnly) && hasBit(file.readAll(), 0x50)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// feedbackd registers org.sigxcpu.Feedback; its service file existing
+// means D-Bus can activate it, running or not.
+bool hasFeedbackd()
+{
+    for (const QString &dir : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation)) {
+        if (QFile::exists(dir + QStringLiteral("/dbus-1/services/org.sigxcpu.Feedback.service"))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A touchscreen or digitizer pen device. udev tags them
+// (ID_INPUT_TOUCHSCREEN / ID_INPUT_TABLET) better than evdev bits can —
+// a touchpad advertises BTN_TOUCH too — so read udev's data files by the
+// event node's device numbers.
+bool hasTouchInput()
+{
+    const QDir dev(QStringLiteral("/dev/input"));
+    const QStringList events = dev.entryList(QStringList() << QStringLiteral("event*"), QDir::Files);
+    for (const QString &event : events) {
+        struct stat st;
+        if (::stat(dev.filePath(event).toLocal8Bit().constData(), &st) != 0 || !S_ISCHR(st.st_mode)) {
+            continue;
+        }
+        QFile data(QStringLiteral("/run/udev/data/c%1:%2").arg(major(st.st_rdev)).arg(minor(st.st_rdev)));
+        if (!data.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        const QByteArray udev = data.readAll();
+        if (udev.contains("ID_INPUT_TOUCHSCREEN=1") || udev.contains("ID_INPUT_TABLET=1")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A device with a tablet-mode switch (SW_TABLET_MODE, bit 1 in the sw
+// bitmap) — e.g. the Surface DTX. KWin's tabletModeAvailable property
+// misses these: its manager only sets it when a switch hotplugs after
+// KWin starts, so check the devices ourselves.
+bool hasTabletModeSwitch()
+{
+    const QDir input(QStringLiteral("/sys/class/input"));
+    const QStringList events = input.entryList(QStringList() << QStringLiteral("event*"), QDir::Dirs);
+    for (const QString &event : events) {
+        QFile file(input.filePath(event + QStringLiteral("/device/capabilities/sw")));
+        if (file.open(QIODevice::ReadOnly) && hasBit(file.readAll(), 1)) {
+            return true;
+        }
+    }
+    return false;
 }
 }
 
@@ -78,6 +185,40 @@ NebulaKeysModule::NebulaKeysModule(QObject *parent, const KPluginMetaData &data)
 QString NebulaKeysModule::configPath() const
 {
     return xdgConfig() + QStringLiteral("/nebulakeys/config");
+}
+
+bool NebulaKeysModule::vibrateAvailable() const
+{
+    return hasForceFeedback() || hasFeedbackd();
+}
+
+bool NebulaKeysModule::soundAvailable() const
+{
+    for (const QString &name : {QStringLiteral("pw-play"), QStringLiteral("paplay"), QStringLiteral("aplay")}) {
+        if (!QStandardPaths::findExecutable(name).isEmpty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool NebulaKeysModule::tabletModeAvailable() const
+{
+    // A real switch device answers it, and so does KWin's property — which
+    // also covers the no-switch case (touchscreen present, no pointer).
+    if (hasTabletModeSwitch()) {
+        return true;
+    }
+    const QDBusInterface kwin(QStringLiteral("org.kde.KWin"),
+                              QStringLiteral("/org/kde/KWin"),
+                              QStringLiteral("org.kde.KWin.TabletModeManager"),
+                              QDBusConnection::sessionBus());
+    return kwin.isValid() && kwin.property("tabletModeAvailable").toBool();
+}
+
+bool NebulaKeysModule::touchAvailable() const
+{
+    return hasTouchInput();
 }
 
 QString NebulaKeysModule::version() const
@@ -115,13 +256,19 @@ void NebulaKeysModule::load()
             if (line.startsWith(QLatin1Char('#')) || eq <= 0) {
                 continue;
             }
-            const QString key = line.left(eq).trimmed();
+            QString key = line.left(eq).trimmed();
             const QString value = line.mid(eq + 1).trimmed();
+            // Renamed keys still read their old name.
+            if (key == QLatin1String("hold_for_symbols")) {
+                key = QStringLiteral("hold_alternates");
+            }
             if (m_settings.contains(key)) {
                 if (m_settings[key].typeId() == QMetaType::Bool) {
                     m_settings[key] = (value == QStringLiteral("true"));
                 } else if (m_settings[key].typeId() == QMetaType::Double) {
                     m_settings[key] = value.toDouble();
+                } else if (m_settings[key].typeId() == QMetaType::Int) {
+                    m_settings[key] = value.toInt();
                 } else {
                     m_settings[key] = value;
                 }
