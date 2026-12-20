@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Runs the PointKeys program against a small simulated Wayland display.
+"""Runs the NebulaKeys program against a small simulated Wayland display.
 
-Usage: python3 tests/smoke.py [target/release/pointkeys] [--data DIR]
+Usage: python3 tests/smoke.py [target/release/nebulakeys] [--data DIR]
 
 It clicks and touches keys, plays the part of text fields (also ones that
 report late or in steps, as Firefox does), and checks the text, key presses
@@ -9,7 +9,7 @@ and learned words that come out. It needs no desktop, installs nothing and
 uses a temporary home folder for every case: Linux, Python 3.9+, libxkbcommon
 and XKB data are enough. Exit code 1 means that a check failed.
 
-It models only the parts of the protocols PointKeys uses, so it can't replace
+It models only the parts of the protocols NebulaKeys uses, so it can't replace
 trying a real desktop. Click positions assume the default US layout, and slot
 numbers the shipped dictionary: update them when either changes.
 """
@@ -67,16 +67,16 @@ def keymap(layout):
 
 
 class Display:
-    """One private Wayland display per test. Supports only PointKeys' required requests."""
+    """One private Wayland display per test. Supports only NebulaKeys' required requests."""
 
     def __init__(self, exe, data, layout="us", config="", screen=None):
         self.tmp = tempfile.TemporaryDirectory(prefix="pk-test-")
         self.home = Path(self.tmp.name)
-        self.out = self.home / ".local/share/pointkeys"
+        self.out = self.home / ".local/share/nebulakeys"
         self.out.mkdir(parents=True)
         for name in ["words.txt", "next.txt"]:
             shutil.copyfile(Path(data) / name, self.out / name)
-        cfg = self.home / ".config/pointkeys/config"
+        cfg = self.home / ".config/nebulakeys/config"
         cfg.parent.mkdir(parents=True)
         cfg.write_text(config)
         self.socket, child = socket.socketpair()
@@ -314,7 +314,7 @@ class Display:
         self.send(self.ctx, 4, 9)
         self.run(0.045)
 
-    # Convert PointKeys' logical 15-column grid to wl_fixed coordinates.
+    # Convert NebulaKeys' logical 15-column grid to wl_fixed coordinates.
     def pos(self, key):
         coords = {
             " ": (6, 5.3),
@@ -411,7 +411,7 @@ class Display:
 
     def save(self):
         """Hide the keyboard, which saves the learned words, and read them."""
-        config = self.home / ".config/pointkeys/config"
+        config = self.home / ".config/nebulakeys/config"
         self.point(*self.pos("hide"))
         for state in (1, 0):
             self.send("wl_pointer", 3, 41, 41, 272, state)
@@ -1010,7 +1010,7 @@ def run_checks(binary, data):
     # The last finger to press a key can lift first. The older finger
     # is still on the screen, even if it no longer repeats a key.
     def hidden(t):
-        return "start_visible = false" in (t.home / ".config/pointkeys/config").read_text()
+        return "start_visible = false" in (t.home / ".config/nebulakeys/config").read_text()
 
     place = "x = 400\ny = 400\nwidth = 800\nheight = 300\n"
     for first in ("shift", "x"):
@@ -1174,7 +1174,7 @@ def run_checks(binary, data):
                 )
 
     version = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=10, check=False)
-    check("--version", (version.returncode, version.stdout[:10]), (0, "pointkeys "))
+    check("--version", (version.returncode, version.stdout[:10]), (0, "nebulakeys "))
 
     print(f"\n{total - len(failures)} passed, {len(failures)} failed")
     return int(bool(failures))
@@ -1185,7 +1185,7 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     repo = Path(__file__).resolve().parent.parent
-    parser.add_argument("binary", type=Path, nargs="?", default=repo / "target/release/pointkeys")
+    parser.add_argument("binary", type=Path, nargs="?", default=repo / "target/release/nebulakeys")
     parser.add_argument("--data", type=Path, default=repo / "data", help="folder with words.txt and next.txt")
     args = parser.parse_args()
     if sys.platform != "linux" or sys.byteorder != "little":

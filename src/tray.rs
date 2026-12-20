@@ -20,10 +20,10 @@ pub struct Tray {
 
 impl ksni::Tray for Tray {
     fn id(&self) -> String {
-        "pointkeys".into()
+        "nebulakeys".into()
     }
     fn title(&self) -> String {
-        "PointKeys".into()
+        "NebulaKeys".into()
     }
     fn icon_name(&self) -> String {
         "input-keyboard-virtual".into()
@@ -149,18 +149,18 @@ pub fn spawn(tx: Sender<Msg>, config: &Config, input_method: bool) -> Option<Han
     match tray.assume_sni_available(true).spawn() {
         Ok(handle) => Some(handle),
         Err(err) => {
-            eprintln!("pointkeys: no tray icon ({err})");
+            eprintln!("nebulakeys: no tray icon ({err})");
             None
         }
     }
 }
 
 const ABOUT_HTML: &str = concat!(
-    "<h3>PointKeys ",
+    "<h3>NebulaKeys ",
     env!("CARGO_PKG_VERSION"),
     "</h3><p>",
     env!("CARGO_PKG_DESCRIPTION"),
-    ".</p><p>Copyright © 2026 dlnkd. MIT License.</p>",
+    ".</p><p>A fork of PointKeys.<br>Copyright © 2026 dlnkd. MIT License.</p>",
     "<p><small>Word list: FrequencyWords by Hermit Dave, CC BY-SA 4.0.<br>",
     "Next words: Tatoeba, CC BY 2.0 FR.<br>",
     "Inspired by vboard by mdev588 and Archisman Panigrahi.</small></p>",
@@ -170,13 +170,13 @@ const ABOUT_TEXT: &str = concat!(
     env!("CARGO_PKG_DESCRIPTION"),
     ".\n",
     env!("CARGO_PKG_REPOSITORY"),
-    "\nCopyright © 2026 dlnkd. MIT License.",
+    "\nA fork of PointKeys.\nCopyright © 2026 dlnkd. MIT License.",
     "\nWord list: FrequencyWords by Hermit Dave, CC BY-SA 4.0.",
     "\nNext words: Tatoeba, CC BY 2.0 FR.",
     "\nInspired by vboard by mdev588 and Archisman Panigrahi.",
 );
 
-/// KDE's kdialog draws the About box, so PointKeys needs no window code of
+/// KDE's kdialog draws the About box, so NebulaKeys needs no window code of
 /// its own; it ships with Plasma. Without it, fall back to a notification.
 /// Its message box doesn't open links, so the website gets its own button.
 /// The keyboard sits on the overlay layer, above every window, so it steps
@@ -186,16 +186,16 @@ const ABOUT_TEXT: &str = concat!(
 /// notification says what to do instead.
 fn confirm_forget(tx: &Sender<Msg>, keyboard_visible: bool) {
     let child = std::process::Command::new("kdialog")
-        .args(["--title", "PointKeys", "--icon", "input-keyboard-virtual"])
+        .args(["--title", "NebulaKeys", "--icon", "input-keyboard-virtual"])
         .args(["--yes-label", "Forget", "--no-label", "Cancel", "--warningyesno"])
-        .arg("Forget the words and word pairs PointKeys has learned from your typing?\n\nSuggestions go back to the built-in dictionary.")
+        .arg("Forget the words and word pairs NebulaKeys has learned from your typing?\n\nSuggestions go back to the built-in dictionary.")
         .spawn();
     let Ok(mut child) = child else {
         let dir = crate::config::data_dir();
         crate::kde::alert(
             "Forget learned words needs kdialog",
             format!(
-                "Install kdialog to confirm it here. Or quit PointKeys, delete learned.txt and learned_next.txt in {}, and start it again.",
+                "Install kdialog to confirm it here. Or quit NebulaKeys, delete learned.txt and learned_next.txt in {}, and start it again.",
                 dir.display()
             ),
         );
@@ -218,7 +218,7 @@ fn confirm_forget(tx: &Sender<Msg>, keyboard_visible: bool) {
 
 fn show_about(tx: &Sender<Msg>, keyboard_visible: bool) {
     let child = std::process::Command::new("kdialog")
-        .args(["--title", "About PointKeys", "--icon", "input-keyboard-virtual"])
+        .args(["--title", "About NebulaKeys", "--icon", "input-keyboard-virtual"])
         .args(["--yes-label", "Website", "--no-label", "Close", "--yesno", ABOUT_HTML])
         .spawn();
     match child {
@@ -238,6 +238,6 @@ fn show_about(tx: &Sender<Msg>, keyboard_visible: bool) {
                 }
             });
         }
-        Err(_) => crate::kde::notify(concat!("PointKeys ", env!("CARGO_PKG_VERSION")), ABOUT_TEXT),
+        Err(_) => crate::kde::notify(concat!("NebulaKeys ", env!("CARGO_PKG_VERSION")), ABOUT_TEXT),
     }
 }

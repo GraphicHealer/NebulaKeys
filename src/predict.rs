@@ -343,7 +343,7 @@ mod tests {
         // Still to be saved, so a later save tries again.
         assert!(p.dirty);
 
-        let dir = std::env::temp_dir().join(format!("pointkeys-forget-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nebulakeys-forget-{}", std::process::id()));
         let mut p = Predictor::load(Paths {
             words: Some(data.join("words.txt")),
             next: Some(data.join("next.txt")),

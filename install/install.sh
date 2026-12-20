@@ -1,7 +1,7 @@
 #!/bin/bash
-# Install PointKeys for the current user.
+# Install NebulaKeys for the current user.
 # If KWin's virtual keyboard slot (System Settings > Virtual Keyboard) is empty,
-# a distro default, or already PointKeys, it takes the slot. If another keyboard or input method
+# a distro default, or already NebulaKeys, it takes the slot. If another keyboard or input method
 # (Fcitx5, Maliit, ...) is there, it leaves it alone and starts at login instead.
 #   ./install/install.sh                        install for this user
 #   ./install/install.sh --no-input-method      never take the slot; start at login instead
@@ -49,21 +49,17 @@ release_slot() {
     fi
 }
 
-rules=/etc/udev/rules.d/70-pointkeys-uinput.rules
-modules=/etc/modules-load.d/pointkeys-uinput.conf
-# PointKeys was called vboard-rs until 0.3.0.
-old_rules=/etc/udev/rules.d/70-vboard-rs-uinput.rules
-old_modules=/etc/modules-load.d/vboard-rs-uinput.conf
+rules=/etc/udev/rules.d/70-nebulakeys-uinput.rules
+modules=/etc/modules-load.d/nebulakeys-uinput.conf
 
 if $system; then
-    rm -f "$old_rules" "$old_modules"
     if $uninstall; then
         rm -f "$rules" "$modules"
         udevadm control --reload-rules
         udevadm trigger --subsystem-match=misc --sysname-match=uinput --settle
         echo "uinput rule removed."
     else
-        install -m 0644 "$here/install/70-pointkeys-uinput.rules" "$rules"
+        install -m 0644 "$here/install/70-nebulakeys-uinput.rules" "$rules"
         echo uinput > "$modules"
         modprobe uinput
         udevadm control --reload-rules
@@ -74,30 +70,30 @@ if $system; then
 fi
 
 # An XDG base directory: $1 if it is an absolute path, else the default $2.
-# The spec says to ignore an empty or relative value, and PointKeys does too.
+# The spec says to ignore an empty or relative value, and NebulaKeys does too.
 xdg_dir() { if [[ "$1" == /* ]]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
 
-bin_dest="$HOME/.local/bin/pointkeys"
-# PointKeys reads its word lists from here, and Plasma looks for the desktop
+bin_dest="$HOME/.local/bin/nebulakeys"
+# NebulaKeys reads its word lists from here, and Plasma looks for the desktop
 # file here.
 data_home="$(xdg_dir "${XDG_DATA_HOME-}" "$HOME/.local/share")"
-data_dir="$data_home/pointkeys"
-desktop="$data_home/applications/pointkeys.desktop"
+data_dir="$data_home/nebulakeys"
+desktop="$data_home/applications/nebulakeys.desktop"
 # Before 0.5.1 the desktop file always went here, even with XDG_DATA_HOME set.
-earlier_desktop="$HOME/.local/share/applications/pointkeys.desktop"
+earlier_desktop="$HOME/.local/share/applications/nebulakeys.desktop"
 config_dir="$(xdg_dir "${XDG_CONFIG_HOME-}" "$HOME/.config")"
-autostart="$config_dir/autostart/pointkeys.desktop"
-# Whether desktop file $1 (such as KWin's input method setting) is PointKeys
+autostart="$config_dir/autostart/nebulakeys.desktop"
+# Whether desktop file $1 (such as KWin's input method setting) is NebulaKeys
 # from this install or an earlier one, which may have used another
 # XDG_DATA_HOME, in the home folder or not: one of ours runs $bin_dest, also
 # after an edit (an environment variable before it, say). A package's
-# (/usr/bin/pointkeys) or another program's is left alone.
+# (/usr/bin/nebulakeys) or another program's is left alone.
 ours() {
     local line
-    [[ "${1##*/}" == pointkeys.desktop ]] || return 1
+    [[ "${1##*/}" == nebulakeys.desktop ]] || return 1
     if [[ ! -f "$1" ]]; then
         # Gone, so there is nothing to protect: ours if one of ours went there.
-        [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" || "$1" == "$HOME"/*/applications/pointkeys.desktop ]]
+        [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" || "$1" == "$HOME"/*/applications/nebulakeys.desktop ]]
         return
     fi
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -141,11 +137,11 @@ slot_matches() {
     [[ "$im" == "$1" && "$enabled" == "$2" ]]
 }
 
-# Point KWin's virtual keyboard at PointKeys, and have KWin start the new
+# Point KWin's virtual keyboard at NebulaKeys, and have KWin start the new
 # binary. KWin reads its config when told it changed, so of several writes
 # made with no pause it may see only the last: the setting it already runs,
 # and it keeps the old copy running. So quit the running copy, turn the
-# setting off, give KWin a moment, turn it back on, and check that PointKeys
+# setting off, give KWin a moment, turn it back on, and check that NebulaKeys
 # runs. Return 1 when startup is unverified, 2 on a settings failure.
 take_slot() {
     local try
@@ -200,11 +196,11 @@ if ! $uninstall; then
         fi
     done
     # A release tarball ships a prebuilt binary next to install/; a checkout builds one.
-    if [[ -x "$here/pointkeys" ]]; then
-        bin="$here/pointkeys"
+    if [[ -x "$here/nebulakeys" ]]; then
+        bin="$here/nebulakeys"
     else
         (cd "$here" && cargo build --release)
-        bin="$here/target/release/pointkeys"
+        bin="$here/target/release/nebulakeys"
     fi
     if ! err="$("$bin" --help 2>&1 >/dev/null)"; then
         echo "install: $bin does not run on this system:" >&2
@@ -215,29 +211,11 @@ if ! $uninstall; then
             lib="$(sed -n 's/.*: \([^:]*\): cannot open shared object file.*/\1/p' <<< "$err" | head -1)"
             echo "Install ${lib:-the missing library} with your package manager, then run this again." >&2
         else
-            echo "Build PointKeys from source instead:" >&2
-            echo "  https://github.com/dlnkd/pointkeys#from-source" >&2
+            echo "Build NebulaKeys from source instead:" >&2
+            echo "  https://github.com/GraphicHealer/nebulakeys#from-source" >&2
         fi
         exit 1
     fi
-fi
-
-# Remove an install from before the rename (vboard-rs, until 0.3.0). PointKeys
-# moves its settings and learned words over when it starts.
-old_bin="$HOME/.local/bin/vboard-rs"
-old_desktop="$HOME/.local/share/applications/vboard-rs.desktop"
-old_autostart="$config_dir/autostart/vboard-rs.desktop"
-old_data="$HOME/.local/share/vboard-rs"
-if [[ -e "$old_bin" || -e "$old_desktop" || -e "$old_autostart" ]]; then
-    # Free the slot first, so KWin doesn't restart the old program.
-    if [[ "$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod)" == "$old_desktop" ]]; then
-        release_slot
-    fi
-    "$old_bin" --quit 2>/dev/null || true
-    for _ in {1..20}; do pgrep -x vboard-rs >/dev/null || break; sleep 0.1; done
-    pkill -x vboard-rs 2>/dev/null || true
-    rm -f "$old_bin" "$old_desktop" "$old_autostart" "$old_data/words.txt" "$old_data/next.txt"
-    echo "Removed vboard-rs, the old name of PointKeys. Your settings and learned words move over."
 fi
 
 current_im="$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod)"
@@ -250,7 +228,7 @@ if ours "$current_im"; then current_ours=true; fi
 if ours "$user_im"; then user_ours=true; fi
 
 if $uninstall; then
-    # Hand the input method back first, so KWin doesn't restart PointKeys.
+    # Hand the input method back first, so KWin doesn't restart NebulaKeys.
     # Only if the slot is ours: another input method stays as it is.
     if $current_ours; then
         release_slot
@@ -266,7 +244,7 @@ if $uninstall; then
     rmdir --ignore-fail-on-non-empty "$data_dir" 2>/dev/null || true
     echo "Uninstalled."
     echo "Kept your settings and learned words; to delete them too:"
-    printf '  rm -r %q %q\n' "$config_dir/pointkeys" "$data_dir"
+    printf '  rm -r %q %q\n' "$config_dir/nebulakeys" "$data_dir"
     if [[ -e "$rules" ]]; then
         echo "To remove the uinput rule: sudo $0 --system --uninstall"
     fi
@@ -279,7 +257,7 @@ install -Dm 0644 "$here/data/next.txt" "$data_dir/next.txt"
 install -Dm 0644 /dev/stdin "$desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=PointKeys
+Name=NebulaKeys
 Comment=On-screen keyboard for mouse and touch
 Exec=$bin_dest --show
 Icon=input-keyboard-virtual
@@ -301,12 +279,12 @@ if $use_slot; then
     old_user_im="$(user_setting InputMethod)"
     old_user_enabled="$(user_setting VirtualKeyboardEnabled)"
     if take_slot; then
-        echo "Installed. PointKeys is running and selected as KWin's virtual keyboard."
+        echo "Installed. NebulaKeys is running and selected as KWin's virtual keyboard."
     elif [[ $? == 1 ]]; then
-        echo "Installed and configured, but couldn't confirm the new PointKeys is running."
-        echo "Log out and back in, then check About in the PointKeys tray menu."
+        echo "Installed and configured, but couldn't confirm the new NebulaKeys is running."
+        echo "Log out and back in, then check About in the NebulaKeys tray menu."
     else
-        echo "install: couldn't set PointKeys as KWin's virtual keyboard." >&2
+        echo "install: couldn't set NebulaKeys as KWin's virtual keyboard." >&2
         # Retain the old desktop file and autostart entry on failure.
         if ! restore_slot; then
             echo "Couldn't restore the previous settings. Check System Settings > Keyboard > Virtual Keyboard." >&2
@@ -323,15 +301,15 @@ else
     install -Dm 0644 "$desktop" "$autostart"
     # Restart a running copy so the new binary is used.
     "$bin_dest" --quit 2>/dev/null || true
-    for _ in {1..20}; do pgrep -x pointkeys >/dev/null || break; sleep 0.1; done
+    for _ in {1..20}; do pgrep -x nebulakeys >/dev/null || break; sleep 0.1; done
     setsid -f "$bin_dest" --show >/dev/null 2>&1 < /dev/null
-    echo "Installed. PointKeys now starts when you log in."
+    echo "Installed. NebulaKeys now starts when you log in."
     if [[ -n "$user_im" ]] && ! $user_ours; then
-        echo "KWin's virtual keyboard is set to $(basename "$user_im" .desktop), so PointKeys left it alone."
+        echo "KWin's virtual keyboard is set to $(basename "$user_im" .desktop), so NebulaKeys left it alone."
     fi
-    echo "Without the virtual keyboard slot, PointKeys types everything as key presses,"
+    echo "Without the virtual keyboard slot, NebulaKeys types everything as key presses,"
     echo "and it can't tell password fields from others, so it doesn't learn from your typing."
-    echo "To use the slot, choose PointKeys in System Settings > Keyboard > Virtual Keyboard."
+    echo "To use the slot, choose NebulaKeys in System Settings > Keyboard > Virtual Keyboard."
 fi
 
 # A desktop file from an earlier install somewhere else: this one replaces it.

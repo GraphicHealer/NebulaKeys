@@ -59,7 +59,7 @@ EOF
 # KWin, as far as the installer can tell. It reads its config only when it
 # gets a turn: at each sleep, and after the installer has finished. So of
 # several writes made with no pause it sees only the last. When the virtual
-# keyboard setting changed since its last turn, it stops PointKeys, then
+# keyboard setting changed since its last turn, it stops NebulaKeys, then
 # starts the binary the desktop file names if the setting is on. It doesn't
 # restart a program that quit.
 cat > "$fake/sleep" <<'EOF2'
@@ -83,10 +83,10 @@ fi
 exit 0
 EOF2
 # Nothing else is running here, whatever runs on the machine itself: only
-# the PointKeys that KWin started, if any.
+# the NebulaKeys that KWin started, if any.
 cat > "$fake/pgrep" <<'EOF2'
 #!/bin/bash
-[[ "${*: -1}" == *pointkeys*--show ]] && [ -f "$FAKE_KWIN/running" ] && echo 90000001
+[[ "${*: -1}" == *nebulakeys*--show ]] && [ -f "$FAKE_KWIN/running" ] && echo 90000001
 EOF2
 REAL_STAT="$(command -v stat)"
 export REAL_STAT
@@ -124,21 +124,21 @@ setup() {
     pkg="$work/pkg"
     rm -rf "$pkg" "$work/home" "$work/system"
     mkdir -p "$pkg/data" "$pkg/install" "$work/home" "$work/system"
-    cp "$repo/install/install.sh" "$repo/install/70-pointkeys-uinput.rules" "$pkg/install/"
+    cp "$repo/install/install.sh" "$repo/install/70-nebulakeys-uinput.rules" "$pkg/install/"
     echo "hello 100" > "$pkg/data/words.txt"
     echo "how are:1" > "$pkg/data/next.txt"
-    case $1 in good) good_bin "$pkg/pointkeys" ;; bad) bad_bin "$pkg/pointkeys" ;; esac
+    case $1 in good) good_bin "$pkg/nebulakeys" ;; bad) bad_bin "$pkg/nebulakeys" ;; esac
     export HOME="$work/home" FAKE_SYSTEM_CONFIG="$work/system" FAKE_KWIN="$work/kwin"
     unset FAKE_KWIN_OFF FAKE_STUCK FAKE_REJECT_IM
     rm -rf "$FAKE_KWIN" && mkdir -p "$FAKE_KWIN"
     unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CONFIG_DIRS
     kwinrc="$HOME/.config/kwinrc"
-    desktop="$HOME/.local/share/applications/pointkeys.desktop"
+    desktop="$HOME/.local/share/applications/nebulakeys.desktop"
 }
 # Run the installer, then give KWin its turn.
 install_sh() { "$pkg/install/install.sh" "$@" > "$work/out" 2>&1; local status=$?; sleep 0; return $status; }
 # Whether KWin runs the installed binary.
-kwin_runs_installed() { [ -f "$FAKE_KWIN/running" ] && [ "$(cat "$FAKE_KWIN/running")" = "$(sha256sum < "$HOME/.local/bin/pointkeys")" ]; }
+kwin_runs_installed() { [ -f "$FAKE_KWIN/running" ] && [ "$(cat "$FAKE_KWIN/running")" = "$(sha256sum < "$HOME/.local/bin/nebulakeys")" ]; }
 im() { kreadconfig6 --file kwinrc --group Wayland --key InputMethod; }
 user_im() { XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file kwinrc --group Wayland --key InputMethod; }
 # Every path in the home folder, and every file's contents.
@@ -148,41 +148,41 @@ echo "Empty slot: install takes it"
 setup good
 install_sh; status=$?
 check "exits 0" '[ $status = 0 ]'
-check "binary installed" '[ -x "$HOME/.local/bin/pointkeys" ]'
-check "word lists installed" '[ -f "$HOME/.local/share/pointkeys/words.txt" ] && [ -f "$HOME/.local/share/pointkeys/next.txt" ]'
+check "binary installed" '[ -x "$HOME/.local/bin/nebulakeys" ]'
+check "word lists installed" '[ -f "$HOME/.local/share/nebulakeys/words.txt" ] && [ -f "$HOME/.local/share/nebulakeys/next.txt" ]'
 check "desktop file installed" '[ -f "$desktop" ]'
-check "KWin slot is PointKeys" '[ "$(im)" = "$desktop" ]'
+check "KWin slot is NebulaKeys" '[ "$(im)" = "$desktop" ]'
 check "virtual keyboard enabled" '[ "$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled)" = true ]'
-check "no autostart entry" '[ ! -e "$HOME/.config/autostart/pointkeys.desktop" ]'
+check "no autostart entry" '[ ! -e "$HOME/.config/autostart/nebulakeys.desktop" ]'
 check "KWin runs it" 'kwin_runs_installed'
-check "says KWin runs it" 'grep -q "PointKeys is running and selected" "$work/out"'
+check "says KWin runs it" 'grep -q "NebulaKeys is running and selected" "$work/out"'
 
 echo "Upgrade in the slot: KWin runs the new binary, not the old copy"
-good_bin "$pkg/pointkeys" "a newer build"
+good_bin "$pkg/nebulakeys" "a newer build"
 install_sh; status=$?
 check "exits 0" '[ $status = 0 ]'
 check "KWin runs the new binary" 'kwin_runs_installed'
 
 echo "Upgrade when the old process ignores quit and KWin misses the change"
 export FAKE_STUCK=1 FAKE_KWIN_OFF=1
-good_bin "$pkg/pointkeys" "the third build"
+good_bin "$pkg/nebulakeys" "the third build"
 install_sh; status=$?
 check "files installed but old process still running" '[ $status = 0 ] && [ -f "$FAKE_KWIN/running" ] && ! kwin_runs_installed'
-check "does not confirm an old process" '! grep -q "PointKeys is running and selected" "$work/out"'
-check "reports unverified startup" 'grep -q "confirm the new PointKeys" "$work/out"'
+check "does not confirm an old process" '! grep -q "NebulaKeys is running and selected" "$work/out"'
+check "reports unverified startup" 'grep -q "confirm the new NebulaKeys" "$work/out"'
 
 echo "KWin setting cannot be written"
 setup good
-export FAKE_REJECT_IM=pointkeys.desktop
+export FAKE_REJECT_IM=nebulakeys.desktop
 install_sh; status=$?
 check "fails when configuration fails" '[ $status != 0 ]'
 check "no startup claim for failed configuration" '! grep -q "Installed" "$work/out"'
-check "reports a configuration problem" 'grep -q "set PointKeys as KWin" "$work/out"'
+check "reports a configuration problem" 'grep -q "set NebulaKeys as KWin" "$work/out"'
 
 echo "KWin setting cannot be written: what was there before comes back"
 setup good
 printf '[Wayland]\nInputMethod=/usr/share/applications/default.desktop\nVirtualKeyboardEnabled=true\n' > "$work/system/kwinrc"
-export FAKE_REJECT_IM=pointkeys.desktop
+export FAKE_REJECT_IM=nebulakeys.desktop
 install_sh
 check "the distribution's default is still not a choice of the user's" '[ "$(im)" = /usr/share/applications/default.desktop ] && [ -z "$(user_im)" ]'
 unset FAKE_REJECT_IM
@@ -192,7 +192,7 @@ setup good
 printf '[Wayland]\nInputMethod=/usr/share/applications/default.desktop\nVirtualKeyboardEnabled=true\n' > "$work/system/kwinrc"
 kwriteconfig6 --file kwinrc --group Wayland --key InputMethod ""
 kwriteconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled false
-export FAKE_REJECT_IM=pointkeys.desktop
+export FAKE_REJECT_IM=nebulakeys.desktop
 install_sh
 check "None, chosen by the user, stays None" '[ -z "$(im)" ] && [ "$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled)" = false ]'
 
@@ -200,7 +200,7 @@ echo "A failed setup restores each setting independently"
 setup good
 printf '[Wayland]\nInputMethod=/usr/share/applications/default.desktop\nVirtualKeyboardEnabled=true\n' > "$work/system/kwinrc"
 kwriteconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled false
-export FAKE_REJECT_IM=pointkeys.desktop
+export FAKE_REJECT_IM=nebulakeys.desktop
 install_sh; status=$?
 check "mixed settings: the installer reported failure" '[ "$status" != 0 ]'
 check "the default launcher is still inherited" '[ "$(im)" = /usr/share/applications/default.desktop ] && [ -z "$(user_im)" ]'
@@ -208,21 +208,21 @@ check "the user still has the keyboard disabled" 'grep -qx "VirtualKeyboardEnabl
 check "the settings were successfully restored" '! grep -q "restore the previous settings" "$work/out"'
 
 setup good
-export FAKE_REJECT_IM=pointkeys.desktop
+export FAKE_REJECT_IM=nebulakeys.desktop
 install_sh
 printf '[Wayland]\nInputMethod=/usr/share/applications/new.desktop\nVirtualKeyboardEnabled=true\n' > "$work/system/kwinrc"
 check "a later distro default still takes effect" '[ "$(im)" = /usr/share/applications/new.desktop ]'
 check "a later enable setting still takes effect" '[ "$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled)" = true ]'
 
-echo "PointKeys' own desktop file, edited: still ours"
+echo "NebulaKeys' own desktop file, edited: still ours"
 for exec in "env QT_SCALE_FACTOR=1 BIN --show" '"BIN" --show' "BIN"; do
     setup good
     install_sh
-    sed -i "s|^Exec=.*|Exec=${exec/BIN/$HOME/.local/bin/pointkeys}|" "$desktop"
-    good_bin "$pkg/pointkeys" "a newer build"
+    sed -i "s|^Exec=.*|Exec=${exec/BIN/$HOME/.local/bin/nebulakeys}|" "$desktop"
+    good_bin "$pkg/nebulakeys" "a newer build"
     install_sh; status=$?
     check "upgrade works ($exec)" '[ $status = 0 ] && [ "$(im)" = "$desktop" ] && kwin_runs_installed'
-    sed -i "s|^Exec=.*|Exec=${exec/BIN/$HOME/.local/bin/pointkeys}|" "$desktop"
+    sed -i "s|^Exec=.*|Exec=${exec/BIN/$HOME/.local/bin/nebulakeys}|" "$desktop"
     install_sh --uninstall
     check "uninstall frees the slot and removes it ($exec)" '[ -z "$(im)" ] && [ ! -e "$desktop" ]'
 done
@@ -230,7 +230,7 @@ done
 echo "Another program's launcher where ours goes: nothing changes"
 setup good
 mkdir -p "${desktop%/*}"
-printf '[Desktop Entry]\nExec=%s-old --show\n' "$HOME/.local/bin/pointkeys" > "$desktop"
+printf '[Desktop Entry]\nExec=%s-old --show\n' "$HOME/.local/bin/nebulakeys" > "$desktop"
 before="$(snapshot)"
 install_sh; status=$?
 check "exits non-zero" '[ $status != 0 ]'
@@ -239,15 +239,15 @@ check "says what to do" 'grep -q "Rename or remove it" "$work/out"'
 
 echo "Slot set to a desktop file of ours that is gone: still freed"
 setup good
-kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$HOME/data/applications/pointkeys.desktop"
+kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$HOME/data/applications/nebulakeys.desktop"
 install_sh; status=$?
 check "install takes the slot" '[ $status = 0 ] && [ "$(im)" = "$desktop" ]'
 
 echo "Custom launcher in a different directory under HOME"
 setup good
-other="$HOME/other/share/applications/pointkeys.desktop"
+other="$HOME/other/share/applications/nebulakeys.desktop"
 mkdir -p "${other%/*}"
-printf '[Desktop Entry]\nExec=/usr/bin/pointkeys --show\n' > "$other"
+printf '[Desktop Entry]\nExec=/usr/bin/nebulakeys --show\n' > "$other"
 kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$other"
 install_sh; status=$?
 check "other launcher preserved" '[ $status = 0 ] && [ "$(im)" = "$other" ] && [ -f "$other" ]'
@@ -259,28 +259,28 @@ setup good
 export FAKE_KWIN_OFF=1
 install_sh; status=$?
 check "exits 0" '[ $status = 0 ]'
-check "says startup could not be verified" 'grep -q "confirm the new PointKeys" "$work/out"'
+check "says startup could not be verified" 'grep -q "confirm the new NebulaKeys" "$work/out"'
 unset FAKE_KWIN_OFF
 
 echo "Upgrade: learned words and settings stay"
-echo "hello 3" > "$HOME/.local/share/pointkeys/learned.txt"
-mkdir -p "$HOME/.config/pointkeys" && echo "theme = light" > "$HOME/.config/pointkeys/config"
-echo "old words" > "$HOME/.local/share/pointkeys/words.txt"
+echo "hello 3" > "$HOME/.local/share/nebulakeys/learned.txt"
+mkdir -p "$HOME/.config/nebulakeys" && echo "theme = light" > "$HOME/.config/nebulakeys/config"
+echo "old words" > "$HOME/.local/share/nebulakeys/words.txt"
 install_sh; status=$?
 check "exits 0" '[ $status = 0 ]'
-check "learned words kept" '[ "$(cat "$HOME/.local/share/pointkeys/learned.txt")" = "hello 3" ]'
-check "settings kept" '[ "$(cat "$HOME/.config/pointkeys/config")" = "theme = light" ]'
-check "word list replaced" '[ "$(cat "$HOME/.local/share/pointkeys/words.txt")" = "hello 100" ]'
+check "learned words kept" '[ "$(cat "$HOME/.local/share/nebulakeys/learned.txt")" = "hello 3" ]'
+check "settings kept" '[ "$(cat "$HOME/.config/nebulakeys/config")" = "theme = light" ]'
+check "word list replaced" '[ "$(cat "$HOME/.local/share/nebulakeys/words.txt")" = "hello 100" ]'
 
 echo "Uninstall: files go, learned words and settings stay, slot freed"
 install_sh --uninstall; status=$?
 check "exits 0" '[ $status = 0 ]'
-check "binary removed" '[ ! -e "$HOME/.local/bin/pointkeys" ]'
+check "binary removed" '[ ! -e "$HOME/.local/bin/nebulakeys" ]'
 check "desktop file removed" '[ ! -e "$desktop" ]'
-check "word lists removed" '[ ! -e "$HOME/.local/share/pointkeys/words.txt" ] && [ ! -e "$HOME/.local/share/pointkeys/next.txt" ]'
-check "learned words kept" '[ -f "$HOME/.local/share/pointkeys/learned.txt" ]'
-check "settings kept" '[ -f "$HOME/.config/pointkeys/config" ]'
-check "slot no longer PointKeys" '[ "$(im)" != "$desktop" ]'
+check "word lists removed" '[ ! -e "$HOME/.local/share/nebulakeys/words.txt" ] && [ ! -e "$HOME/.local/share/nebulakeys/next.txt" ]'
+check "learned words kept" '[ -f "$HOME/.local/share/nebulakeys/learned.txt" ]'
+check "settings kept" '[ -f "$HOME/.config/nebulakeys/config" ]'
+check "slot no longer NebulaKeys" '[ "$(im)" != "$desktop" ]'
 check "no InputMethod line left in kwinrc" '! grep -q "^InputMethod" "$kwinrc"'
 
 echo "Distribution default in the slot: install takes it, uninstall gives it back"
@@ -288,7 +288,7 @@ setup good
 printf '[Wayland]\nInputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop\n' > "$work/system/kwinrc"
 install_sh; status=$?
 check "exits 0" '[ $status = 0 ]'
-check "KWin slot is PointKeys" '[ "$(im)" = "$desktop" ]'
+check "KWin slot is NebulaKeys" '[ "$(im)" = "$desktop" ]'
 install_sh --uninstall
 check "default is back" '[ "$(im)" = /usr/share/applications/org.kde.plasma.keyboard.desktop ]'
 check "nothing in the user kwinrc hides it" '[ -z "$(user_im)" ]'
@@ -300,35 +300,35 @@ printf '[Wayland]\nInputMethod=/usr/share/applications/fcitx5-wayland-launcher.d
 install_sh; status=$?
 check "exits 0" '[ $status = 0 ]'
 check "slot unchanged" '[ "$(im)" = /usr/share/applications/fcitx5-wayland-launcher.desktop ]'
-check "autostart entry" '[ -f "$HOME/.config/autostart/pointkeys.desktop" ]'
+check "autostart entry" '[ -f "$HOME/.config/autostart/nebulakeys.desktop" ]'
 check "says it left the slot alone" 'grep -q "left it alone" "$work/out"'
 install_sh --uninstall
 check "uninstall leaves the slot alone" '[ "$(im)" = /usr/share/applications/fcitx5-wayland-launcher.desktop ]'
-check "autostart entry removed" '[ ! -e "$HOME/.config/autostart/pointkeys.desktop" ]'
+check "autostart entry removed" '[ ! -e "$HOME/.config/autostart/nebulakeys.desktop" ]'
 
 echo "--no-input-method: slot untouched"
 setup good
 install_sh --no-input-method; status=$?
 check "exits 0" '[ $status = 0 ]'
 check "slot still empty" '[ -z "$(im)" ]'
-check "autostart entry" '[ -f "$HOME/.config/autostart/pointkeys.desktop" ]'
+check "autostart entry" '[ -f "$HOME/.config/autostart/nebulakeys.desktop" ]'
 
 echo "Custom XDG_DATA_HOME: word lists go there and come back out"
 setup good
 export XDG_DATA_HOME="$work/home/data"
 install_sh; status=$?
 check "exits 0" '[ $status = 0 ]'
-check "word lists in XDG_DATA_HOME" '[ -f "$XDG_DATA_HOME/pointkeys/words.txt" ]'
-check "desktop file in XDG_DATA_HOME" '[ -f "$XDG_DATA_HOME/applications/pointkeys.desktop" ]'
-check "KWin slot points there" '[ "$(im)" = "$XDG_DATA_HOME/applications/pointkeys.desktop" ]'
+check "word lists in XDG_DATA_HOME" '[ -f "$XDG_DATA_HOME/nebulakeys/words.txt" ]'
+check "desktop file in XDG_DATA_HOME" '[ -f "$XDG_DATA_HOME/applications/nebulakeys.desktop" ]'
+check "KWin slot points there" '[ "$(im)" = "$XDG_DATA_HOME/applications/nebulakeys.desktop" ]'
 check "nothing in ~/.local/share" '[ ! -e "$HOME/.local/share" ]'
-echo "hello 3" > "$XDG_DATA_HOME/pointkeys/learned.txt"
+echo "hello 3" > "$XDG_DATA_HOME/nebulakeys/learned.txt"
 install_sh --uninstall
-check "word lists removed there" '[ ! -e "$XDG_DATA_HOME/pointkeys/words.txt" ]'
-check "desktop file removed there" '[ ! -e "$XDG_DATA_HOME/applications/pointkeys.desktop" ]'
-check "learned words kept there" '[ -f "$XDG_DATA_HOME/pointkeys/learned.txt" ]'
+check "word lists removed there" '[ ! -e "$XDG_DATA_HOME/nebulakeys/words.txt" ]'
+check "desktop file removed there" '[ ! -e "$XDG_DATA_HOME/applications/nebulakeys.desktop" ]'
+check "learned words kept there" '[ -f "$XDG_DATA_HOME/nebulakeys/learned.txt" ]'
 check "slot released" '[ -z "$(im)" ]'
-check "names the folders to delete" 'grep -qF "rm -r $HOME/.config/pointkeys $XDG_DATA_HOME/pointkeys" "$work/out"'
+check "names the folders to delete" 'grep -qF "rm -r $HOME/.config/nebulakeys $XDG_DATA_HOME/nebulakeys" "$work/out"'
 unset XDG_DATA_HOME
 
 echo "XDG_DATA_HOME set after an install: the desktop file and slot move"
@@ -338,8 +338,8 @@ export XDG_DATA_HOME="$work/home/data"
 install_sh; status=$?
 check "exits 0" '[ $status = 0 ]'
 check "earlier desktop file removed" '[ ! -e "$desktop" ]'
-check "KWin slot points to the new one" '[ "$(im)" = "$XDG_DATA_HOME/applications/pointkeys.desktop" ]'
-check "no autostart entry" '[ ! -e "$HOME/.config/autostart/pointkeys.desktop" ]'
+check "KWin slot points to the new one" '[ "$(im)" = "$XDG_DATA_HOME/applications/nebulakeys.desktop" ]'
+check "no autostart entry" '[ ! -e "$HOME/.config/autostart/nebulakeys.desktop" ]'
 unset XDG_DATA_HOME
 install_sh
 export XDG_DATA_HOME="$work/home/data"
@@ -355,13 +355,13 @@ unset XDG_DATA_HOME
 install_sh; status=$?
 check "exits 0" '[ $status = 0 ]'
 check "KWin slot points to the default desktop file" '[ "$(im)" = "$desktop" ]'
-check "no autostart entry (no second copy at login)" '[ ! -e "$HOME/.config/autostart/pointkeys.desktop" ]'
-check "the other desktop file removed" '[ ! -e "$work/home/data/applications/pointkeys.desktop" ]'
+check "no autostart entry (no second copy at login)" '[ ! -e "$HOME/.config/autostart/nebulakeys.desktop" ]'
+check "the other desktop file removed" '[ ! -e "$work/home/data/applications/nebulakeys.desktop" ]'
 export XDG_DATA_HOME="$work/home/data"
 install_sh
 unset XDG_DATA_HOME
 install_sh --uninstall
-check "uninstall frees that slot too" '[ -z "$(im)" ] && [ ! -e "$work/home/data/applications/pointkeys.desktop" ]'
+check "uninstall frees that slot too" '[ -z "$(im)" ] && [ ! -e "$work/home/data/applications/nebulakeys.desktop" ]'
 
 echo "XDG_DATA_HOME outside the home folder, then unset: still ours"
 setup good
@@ -373,13 +373,13 @@ unset XDG_DATA_HOME
 install_sh; status=$?
 check "exits 0" '[ $status = 0 ]'
 check "KWin slot points to the default desktop file" '[ "$(im)" = "$desktop" ]'
-check "no autostart entry" '[ ! -e "$HOME/.config/autostart/pointkeys.desktop" ]'
-check "the outside desktop file removed" '[ ! -e "$outside/applications/pointkeys.desktop" ]'
+check "no autostart entry" '[ ! -e "$HOME/.config/autostart/nebulakeys.desktop" ]'
+check "the outside desktop file removed" '[ ! -e "$outside/applications/nebulakeys.desktop" ]'
 export XDG_DATA_HOME="$outside"
 install_sh
 unset XDG_DATA_HOME
 install_sh --uninstall
-check "uninstall frees that slot too" '[ -z "$(im)" ] && [ ! -e "$outside/applications/pointkeys.desktop" ]'
+check "uninstall frees that slot too" '[ -z "$(im)" ] && [ ! -e "$outside/applications/nebulakeys.desktop" ]'
 
 echo "Aliases for the default data directory"
 setup good
@@ -394,27 +394,27 @@ unset XDG_DATA_HOME
 install_sh; status=$?
 check "switching back to the default keeps the new launcher" '[ "$status" = 0 ] && [ "$(im)" = "$desktop" ] && [ -f "$desktop" ]'
 
-echo "Empty or relative XDG_DATA_HOME: the default, as PointKeys reads it"
+echo "Empty or relative XDG_DATA_HOME: the default, as NebulaKeys reads it"
 for value in "" "data"; do
     setup good
     # From the scratch folder: a relative path must not land anywhere real.
     (cd "$work" && XDG_DATA_HOME="$value" install_sh); status=$?
     check "exits 0 ('$value')" '[ $status = 0 ]'
-    check "desktop file and word lists in ~/.local/share ('$value')" '[ -f "$desktop" ] && [ -f "$HOME/.local/share/pointkeys/words.txt" ]'
+    check "desktop file and word lists in ~/.local/share ('$value')" '[ -f "$desktop" ] && [ -f "$HOME/.local/share/nebulakeys/words.txt" ]'
     check "KWin slot points there ('$value')" '[ "$(im)" = "$desktop" ]'
 done
 
-echo "A packaged pointkeys.desktop in the slot is not ours"
+echo "A packaged nebulakeys.desktop in the slot is not ours"
 setup good
-packaged="$work/system/applications/pointkeys.desktop"
+packaged="$work/system/applications/nebulakeys.desktop"
 mkdir -p "${packaged%/*}"
-printf '[Desktop Entry]\nExec=/usr/bin/pointkeys --show\n' > "$packaged"
+printf '[Desktop Entry]\nExec=/usr/bin/nebulakeys --show\n' > "$packaged"
 kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$packaged"
 install_sh; status=$?
 check "exits 0" '[ $status = 0 ]'
 check "slot left to the package" '[ "$(im)" = "$packaged" ]'
 check "packaged desktop file kept" '[ -f "$packaged" ]'
-check "starts at login instead" '[ -f "$HOME/.config/autostart/pointkeys.desktop" ]'
+check "starts at login instead" '[ -f "$HOME/.config/autostart/nebulakeys.desktop" ]'
 install_sh --uninstall
 check "uninstall leaves it alone too" '[ "$(im)" = "$packaged" ] && [ -f "$packaged" ]'
 
@@ -422,7 +422,7 @@ echo "Binary that can't run here: nothing changes"
 setup good
 install_sh
 before="$(snapshot)"
-bad_bin "$pkg/pointkeys"
+bad_bin "$pkg/nebulakeys"
 install_sh; status=$?
 check "exits non-zero" '[ $status != 0 ]'
 check "says why" 'grep -q "does not run on this system" "$work/out" && grep -q GLIBC "$work/out"'

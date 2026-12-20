@@ -1,31 +1,29 @@
-# PointKeys
+# NebulaKeys
 
 A small, fast on-screen keyboard for **KDE Plasma on Wayland**, written in Rust.
 
-**Website:** [dlnkd.com/pointkeys](https://dlnkd.com/pointkeys/), with a short guide for new users: what it needs, how to install it, and how to use it.
+**Website:** [github.com/GraphicHealer/nebulakeys](https://github.com/GraphicHealer/nebulakeys/), with a short guide for new users: what it needs, how to install it, and how to use it.
 
 It works with a **mouse** or a **touch screen**, where you can type with two thumbs. It was designed for a mouse, and touch support is new, so feedback from touch screen users is welcome: please [open an issue](../../issues).
 
-It was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but it is a separate program.
+It is a fork of [PointKeys](https://github.com/dlnkd/pointkeys) by dlnkd, with deeper Plasma integration and a Samsung-style touch layout. PointKeys was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but is a separate program.
 
-PointKeys was called **vboard-rs** until version 0.3.0. If you installed it under that name, install the new version the same way: it moves your settings and learned words, and removes the old files.
+> **AI disclosure:** most of the code was written by AI coding assistants. Designed and tested by humans.
 
-> **AI disclosure:** all of the code in PointKeys was written by an AI coding assistant (Claude). I designed and tested it.
-
-![PointKeys typing "Can you play some music?" with a mouse: words are clicked from the suggestion strip when offered, and typed for a letter or two when not](docs/demo.gif)
+![NebulaKeys typing "Can you play some music?" with a mouse: words are clicked from the suggestion strip when offered, and typed for a letter or two when not](docs/demo.gif)
 
 ## Features
 
 - **Light on resources:** about 20 to 25 MB of memory, a 3.5 MB binary, and no CPU use when idle. It uses no GUI toolkit: it talks to Wayland directly and draws with tiny-skia and fontdue.
 - **A floating panel** you can place anywhere. It stays on top, never takes focus from your app, and needs no window rules.
 - **Two ways to send keys:**
-  - When a text field has focus, text goes through KWin's **input method** (`zwp_input_method_v1`), if PointKeys is KWin's virtual keyboard (see [What the install does](#what-the-install-does)). This way it can type any character, whatever your layout.
+  - When a text field has focus, text goes through KWin's **input method** (`zwp_input_method_v1`), if NebulaKeys is KWin's virtual keyboard (see [What the install does](#what-the-install-does)). This way it can type any character, whatever your layout.
   - Shortcuts (Ctrl, Alt or Super + a key), Enter, Backspace, Tab, Esc and the arrow keys are sent as **key presses**, like a real keyboard's. So is all typing in apps that don't support text input, such as games and XWayland apps. Key presses go through KWin's fake-input protocol, so no special permissions are needed. On other compositors they go through `/dev/uinput` instead.
 - **Follows your system layout.** Key labels come from your current XKB keymap, and they change when you switch layouts in KDE. Dead keys and AltGr work. Layouts that need the extra key left of Z (`< >` on German and French keyboards) get it. Layouts that use right Alt as AltGr get an AltGr key.
 - **Wide space bar.** Leaving out the right Ctrl and right Super keys makes more room for Space. ↑ is directly above ↓, with right Shift next to it. The resize grip is in the bottom-right corner and × is in the top-right corner.
 - **Word suggestions,** ranked by how common the word is and by what you type. A suggestion keeps its place while you keep typing, so it doesn't move away from the pointer.
 - **Next-word suggestions.** After a word and a space, it shows words that often come next, such as "to", "many" and "much" after "how". It also learns which words you type after which. If none of them is the word you want, start typing it: completions that often follow the previous word come first.
-- Only dictionary words are learned, and only in text fields that tell PointKeys what kind of field they are and what text is in them, once that text shows the word. So nothing is learned in a password field, or in a terminal, where a password at a `sudo` or `ssh` prompt looks like any other text. That needs PointKeys to be KWin's virtual keyboard: without it, nothing is learned. Nothing is learned on the lock screen either, or with **Word suggestions** off. Turn off **Learn from my typing** in the tray menu for suggestions from the built-in dictionary only: nothing new is learned, and what was learned is kept but not used. **Forget learned words** clears it.
+- Only dictionary words are learned, and only in text fields that tell NebulaKeys what kind of field they are and what text is in them, once that text shows the word. So nothing is learned in a password field, or in a terminal, where a password at a `sudo` or `ssh` prompt looks like any other text. That needs NebulaKeys to be KWin's virtual keyboard: without it, nothing is learned. Nothing is learned on the lock screen either, or with **Word suggestions** off. Turn off **Learn from my typing** in the tray menu for suggestions from the built-in dictionary only: nothing new is learned, and what was learned is kept but not used. **Forget learned words** clears it.
 - **Themes:** dark, light, and **Match system theme**, which uses your KDE color scheme and changes with it.
 - **A tray icon** (show or hide, settings, About). You can also bind `--toggle`, `--show`, `--hide` and `--quit` to keyboard shortcuts.
 
@@ -33,7 +31,7 @@ PointKeys was called **vboard-rs** until version 0.3.0. If you installed it unde
 
 The default is dark:
 
-![PointKeys, default dark theme](docs/screenshot.png)
+![NebulaKeys, default dark theme](docs/screenshot.png)
 
 Choose another under **Theme** in the tray menu. **Match system theme** uses your KDE color scheme and changes when you switch schemes.
 
@@ -62,18 +60,18 @@ Choose another under **Theme** in the tray menu. **Match system theme** uses you
 | Accept a next word | After a word and a space, click one of the words in the strip. It types the word and a space, like a suggestion. Punctuation, Enter or Backspace clears the strip. |
 | Move the keyboard | Drag the dotted grip (top right) or any empty space (the border and the gaps between keys), or drag anywhere with the middle mouse button. |
 | Resize the keyboard | Drag the arrow grip in the bottom-right corner. The top-left corner stays in place, and the keys stay square. To resize freely, drag the grip with the right mouse button. |
-| Hide the keyboard | Click `×` (top-right corner), use the tray icon, or run `pointkeys --toggle`. |
+| Hide the keyboard | Click `×` (top-right corner), use the tray icon, or run `nebulakeys --toggle`. |
 | Use another monitor | The keyboard opens on the monitor with the pointer, and can't be dragged to another one. Hide it, move the pointer to the other monitor, and show it again. |
 | Change the theme | Open **Theme** in the tray menu: Dark (default), Light, or Match system theme (uses the colors of your KDE color scheme, and changes when you switch schemes). |
 | Show the function row (F1–F12, Home, End, Del) | Turn on **Function row** in the tray menu (off by default). The other rows get smaller to make room. |
-| Unlock the screen | Click **Virtual Keyboard** at the bottom left of the lock screen, or touch the password field: PointKeys opens below it. This needs PointKeys to be KWin's virtual keyboard. On Plasma 6.6 the button opens no on-screen keyboard at all (Plasma's own neither), so touch the password field there; the button works on Plasma 6.8. It doesn't appear on the login screen, which runs as a different user. |
-| Open it when you select a text field | Turn on **Show when a text field is selected** in the tray menu (off by default). The keyboard opens when a text field gets focus and closes when you leave it. If you opened it yourself, it stays open. This needs PointKeys to be KWin's virtual keyboard, and works in apps that support Wayland text input (most KDE, Qt and GTK apps, and Firefox), not in X11 apps. |
+| Unlock the screen | Click **Virtual Keyboard** at the bottom left of the lock screen, or touch the password field: NebulaKeys opens below it. This needs NebulaKeys to be KWin's virtual keyboard. On Plasma 6.6 the button opens no on-screen keyboard at all (Plasma's own neither), so touch the password field there; the button works on Plasma 6.8. It doesn't appear on the login screen, which runs as a different user. |
+| Open it when you select a text field | Turn on **Show when a text field is selected** in the tray menu (off by default). The keyboard opens when a text field gets focus and closes when you leave it. If you opened it yourself, it stays open. This needs NebulaKeys to be KWin's virtual keyboard, and works in apps that support Wayland text input (most KDE, Qt and GTK apps, and Firefox), not in X11 apps. |
 
 **On a touch screen,** tap to click and slide a finger to drag. There is no right-click: to type a capital with one finger, long-press Shift, lift your finger, then tap the letter. With two thumbs, you can start the next tap before lifting the other thumb. While a finger rests on a key, another one can't hide, move or resize the keyboard by accident.
 
-Settings are saved in `~/.config/pointkeys/config`: position, size, opacity, suggestions, learning, function row, showing when a text field is selected, theme, and whether the keyboard was showing. If it was showing when you logged out, it shows again at login. It always shows the first time it runs.
+Settings are saved in `~/.config/nebulakeys/config`: position, size, opacity, suggestions, learning, function row, showing when a text field is selected, theme, and whether the keyboard was showing. If it was showing when you logged out, it shows again at login. It always shows the first time it runs.
 
-What it learns is saved in `~/.local/share/pointkeys` (or `$XDG_DATA_HOME/pointkeys`): words you type in `learned.txt`, and pairs of words in `learned_next.txt`.
+What it learns is saved in `~/.local/share/nebulakeys` (or `$XDG_DATA_HOME/nebulakeys`): words you type in `learned.txt`, and pairs of words in `learned_next.txt`.
 
 If a monitor change leaves the keyboard off the screen, it moves back onto the screen, and gets smaller if needed.
 
@@ -87,13 +85,13 @@ Tested on Fedora 45 (KDE Plasma Desktop), openSUSE Tumbleweed, Arch Linux, Kubun
 
 This works on any x86_64 distribution with Plasma 6 on Wayland, including Arch, Bazzite and SteamOS, apart from musl-based ones such as Alpine. It needs no Rust and no root: everything goes in your home folder.
 
-1. Download `pointkeys-0.5.8-x86_64-linux.tar.gz` from the [latest release](../../releases/latest). If there's a newer version, use its name in the commands below.
+1. Download `nebulakeys-0.5.8-x86_64-linux.tar.gz` from the [latest release](../../releases/latest). If there's a newer version, use its name in the commands below.
 2. Unpack it, and run the installer in the unpacked folder:
 
 ```sh
 cd ~/Downloads
-tar xzf pointkeys-0.5.8-x86_64-linux.tar.gz
-cd pointkeys-0.5.8-x86_64-linux
+tar xzf nebulakeys-0.5.8-x86_64-linux.tar.gz
+cd nebulakeys-0.5.8-x86_64-linux
 ./install/install.sh   # installs to ~/.local; see "What the install does" below
 ```
 
@@ -101,7 +99,7 @@ The binary needs glibc 2.34 or newer, which every distribution with Plasma 6 has
 
 ### Updating a per-user install
 
-Download and unpack the new release (or update your checkout), then run its `install.sh`. Your settings and learned words stay. **About** in the tray menu shows the version that is running, and `~/.local/bin/pointkeys --version` the one that is installed. If the installer couldn't confirm that the new version is running, log out and back in. If it couldn't set PointKeys as KWin's virtual keyboard, check **System Settings → Keyboard → Virtual Keyboard**, then run it again.
+Download and unpack the new release (or update your checkout), then run its `install.sh`. Your settings and learned words stay. **About** in the tray menu shows the version that is running, and `~/.local/bin/nebulakeys --version` the one that is installed. If the installer couldn't confirm that the new version is running, log out and back in. If it couldn't set NebulaKeys as KWin's virtual keyboard, check **System Settings → Keyboard → Virtual Keyboard**, then run it again.
 
 ### From source
 
@@ -120,21 +118,21 @@ Then run `./install/install.sh` in the source folder. It builds the program firs
 
 ### What the install does
 
-`install.sh` copies the program and its word lists to `~/.local`, and installs `pointkeys.desktop`, which asks KWin for its fake-input protocol. It doesn't change your keyboard layout or how your real keyboard types.
+`install.sh` copies the program and its word lists to `~/.local`, and installs `nebulakeys.desktop`, which asks KWin for its fake-input protocol. It doesn't change your keyboard layout or how your real keyboard types.
 
-KWin has one **virtual keyboard** slot (System Settings → Keyboard → Virtual Keyboard). On-screen keyboards use it, and so do input methods such as Fcitx5 and IBus. PointKeys works best in that slot, but it doesn't need it:
+KWin has one **virtual keyboard** slot (System Settings → Keyboard → Virtual Keyboard). On-screen keyboards use it, and so do input methods such as Fcitx5 and IBus. NebulaKeys works best in that slot, but it doesn't need it:
 
-- **If the slot is empty** (None), still has your distribution's default, or already has PointKeys, `install.sh` puts PointKeys there. KWin then starts PointKeys when you log in and restarts it if it crashes. After `pointkeys --quit`, it stays closed until you log out and back in.
-- **If you chose something else for the slot**, such as Fcitx5 or Maliit, `install.sh` leaves it alone. PointKeys then starts at login from `~/.config/autostart` and types everything as key presses.
+- **If the slot is empty** (None), still has your distribution's default, or already has NebulaKeys, `install.sh` puts NebulaKeys there. KWin then starts NebulaKeys when you log in and restarts it if it crashes. After `nebulakeys --quit`, it stays closed until you log out and back in.
+- **If you chose something else for the slot**, such as Fcitx5 or Maliit, `install.sh` leaves it alone. NebulaKeys then starts at login from `~/.config/autostart` and types everything as key presses.
 - To keep the slot free even when it's empty, run `./install/install.sh --no-input-method`.
 
-What you lose without the slot: PointKeys can't tell a password field from any other, so it doesn't learn from your typing at all. It also can't tell when you move to another text field, so a suggestion can carry over from the last one, it can't open by itself when you select a text field, and it can't appear on the lock screen (your distribution's own on-screen keyboard can, if it's in the slot). Everything else works the same.
+What you lose without the slot: NebulaKeys can't tell a password field from any other, so it doesn't learn from your typing at all. It also can't tell when you move to another text field, so a suggestion can carry over from the last one, it can't open by itself when you select a text field, and it can't appear on the lock screen (your distribution's own on-screen keyboard can, if it's in the slot). Everything else works the same.
 
-You can change this later in System Settings → Keyboard → Virtual Keyboard: choose PointKeys to put it in the slot, or choose something else to give the slot back. If you give it back, run `install.sh` again so that PointKeys still starts at login.
+You can change this later in System Settings → Keyboard → Virtual Keyboard: choose NebulaKeys to put it in the slot, or choose something else to give the slot back. If you give it back, run `install.sh` again so that NebulaKeys still starts at login.
 
 #### Only if key presses don't work
 
-If KWin doesn't give PointKeys its fake-input protocol (on another compositor, for example), PointKeys uses `/dev/uinput`, which needs a udev rule. PointKeys shows a notification when this is the case: letters still type, but Enter, Backspace, Tab, Esc, the arrow keys and shortcuts don't. Install the rule with:
+If KWin doesn't give NebulaKeys its fake-input protocol (on another compositor, for example), NebulaKeys uses `/dev/uinput`, which needs a udev rule. NebulaKeys shows a notification when this is the case: letters still type, but Enter, Backspace, Tab, Esc, the arrow keys and shortcuts don't. Install the rule with:
 
 ```sh
 sudo ./install/install.sh --system   # lets your user use /dev/uinput
@@ -148,21 +146,21 @@ The release works on Arch too. If you'd rather have pacman track the files, `pac
 
 ```sh
 sudo pacman -S --needed git base-devel
-git clone https://github.com/dlnkd/pointkeys
-cd pointkeys/packaging/arch
+git clone https://github.com/GraphicHealer/nebulakeys
+cd nebulakeys/packaging/arch
 makepkg -si
 ```
 
-Then choose PointKeys in System Settings → Keyboard → Virtual Keyboard. To remove it, run `sudo pacman -R pointkeys`.
+Then choose NebulaKeys in System Settings → Keyboard → Virtual Keyboard. To remove it, run `sudo pacman -R nebulakeys`.
 
 ### Uninstalling
 
 ```sh
-./install/install.sh --uninstall                # stops and removes PointKeys; empties the virtual keyboard slot if PointKeys was in it
+./install/install.sh --uninstall                # stops and removes NebulaKeys; empties the virtual keyboard slot if NebulaKeys was in it
 sudo ./install/install.sh --system --uninstall  # removes the uinput rule, if you installed it
 ```
 
-Your settings and learned words are kept. To remove them too, delete `~/.config/pointkeys` and `~/.local/share/pointkeys`.
+Your settings and learned words are kept. To remove them too, delete `~/.config/nebulakeys` and `~/.local/share/nebulakeys`.
 
 ## Layout of the code
 
@@ -190,7 +188,7 @@ Your settings and learned words are kept. To remove them too, delete `~/.config/
 | `packaging/arch/` | PKGBUILD for Arch Linux (system-wide install with pacman) |
 | `install/` | `install.sh` (installs and registers with KWin), the optional uinput udev rule, and `package.sh` (builds the release tarball) |
 
-`pointkeys --render-png FILE [dark|light|system-colors] [typed-word]` draws the keyboard with default settings to a PNG file. `docs/screenshot.png` was made with `--render-png docs/screenshot.png dark hel`, and the `docs/theme-*.png` images the same way with `light` or `system-colors` (with that color scheme active).
+`nebulakeys --render-png FILE [dark|light|system-colors] [typed-word]` draws the keyboard with default settings to a PNG file. `docs/screenshot.png` was made with `--render-png docs/screenshot.png dark hel`, and the `docs/theme-*.png` images the same way with `light` or `system-colors` (with that color scheme active).
 
 `cargo test` types every character through real XKB layouts and checks the result: US, US-International, German (with and without dead keys), French, Swedish, Russian, and setups with more than one layout, each with Caps Lock on and off. It also checks which layouts get the extra key left of Z. Finally, it simulates clicks through `src/typing.rs` on real layouts: Shift and Shift lock, Caps Lock, Ctrl shortcuts, AltGr, Backspace, dead keys, suggestions, next words, and what gets learned.
 

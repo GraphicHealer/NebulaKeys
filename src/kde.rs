@@ -21,7 +21,7 @@ pub fn watch_layout(tx: Sender<Msg>) {
                 Ok(true) => break, // the keyboard has quit
                 Ok(false) => {}    // the signal stream ended
                 Err(err) if !logged => {
-                    eprintln!("pointkeys: not tracking KDE layout switches yet ({err}); trying again");
+                    eprintln!("nebulakeys: not tracking KDE layout switches yet ({err}); trying again");
                     logged = true;
                 }
                 Err(_) => {}
@@ -64,7 +64,7 @@ pub fn watch_screen_lock(tx: Sender<Msg>) {
                 Ok(true) => break, // the keyboard has quit
                 Ok(false) => {}    // the signal stream ended
                 Err(err) if !logged => {
-                    eprintln!("pointkeys: not following the screen lock yet ({err}); trying again");
+                    eprintln!("nebulakeys: not following the screen lock yet ({err}); trying again");
                     logged = true;
                 }
                 Err(_) => {}
@@ -99,7 +99,7 @@ fn run_screen_lock(tx: &Sender<Msg>) -> zbus::Result<bool> {
 pub fn watch_color_scheme(tx: Sender<Msg>) {
     std::thread::spawn(move || {
         if let Err(err) = run_color_scheme(&tx) {
-            eprintln!("pointkeys: not following the system color scheme ({err})");
+            eprintln!("nebulakeys: not following the system color scheme ({err})");
         }
     });
 }
@@ -201,11 +201,11 @@ fn send_notification(summary: String, body: String, timeout_ms: i32) {
             )?;
             // Naming the desktop file lets Plasma keep the notification in its
             // history; without it, a missed one is gone.
-            let hints = std::collections::HashMap::from([("desktop-entry", zbus::zvariant::Value::from("pointkeys"))]);
-            proxy.call("Notify", &("PointKeys", 0u32, "input-keyboard-virtual", &summary, &body, Vec::<&str>::new(), hints, timeout_ms))
+            let hints = std::collections::HashMap::from([("desktop-entry", zbus::zvariant::Value::from("nebulakeys"))]);
+            proxy.call("Notify", &("NebulaKeys", 0u32, "input-keyboard-virtual", &summary, &body, Vec::<&str>::new(), hints, timeout_ms))
         })();
         if let Err(err) = result {
-            eprintln!("pointkeys: could not show a notification ({err})");
+            eprintln!("nebulakeys: could not show a notification ({err})");
         }
     });
 }

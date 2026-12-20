@@ -1,4 +1,4 @@
-//! PointKeys: a small on-screen keyboard for KDE Plasma (Wayland), for mouse and touch.
+//! NebulaKeys: a small on-screen keyboard for KDE Plasma (Wayland), for mouse and touch.
 
 mod app;
 mod config;
@@ -40,7 +40,7 @@ pub enum Msg {
     TrayMenuOpened,
 }
 
-const USAGE: &str = "Usage: pointkeys [--toggle | --show | --hide | --quit | --version]\n\
+const USAGE: &str = "Usage: nebulakeys [--toggle | --show | --hide | --quit | --version]\n\
 With no option, starts the keyboard (or shows it if already running).";
 
 fn main() {
@@ -55,7 +55,7 @@ fn main() {
             // Hidden: draw the keyboard (default settings) to a PNG, e.g. for the README.
             let mut args = std::env::args().skip(2);
             let Some(path) = args.next() else {
-                eprintln!("usage: pointkeys --render-png FILE [dark|light|system-colors] [typed-word]");
+                eprintln!("usage: nebulakeys --render-png FILE [dark|light|system-colors] [typed-word]");
                 std::process::exit(2);
             };
             let theme = args.next().and_then(|t| config::ThemeChoice::parse(&t)).unwrap_or(config::ThemeChoice::Dark);
@@ -67,16 +67,14 @@ fn main() {
             return;
         }
         Some("-V" | "--version") => {
-            println!("pointkeys {}", env!("CARGO_PKG_VERSION"));
+            println!("nebulakeys {}", env!("CARGO_PKG_VERSION"));
             return;
         }
         Some(other) => {
-            eprintln!("pointkeys: unknown option {other}\n{USAGE}");
+            eprintln!("nebulakeys: unknown option {other}\n{USAGE}");
             std::process::exit(2);
         }
     };
-
-    config::move_old_dirs();
 
     if std::env::var_os("WAYLAND_SOCKET").is_some() {
         // Launched by KWin as the input method: take over from any manual
@@ -91,7 +89,7 @@ fn main() {
             Ok(true) => return,
             _ if command == "toggle" || command == "show" => {} // not running: start it
             _ => {
-                eprintln!("PointKeys is not running");
+                eprintln!("NebulaKeys is not running");
                 std::process::exit(1);
             }
         }

@@ -1,16 +1,17 @@
 # Maintainer: dlnkd <git at dlnkd dot com>
-pkgname=pointkeys
+# NebulaKeys: a fork of PointKeys (https://github.com/dlnkd/pointkeys)
+pkgname=nebulakeys
 pkgver=0.5.8
 pkgrel=1
 pkgdesc='Small, fast on-screen keyboard for KDE Plasma on Wayland, for mouse and touch'
 arch=('x86_64' 'aarch64')
-url='https://github.com/dlnkd/pointkeys'
+url='https://github.com/GraphicHealer/nebulakeys'
 license=('MIT' 'CC-BY-SA-4.0' 'LicenseRef-CC-BY-2.0-FR')
 depends=('kwin' 'libxkbcommon' 'fontconfig' 'libgcc' 'glibc')
 optdepends=('kdialog: the About and Forget learned words dialogs')
 makedepends=('cargo')
 options=('!debug')
-install=pointkeys.install
+install=nebulakeys.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('d51c459370115a8939dc093127b103ab85eab785675d73287e6c33621d520304')
 
@@ -35,15 +36,15 @@ check() {
 
 package() {
   cd "$pkgname-$pkgver"
-  install -Dm0755 target/release/pointkeys "$pkgdir/usr/bin/pointkeys"
-  install -Dm0644 data/words.txt "$pkgdir/usr/share/pointkeys/words.txt"
-  install -Dm0644 data/next.txt "$pkgdir/usr/share/pointkeys/next.txt"
-  install -Dm0644 /dev/stdin "$pkgdir/usr/share/applications/pointkeys.desktop" <<DESKTOP
+  install -Dm0755 target/release/nebulakeys "$pkgdir/usr/bin/nebulakeys"
+  install -Dm0644 data/words.txt "$pkgdir/usr/share/nebulakeys/words.txt"
+  install -Dm0644 data/next.txt "$pkgdir/usr/share/nebulakeys/next.txt"
+  install -Dm0644 /dev/stdin "$pkgdir/usr/share/applications/nebulakeys.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=PointKeys
+Name=NebulaKeys
 Comment=On-screen keyboard for mouse and touch
-Exec=/usr/bin/pointkeys --show
+Exec=/usr/bin/nebulakeys --show
 Icon=input-keyboard-virtual
 Categories=Utility;Accessibility;
 X-KDE-Wayland-VirtualKeyboard=true
@@ -52,10 +53,10 @@ DESKTOP
   install -Dm0644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm0644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm0644 /dev/stdin "$pkgdir/usr/share/licenses/$pkgname/DATA-LICENSES" <<LICENSES
-/usr/share/pointkeys/words.txt is from FrequencyWords by Hermit Dave,
+/usr/share/nebulakeys/words.txt is from FrequencyWords by Hermit Dave,
 licensed CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/
 
-/usr/share/pointkeys/next.txt was made from Tatoeba (https://tatoeba.org),
+/usr/share/nebulakeys/next.txt was made from Tatoeba (https://tatoeba.org),
 licensed CC BY 2.0 FR: https://creativecommons.org/licenses/by/2.0/fr/deed.en
 LICENSES
 }

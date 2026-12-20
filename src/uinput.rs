@@ -44,11 +44,11 @@ impl Uinput {
     fn open(&mut self) -> bool {
         let first_try = self.last_failure.is_none();
         let keys: AttributeSet<KeyCode> = (1..=MAX_EVDEV_CODE).map(KeyCode).collect();
-        let device = VirtualDevice::builder().and_then(|b| b.name("PointKeys virtual keyboard").with_keys(&keys)?.build());
+        let device = VirtualDevice::builder().and_then(|b| b.name("NebulaKeys virtual keyboard").with_keys(&keys)?.build());
         match device {
             Ok(device) => {
                 if !first_try {
-                    eprintln!("pointkeys: uinput is available now");
+                    eprintln!("nebulakeys: uinput is available now");
                 }
                 self.device = Some(device);
                 self.last_failure = None;
@@ -56,7 +56,7 @@ impl Uinput {
             }
             Err(err) => {
                 if first_try {
-                    eprintln!("pointkeys: uinput unavailable ({err}); keys that need it are disabled until it works");
+                    eprintln!("nebulakeys: uinput unavailable ({err}); keys that need it are disabled until it works");
                 }
                 self.last_failure = Some(Instant::now());
                 false
@@ -88,7 +88,7 @@ impl Uinput {
         let Some(device) = self.device.as_mut() else { return };
         let mut send = |code: u16, value: i32| {
             if let Err(err) = device.emit(&[InputEvent::new(EV_KEY, code, value)]) {
-                eprintln!("pointkeys: uinput write failed: {err}");
+                eprintln!("nebulakeys: uinput write failed: {err}");
             }
         };
         for &h in held {

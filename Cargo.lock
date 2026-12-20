@@ -678,6 +678,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "nebulakeys"
+version = "0.5.8"
+dependencies = [
+ "evdev",
+ "fontdue",
+ "ksni",
+ "smithay-client-toolkit",
+ "tiny-skia",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-plasma",
+ "xkbcommon 0.9.0",
+ "zbus",
+]
+
+[[package]]
 name = "nix"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -751,22 +767,6 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
-]
-
-[[package]]
-name = "pointkeys"
-version = "0.5.8"
-dependencies = [
- "evdev",
- "fontdue",
- "ksni",
- "smithay-client-toolkit",
- "tiny-skia",
- "wayland-client",
- "wayland-protocols",
- "wayland-protocols-plasma",
- "xkbcommon 0.9.0",
- "zbus",
 ]
 
 [[package]]
