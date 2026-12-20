@@ -208,4 +208,4 @@ GitHub Actions runs the tests on Rust 1.89 (the minimum) and on stable, with Cli
 
 ## License
 
-The code is licensed under the [MIT License](LICENSE). The data files keep their own licenses: `data/words.txt` is [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) and `data/next.txt` is [CC BY 2.0 FR](https://creativecommons.org/licenses/by/2.0/fr/deed.en) (see Credits).
+The code is © 2026 GraphicHealer and dlnkd, licensed under the [MIT License](LICENSE). The data files keep their own licenses: `data/words.txt` is [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) and `data/next.txt` is [CC BY 2.0 FR](https://creativecommons.org/licenses/by/2.0/fr/deed.en) (see Credits).

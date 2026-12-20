@@ -1,4 +1,5 @@
-# Maintainer: dlnkd <git at dlnkd dot com>
+# Maintainer: GraphicHealer
+# Contributor: dlnkd <git at dlnkd dot com> (original PointKeys author)
 # NebulaKeys: a fork of PointKeys (https://github.com/dlnkd/pointkeys)
 pkgname=nebulakeys
 pkgver=0.5.8
