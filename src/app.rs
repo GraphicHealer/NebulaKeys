@@ -78,6 +78,10 @@ const LONG_PRESS: Duration = Duration::from_millis(500);
 const AUTO_HIDE_DELAY: Duration = Duration::from_millis(300);
 /// How long a text field has to keep focus before auto-show opens the keyboard.
 const AUTO_SHOW_DELAY: Duration = Duration::from_millis(150);
+/// At most one willShowOnActive ask per this span for context commits.
+const COMMIT_ASK_INTERVAL: Duration = Duration::from_millis(300);
+/// A commit this soon after our own output is its echo, not a request.
+const OWN_ECHO_WINDOW: Duration = Duration::from_millis(1000);
 
 /// KWin's VirtualKeyboard show policy: 0 never, 1 non-mouse input
 /// (touch, tablet, stylus), 2 any input.
@@ -209,6 +213,13 @@ pub struct App {
     /// KWin's answer for the latest Activate, unanswered counting as a
     /// normal focus (None: unanswered/old KWin).
     will_show: Option<bool>,
+    /// When a context commit last triggered a willShowOnActive ask: a
+    /// re-tap on a focused field reaches us only as a commit, but so does
+    /// every ordinary state push, so the asks are rate-limited.
+    last_commit_ask: Option<Instant>,
+    /// When we last sent a field its text: a commit echoing our own typing
+    /// isn't an outside request.
+    own_output_at: Option<Instant>,
 
     keymap: Option<SystemKeymap>,
     group: u32,
@@ -390,6 +401,7 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
                 app.dirty |= was_uncertain != app.sink.text_uncertain();
                 app.confirm_learning(true);
             }
+            Notice::Committed => app.field_state_committed(),
             Notice::Nothing => {}
         }
     }
@@ -563,6 +575,8 @@ pub fn run(mode: Mode) -> bool {
         will_show_pending: None,
         will_show_answer: None,
         will_show: None,
+        last_commit_ask: None,
+        own_output_at: None,
         keymap: None,
         group: 0,
         sink: Sink::new(if keyboard { Keys::new(fake_input) } else { Keys::disabled() }),
@@ -757,7 +771,14 @@ impl App {
                     // Unanswered (no KWin, an old version): a normal focus,
                     // which auto-show's own policy still decides.
                     self.will_show = Some(show.unwrap_or(true));
-                    if self.will_show == Some(true) && (show == Some(true) || self.auto_show_allowed()) {
+                    if show == Some(false) && self.layer.is_some() && !self.locked() {
+                        // KWin doesn't want the keyboard for the last input —
+                        // a mouse or a physical keyboard was used, like typing
+                        // on a real keyboard: close it.
+                        let start_visible = self.config.start_visible;
+                        self.hide();
+                        self.config.start_visible = start_visible;
+                    } else if self.will_show == Some(true) && (show == Some(true) || self.auto_show_allowed()) {
                         self.queue_auto_show();
                     }
                 }
@@ -1072,6 +1093,30 @@ impl App {
         kde::ask_will_show_on_active(self.tx.clone(), self.activate_serial);
     }
 
+    /// KWin pushed the field's state (a `commit_state` on the context).
+    /// Input the field gets without a new Activate reaches us only as this
+    /// push: a tap on a field that already has focus (KWin stays silent
+    /// about it — the context stays active), or a key from a physical
+    /// keyboard. While the keyboard is closed a push may be a re-tap; while
+    /// it's open it may be physical typing. Either way KWin knows what the
+    /// last input was, so ask it — the answer shows or hides accordingly.
+    /// A push echoing what we just sent means nothing.
+    ///
+    /// Unlike `field_focused`, the earlier answer is left in place: an
+    /// Activate is always followed by such a push, and clearing it here
+    /// would drop a show already queued for that focus.
+    fn field_state_committed(&mut self) {
+        let asked_lately = self.last_commit_ask.is_some_and(|t| t.elapsed() < COMMIT_ASK_INTERVAL);
+        let echo = self.own_output_at.is_some_and(|t| t.elapsed() < OWN_ECHO_WINDOW);
+        if self.locked() || self.will_show_pending.is_some() || asked_lately || echo {
+            return;
+        }
+        self.last_commit_ask = Some(Instant::now());
+        self.activate_serial += 1;
+        self.will_show_pending = Some(self.activate_serial);
+        kde::ask_will_show_on_active(self.tx.clone(), self.activate_serial);
+    }
+
     /// The focus survived a moment: some apps report a field as focused and
     /// then, a few milliseconds later, not (System Monitor when its window
     /// gets focus back), which would flash the keyboard.
@@ -1192,6 +1237,7 @@ impl App {
                     }
                 }
                 output => {
+                    self.own_output_at = Some(Instant::now());
                     if self.sink.send(output, self.keymap.as_mut()) == Sent::Cancelled {
                         // The cursor moved off the word the suggestion was
                         // for: start afresh where it is now.

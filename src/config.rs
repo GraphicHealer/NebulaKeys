@@ -162,13 +162,6 @@ impl Config {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("nebulakeys-test-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn an_empty_or_relative_xdg_dir_is_ignored() {
         let home = Some("/home/me".into());

@@ -28,6 +28,10 @@ pub enum Notice {
     MovedElsewhere,
     /// The field reported its text, changed only by what we sent if at all.
     Reported,
+    /// KWin pushed the field's state. A tap on a field that already has
+    /// focus asks for the keyboard without a new Activate — all that
+    /// reaches us is this push.
+    Committed,
 }
 
 /// Whether a focused client still accepts input-method text.
@@ -798,7 +802,10 @@ impl Sink {
             return Notice::Nothing;
         }
         match event {
-            zwp_input_method_context_v1::Event::CommitState { serial } => self.serial = Some(serial),
+            zwp_input_method_context_v1::Event::CommitState { serial } => {
+                self.serial = Some(serial);
+                return Notice::Committed;
+            }
             zwp_input_method_context_v1::Event::ContentType { hint, purpose } => {
                 self.focus.content_type(hint, purpose);
                 return Notice::Sensitive(purpose == PURPOSE_PASSWORD || hint & HINT_SENSITIVE != 0);
