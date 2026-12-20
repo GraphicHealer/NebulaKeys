@@ -574,7 +574,7 @@ makepkg -si</code></pre></div>
         <summary>Letters type, but Enter, Backspace and shortcuts don't work</summary>
         <div>
           <p>KWin didn't give NebulaKeys its fake-input protocol, so it needs <code>/dev/uinput</code> instead. NebulaKeys shows a notification when this happens. Run this in the folder you installed from:</p>
-<div class="code"><div class="code-bar"><span>Install input rule</span></div><pre><code>sudo ./install/install.sh --system</code></pre></div>
+<div class="code"><div class="code-bar"><span>Install input rule</span></div><pre><code>./install/install.sh --udev</code></pre></div>
           <p>The keys work right away, without logging out.</p>
         </div>
       </details>
@@ -624,7 +624,7 @@ makepkg -si</code></pre></div>
           <p>In the folder you installed from, run:</p>
 <div class="code"><div class="code-bar"><span>Uninstall NebulaKeys</span></div><pre><code>./install/install.sh --uninstall</code></pre></div>
           <p>If you also installed the uinput rule, remove it too:</p>
-<div class="code"><div class="code-bar"><span>Remove input rule</span></div><pre><code>sudo ./install/install.sh --system --uninstall</code></pre></div>
+<div class="code"><div class="code-bar"><span>Remove input rule</span></div><pre><code>./install/install.sh --udev --uninstall</code></pre></div>
           <p>Your settings and learned words are kept. To remove them too, delete <code>~/.config/nebulakeys</code> and <code>~/.local/share/nebulakeys</code>.</p>
         </div>
       </details>

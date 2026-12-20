@@ -1,0 +1,15 @@
+{
+    "KPlugin": {
+        "Description": "On-screen keyboard settings",
+        "FormFactors": [
+            "desktop",
+            "handset",
+            "tablet",
+            "mediacenter"
+        ],
+        "Icon": "input-keyboard-virtual",
+        "Name": "NebulaKeys"
+    },
+    "X-KDE-Keywords": "keyboard,virtual,onscreen,on-screen,touch,input,nebula,nebulakeys",
+    "X-KDE-System-Settings-Parent-Category": "keyboard"
+}

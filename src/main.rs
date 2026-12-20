@@ -28,6 +28,8 @@ pub enum Msg {
     ForgetLearned,
     FunctionRow(bool),
     AutoShow(bool),
+    /// With auto-show: only while KDE is in tablet mode.
+    AutoShowTabletOnly(bool),
     /// The screen was locked (true) or unlocked (false).
     ScreenLocked(bool),
     Theme(config::ThemeChoice),
@@ -38,9 +40,25 @@ pub enum Msg {
     Group(u32),
     /// The tray menu is opening: drop the keyboard below it.
     TrayMenuOpened,
+    /// KDE's tablet mode changed (KWin TabletModeManager).
+    TabletMode(bool),
+    /// KWin's VirtualKeyboard state: `mode` (0 never, 1 non-mouse input,
+    /// 2 any input) and whether KWin asked for the keyboard to show.
+    VkbState {
+        mode: i32,
+        visible: bool,
+    },
+    /// KWin's answer to willShowOnActive() for one field focus; `serial`
+    /// matches the Activate it was asked for. `None`: it couldn't be asked.
+    WillShowOnActive {
+        serial: u64,
+        show: Option<bool>,
+    },
+    /// Re-read the config file and apply it (--reload, the settings page).
+    Reload,
 }
 
-const USAGE: &str = "Usage: nebulakeys [--toggle | --show | --hide | --quit | --version]\n\
+const USAGE: &str = "Usage: nebulakeys [--toggle | --show | --hide | --reload | --forget | --quit | --version]\n\
 With no option, starts the keyboard (or shows it if already running).";
 
 fn main() {
@@ -51,6 +69,8 @@ fn main() {
         Some("--show") => Some("show"),
         Some("--hide") => Some("hide"),
         Some("--quit") => Some("quit"),
+        Some("--reload") => Some("reload"),
+        Some("--forget") => Some("forget"),
         Some("--render-png") => {
             // Hidden: draw the keyboard (default settings) to a PNG, e.g. for the README.
             let mut args = std::env::args().skip(2);

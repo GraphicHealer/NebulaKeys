@@ -12,6 +12,7 @@ pub struct Tray {
     pub learning: bool,
     pub function_row: bool,
     pub auto_show: bool,
+    pub auto_show_tablet_only: bool,
     /// Whether KWin runs us as its virtual keyboard: auto-show needs that.
     pub input_method: bool,
     pub theme: ThemeChoice,
@@ -94,6 +95,16 @@ impl ksni::Tray for Tray {
                 ..Default::default()
             }
             .into(),
+            CheckmarkItem {
+                label: "Only in tablet mode".into(),
+                checked: self.auto_show_tablet_only,
+                enabled: self.auto_show && self.input_method,
+                activate: Box::new(|tray: &mut Self| {
+                    let _ = tray.tx.send(Msg::AutoShowTabletOnly(!tray.auto_show_tablet_only));
+                }),
+                ..Default::default()
+            }
+            .into(),
             SubMenu {
                 label: "Theme".into(),
                 submenu: vec![
@@ -142,6 +153,7 @@ pub fn spawn(tx: Sender<Msg>, config: &Config, input_method: bool) -> Option<Han
         learning: config.learning,
         function_row: config.function_row,
         auto_show: config.auto_show,
+        auto_show_tablet_only: config.auto_show_tablet_only,
         input_method,
         theme: config.theme,
         tx,

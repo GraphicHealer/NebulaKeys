@@ -1,6 +1,7 @@
 //! Desktop state over D-Bus: the active keyboard layout (KDE's org.kde.keyboard;
-//! an unfocused client never receives the layout group on wl_keyboard) and the
-//! light/dark preference and the KDE colour scheme (xdg-desktop-portal).
+//! an unfocused client never receives the layout group on wl_keyboard), the
+//! light/dark preference and the KDE colour scheme (xdg-desktop-portal),
+//! KDE's tablet mode and KWin's virtual keyboard state (org.kde.KWin).
 
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 
@@ -92,6 +93,121 @@ fn run_screen_lock(tx: &Sender<Msg>) -> zbus::Result<bool> {
         }
     }
     Ok(false)
+}
+
+/// KWin's VirtualKeyboard object, when it runs us as the input method.
+const VKB_IFACE: &str = "org.kde.kwin.VirtualKeyboard";
+
+/// KDE's tablet mode (KWin's TabletModeManager). KWin starts the input
+/// method before the interface is there sometimes, and KWin can restart:
+/// so, like the screen lock watcher, connect again until it works.
+pub fn watch_tablet_mode(tx: Sender<Msg>) {
+    std::thread::spawn(move || {
+        let mut logged = false;
+        loop {
+            match run_tablet_mode(&tx) {
+                Ok(true) => break, // the keyboard has quit
+                Ok(false) => {}    // the signal stream ended
+                Err(err) if !logged => {
+                    eprintln!("nebulakeys: not tracking tablet mode yet ({err}); trying again");
+                    logged = true;
+                }
+                Err(_) => {}
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+    });
+}
+
+/// Returns Ok(true) once nobody is listening any more.
+fn run_tablet_mode(tx: &Sender<Msg>) -> zbus::Result<bool> {
+    let conn = zbus::blocking::Connection::session()?;
+    let proxy = zbus::blocking::Proxy::new(&conn, "org.kde.KWin", "/org/kde/KWin", "org.kde.KWin.TabletModeManager")?;
+    // Subscribe first, so a switch between the two calls isn't missed.
+    let signals = proxy.receive_signal("tabletModeChanged")?;
+    let mode: bool = proxy.get_property("tabletMode")?;
+    if tx.send(Msg::TabletMode(mode)).is_err() {
+        return Ok(true);
+    }
+    for signal in signals {
+        if let Ok(mode) = signal.body().deserialize::<bool>()
+            && tx.send(Msg::TabletMode(mode)).is_err()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// KWin's virtual keyboard state (mode and whether KWin asked for it). A
+/// show request KWin makes itself — the lock screen's Virtual Keyboard
+/// button or a `forceActivate` call — arrives as `visible` going true.
+/// KWin starts the input method early, so connect again until it works.
+pub fn watch_virtual_keyboard(tx: Sender<Msg>) {
+    std::thread::spawn(move || {
+        let mut logged = false;
+        loop {
+            match run_vkb(&tx) {
+                Ok(true) => break, // the keyboard has quit
+                Ok(false) => {}    // the signal stream ended
+                Err(err) if !logged => {
+                    eprintln!("nebulakeys: not tracking the virtual keyboard state yet ({err}); trying again");
+                    logged = true;
+                }
+                Err(_) => {}
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+    });
+}
+
+/// Read the properties we track and send them. False means the channel is
+/// gone, i.e. the keyboard has quit.
+fn send_vkb(proxy: &zbus::blocking::Proxy, tx: &Sender<Msg>) -> bool {
+    tx.send(Msg::VkbState { mode: proxy.get_property("mode").unwrap_or(0), visible: proxy.get_property("visible").unwrap_or(false) })
+        .is_ok()
+}
+
+/// Returns Ok(true) once nobody is listening any more.
+fn run_vkb(tx: &Sender<Msg>) -> zbus::Result<bool> {
+    let conn = zbus::blocking::Connection::session()?;
+    let proxy = zbus::blocking::Proxy::new(&conn, "org.kde.KWin", "/VirtualKeyboard", VKB_IFACE)?;
+    // PropertiesChanged arrives with the Properties interface, not ours,
+    // so proxy.receive_signal can't match it: a match rule on the path does.
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .path("/VirtualKeyboard")?
+        .interface("org.freedesktop.DBus.Properties")?
+        .member("PropertiesChanged")?
+        .build();
+    // Subscribe first, so a change between subscribe and the reads isn't missed.
+    let signals = zbus::blocking::MessageIterator::for_match_rule(rule, &conn, None)?;
+    if !send_vkb(&proxy, tx) {
+        return Ok(true);
+    }
+    // Any change is few enough to re-read the lot.
+    for _ in signals.flatten() {
+        if !send_vkb(&proxy, tx) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Ask KWin whether it would show the virtual keyboard for the field that
+/// just took focus (true when the focus came from touch or a stylus).
+/// `serial` matches the answer to its Activate. Off the Wayland thread:
+/// a D-Bus round-trip.
+pub fn ask_will_show_on_active(tx: Sender<Msg>, serial: u64) {
+    std::thread::spawn(move || {
+        let result = (|| -> zbus::Result<bool> {
+            let conn = zbus::blocking::Connection::session()?;
+            let proxy = zbus::blocking::Proxy::new(&conn, "org.kde.KWin", "/VirtualKeyboard", VKB_IFACE)?;
+            proxy.call("willShowOnActive", &())
+        })();
+        // No KWin or a failed call: None, which the app treats like a normal focus.
+        let _ = tx.send(Msg::WillShowOnActive { serial, show: result.ok() });
+    });
 }
 
 /// Watch the desktop's light/dark preference (org.freedesktop.appearance

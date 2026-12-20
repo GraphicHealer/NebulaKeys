@@ -11,7 +11,7 @@ use smithay_client_toolkit::{
     reexports::{
         calloop::{
             EventLoop, LoopHandle, RegistrationToken,
-            channel::{self, Channel},
+            channel::{self, Channel, Sender},
             timer::{TimeoutAction, Timer},
         },
         calloop_wayland_source::WaylandSource,
@@ -78,6 +78,10 @@ const LONG_PRESS: Duration = Duration::from_millis(500);
 const AUTO_HIDE_DELAY: Duration = Duration::from_millis(300);
 /// How long a text field has to keep focus before auto-show opens the keyboard.
 const AUTO_SHOW_DELAY: Duration = Duration::from_millis(150);
+
+/// KWin's VirtualKeyboard show policy: 0 never, 1 non-mouse input
+/// (touch, tablet, stylus), 2 any input.
+const VKB_MODE_NEVER: i32 = 0;
 /// The most of the screen's height the keyboard takes on the lock screen.
 const LOCK_SCREEN_HEIGHT: f32 = 0.33;
 const MIN_W: u32 = 420;
@@ -184,6 +188,27 @@ pub struct App {
     auto_hide: Option<RegistrationToken>,
     /// A pending auto-show, after a text field got focus.
     auto_show_pending: Option<RegistrationToken>,
+
+    tx: Sender<Msg>,
+    /// KDE's tablet mode, last reported (no TabletModeManager → false).
+    tablet_mode: bool,
+    /// Whether KWin's virtual keyboard is being asked to show.
+    vkb_visible: bool,
+    /// Shown because KWin asked for the virtual keyboard itself (its
+    /// Virtual Keyboard button or forceActivate): hidden when that goes.
+    vkb_shown: bool,
+    /// Activates so far: ties a willShowOnActive answer to its focus.
+    activate_serial: u64,
+    /// The Activate whose willShowOnActive answer we're waiting for.
+    will_show_pending: Option<u64>,
+    /// KWin's raw answer for the latest Activate. Some(true) means KWin
+    /// wants the keyboard for this focus (touch, stylus, a forceActivate —
+    /// also a re-tap on a field that still has focus): a request that opens
+    /// it whatever auto-show says. None: unanswered yet, or not asked.
+    will_show_answer: Option<bool>,
+    /// KWin's answer for the latest Activate, unanswered counting as a
+    /// normal focus (None: unanswered/old KWin).
+    will_show: Option<bool>,
 
     keymap: Option<SystemKeymap>,
     group: u32,
@@ -436,6 +461,8 @@ pub fn run(mode: Mode) -> bool {
             kde::watch_color_scheme(tx.clone());
             if input_panel.is_some() {
                 kde::watch_screen_lock(tx.clone());
+                kde::watch_tablet_mode(tx.clone());
+                kde::watch_virtual_keyboard(tx.clone());
             }
             Config::load()
         }
@@ -452,10 +479,14 @@ pub fn run(mode: Mode) -> bool {
         ..config
     };
     let data_file = |name: &str| {
-        [data_dir().join(name), std::path::PathBuf::from("/usr/share/nebulakeys").join(name)]
-            .into_iter()
-            .chain(std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("../../data").join(name))))
-            .find(|path| path.exists())
+        [
+            data_dir().join(name),
+            std::path::PathBuf::from("/usr/local/share/nebulakeys").join(name),
+            std::path::PathBuf::from("/usr/share/nebulakeys").join(name),
+        ]
+        .into_iter()
+        .chain(std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("../../data").join(name))))
+        .find(|path| path.exists())
     };
     // Rendering uses the plain dictionary, never words learned from your typing.
     let learned = |name: &str| if keyboard { data_dir().join(name) } else { std::path::PathBuf::from("/dev/null") };
@@ -469,7 +500,7 @@ pub fn run(mode: Mode) -> bool {
         eprintln!("nebulakeys: no words.txt found; suggestions disabled");
     }
     predictor.set_use_learned(config.learning);
-    let tray = if keyboard { tray::spawn(tx, &config, input_method.is_some()) } else { None };
+    let tray = if keyboard { tray::spawn(tx.clone(), &config, input_method.is_some()) } else { None };
 
     let mut app = App {
         conn: conn.clone(),
@@ -524,6 +555,14 @@ pub fn run(mode: Mode) -> bool {
         below_menu: false,
         auto_hide: None,
         auto_show_pending: None,
+        tx: tx.clone(),
+        tablet_mode: false,
+        vkb_visible: false,
+        vkb_shown: false,
+        activate_serial: 0,
+        will_show_pending: None,
+        will_show_answer: None,
+        will_show: None,
         keymap: None,
         group: 0,
         sink: Sink::new(if keyboard { Keys::new(fake_input) } else { Keys::disabled() }),
@@ -554,7 +593,7 @@ pub fn run(mode: Mode) -> bool {
         // silently wouldn't, and the log is somewhere nobody looks.
         kde::alert(
             "NebulaKeys can't send key presses",
-            "KWin didn't allow its fake-input protocol and /dev/uinput isn't accessible, so Enter, Backspace, arrows, Tab, Esc and shortcuts won't work. In the NebulaKeys folder, run: sudo ./install/install.sh --system. The keys work right after, without logging out.",
+            "KWin didn't allow its fake-input protocol and /dev/uinput isn't accessible, so Enter, Backspace, arrows, Tab, Esc and shortcuts won't work. In the NebulaKeys folder, run: ./install/install.sh --udev. The keys work right after, without logging out.",
         );
     }
 
@@ -674,6 +713,79 @@ impl App {
                     self.cancel_auto_hide();
                     self.cancel_auto_show();
                 }
+                self.update_tray();
+            }
+            Msg::AutoShowTabletOnly(on) => {
+                self.config.auto_show_tablet_only = on;
+                self.config_dirty = true;
+                if !self.auto_show_allowed() {
+                    self.auto_shown = false;
+                    self.cancel_auto_hide();
+                    self.cancel_auto_show();
+                }
+                self.update_tray();
+            }
+            Msg::TabletMode(on) => {
+                self.tablet_mode = on;
+                if !self.auto_show_allowed() {
+                    self.cancel_auto_hide();
+                    self.cancel_auto_show();
+                }
+            }
+            Msg::VkbState { mode, visible } => {
+                let was = self.vkb_visible;
+                self.vkb_visible = visible;
+                if visible && !was && !self.locked() && self.layer.is_none() && mode != VKB_MODE_NEVER {
+                    // KWin asked for the virtual keyboard itself (its
+                    // Virtual Keyboard button, or a forceActivate call):
+                    // an explicit request, so show whatever auto-show says.
+                    let start_visible = self.config.start_visible;
+                    self.show();
+                    self.config.start_visible = start_visible;
+                    self.vkb_shown = true;
+                } else if !visible && was && self.vkb_shown {
+                    self.vkb_shown = false;
+                    let start_visible = self.config.start_visible;
+                    self.hide();
+                    self.config.start_visible = start_visible;
+                }
+            }
+            Msg::WillShowOnActive { serial, show } => {
+                if self.will_show_pending == Some(serial) {
+                    self.will_show_pending = None;
+                    self.will_show_answer = show;
+                    // Unanswered (no KWin, an old version): a normal focus,
+                    // which auto-show's own policy still decides.
+                    self.will_show = Some(show.unwrap_or(true));
+                    if self.will_show == Some(true) && (show == Some(true) || self.auto_show_allowed()) {
+                        self.queue_auto_show();
+                    }
+                }
+            }
+            Msg::Reload => {
+                let saved = Config::load();
+                let pairing_changed = self.config.suggestions != saved.suggestions || self.config.learning != saved.learning;
+                // What a settings page can change; the app keeps owning
+                // position, size and start_visible while it runs.
+                self.config.theme = saved.theme;
+                self.config.suggestions = saved.suggestions;
+                self.config.learning = saved.learning;
+                self.config.function_row = saved.function_row;
+                self.config.auto_show = saved.auto_show;
+                self.config.auto_show_tablet_only = saved.auto_show_tablet_only;
+                self.config.opacity = saved.opacity;
+                self.predictor.set_use_learned(saved.learning);
+                if pairing_changed {
+                    // A word typed before the switch mustn't pair with one after it.
+                    self.reset_field();
+                }
+                if !self.config.auto_show {
+                    self.auto_shown = false;
+                    self.cancel_auto_hide();
+                    self.cancel_auto_show();
+                }
+                self.update_suggestions();
+                self.dirty = true;
                 self.update_tray();
             }
             Msg::ScreenLocked(true) => self.show_on_lock_screen(),
@@ -831,7 +943,7 @@ impl App {
         let start_visible = self.config.start_visible;
         if start_visible {
             self.show();
-        } else if self.config.auto_show && self.sink.in_field() {
+        } else if self.auto_show_allowed() && self.sink.in_field() && self.will_show != Some(false) {
             self.show();
             self.auto_shown = true;
         }
@@ -903,6 +1015,7 @@ impl App {
 
     fn hide(&mut self) {
         self.auto_shown = false;
+        self.vkb_shown = false;
         self.cancel_auto_hide();
         self.cancel_auto_show();
         if self.locked() {
@@ -931,26 +1044,51 @@ impl App {
         self.update_tray();
     }
 
-    /// A text field got focus. With auto-show on, show the keyboard if it's hidden.
-    /// A field that loses focus and another that gains it right after (moving
-    /// between fields, or inside Kickoff) cancel the pending hide.
+    /// auto-show's gates that don't wait on KWin: the master switch and
+    /// (when on) the tablet-mode policy.
+    fn auto_show_allowed(&self) -> bool {
+        self.config.auto_show && (!self.config.auto_show_tablet_only || self.tablet_mode)
+    }
+
+    /// A text field got focus. Ask KWin whether it would show a virtual
+    /// keyboard for this focus: the answer (Msg::WillShowOnActive) opens the
+    /// keyboard when KWin is asking for it — touch or stylus, also a re-tap
+    /// on a field that still has focus — or, when auto-show is on, for any
+    /// focus. A field that loses focus and another that gains it right after
+    /// (moving between fields, or inside Kickoff) cancel the pending hide.
     fn field_focused(&mut self) {
-        if !self.config.auto_show || self.locked() {
+        if self.locked() {
             return;
         }
         self.cancel_auto_hide();
-        if self.layer.is_some() || self.auto_show_pending.is_some() {
+        self.cancel_auto_show();
+        if self.layer.is_some() {
             return;
         }
-        // Wait a moment: some apps report a field as focused and then, a few
-        // milliseconds later, not (System Monitor when its window gets focus
-        // back), which would flash the keyboard.
+        self.activate_serial += 1;
+        self.will_show_pending = Some(self.activate_serial);
+        self.will_show_answer = None;
+        self.will_show = None;
+        kde::ask_will_show_on_active(self.tx.clone(), self.activate_serial);
+    }
+
+    /// The focus survived a moment: some apps report a field as focused and
+    /// then, a few milliseconds later, not (System Monitor when its window
+    /// gets focus back), which would flash the keyboard.
+    fn queue_auto_show(&mut self) {
+        self.cancel_auto_show();
         let timer = Timer::from_duration(AUTO_SHOW_DELAY);
         self.auto_show_pending = self
             .loop_handle
             .insert_source(timer, |_, _, app: &mut App| {
                 app.auto_show_pending = None;
-                if app.config.auto_show && !app.locked() && app.layer.is_none() && app.sink.in_field() {
+                let requested = app.will_show_answer == Some(true);
+                if !app.locked()
+                    && app.layer.is_none()
+                    && app.sink.in_field()
+                    && app.will_show == Some(true)
+                    && (requested || app.auto_show_allowed())
+                {
                     // Auto-show doesn't change whether the keyboard shows at login.
                     let start_visible = app.config.start_visible;
                     app.show();
@@ -963,6 +1101,7 @@ impl App {
     }
 
     fn cancel_auto_show(&mut self) {
+        self.will_show_pending = None;
         if let Some(token) = self.auto_show_pending.take() {
             self.loop_handle.remove(token);
         }
@@ -971,6 +1110,8 @@ impl App {
     /// A text field lost focus: hide the keyboard soon, if auto-show opened it.
     fn field_unfocused(&mut self) {
         self.cancel_auto_show();
+        self.will_show_answer = None;
+        self.will_show = None;
         if !self.auto_shown || self.auto_hide.is_some() {
             return;
         }
@@ -997,12 +1138,13 @@ impl App {
 
     fn update_tray(&self) {
         if let Some(tray) = &self.tray {
-            let (visible, suggestions, learning, function_row, auto_show, theme) = (
+            let (visible, suggestions, learning, function_row, auto_show, auto_show_tablet_only, theme) = (
                 self.layer.is_some(),
                 self.config.suggestions,
                 self.config.learning,
                 self.config.function_row,
                 self.config.auto_show,
+                self.config.auto_show_tablet_only,
                 self.config.theme,
             );
             // ksni's blocking update() waits for the D-Bus round-trip; don't
@@ -1015,6 +1157,7 @@ impl App {
                     t.learning = learning;
                     t.function_row = function_row;
                     t.auto_show = auto_show;
+                    t.auto_show_tablet_only = auto_show_tablet_only;
                     t.theme = theme;
                 });
             });

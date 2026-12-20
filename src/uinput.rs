@@ -65,7 +65,7 @@ impl Uinput {
     }
 
     /// If there is no device yet, try again (for example after
-    /// `install.sh --system` gave access), but not more than once a second.
+    /// `install.sh --udev` gave access), but not more than once a second.
     fn ensure_open(&mut self) -> bool {
         if self.device.is_some() {
             return true;

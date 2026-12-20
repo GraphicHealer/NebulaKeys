@@ -43,6 +43,7 @@ mkdir -p "$stage/$name/data" "$stage/$name/install" dist
 cp "$bin" README.md LICENSE "$stage/$name/"
 cp data/words.txt data/next.txt "$stage/$name/data/"
 cp install/install.sh install/70-nebulakeys-uinput.rules "$stage/$name/install/"
+cp -r kcm "$stage/$name/"
 tar czf "dist/$name.tar.gz.part" -C "$stage" "$name"
 
 # Check the archive itself, not the build: unpack it on old systems and run

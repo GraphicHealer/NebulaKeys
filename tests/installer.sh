@@ -100,6 +100,13 @@ EOF2
 printf '#!/bin/sh\nexit 1\n' > "$fake/pkill"
 # A checkout with no binary builds one; here that build fails.
 printf '#!/bin/sh\necho "error: could not compile" >&2\nexit 101\n' > "$fake/cargo"
+# --system installs need no real root here: sudo runs its command as-is, and
+# udev/modprobe are silent successes. cmake is absent, so the settings page
+# build is skipped.
+printf '#!/bin/sh\nexec "$@"\n' > "$fake/sudo"
+printf '#!/bin/sh\nexit 0\n' > "$fake/modprobe"
+printf '#!/bin/sh\nexit 0\n' > "$fake/udevadm"
+printf '#!/bin/sh\nexit 1\n' > "$fake/cmake"
 chmod +x "$fake"/*
 export PATH="$fake:$PATH"
 if [ "$(command -v kwriteconfig6)" != "$fake/kwriteconfig6" ]; then
@@ -129,14 +136,16 @@ setup() {
     echo "how are:1" > "$pkg/data/next.txt"
     case $1 in good) good_bin "$pkg/nebulakeys" ;; bad) bad_bin "$pkg/nebulakeys" ;; esac
     export HOME="$work/home" FAKE_SYSTEM_CONFIG="$work/system" FAKE_KWIN="$work/kwin"
-    unset FAKE_KWIN_OFF FAKE_STUCK FAKE_REJECT_IM
+    unset FAKE_KWIN_OFF FAKE_STUCK FAKE_REJECT_IM NEBULAKEYS_SYSROOT
+    rm -rf "$work/sysroot" && mkdir -p "$work/sysroot"
     rm -rf "$FAKE_KWIN" && mkdir -p "$FAKE_KWIN"
     unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CONFIG_DIRS
     kwinrc="$HOME/.config/kwinrc"
     desktop="$HOME/.local/share/applications/nebulakeys.desktop"
 }
-# Run the installer, then give KWin its turn.
-install_sh() { "$pkg/install/install.sh" "$@" > "$work/out" 2>&1; local status=$?; sleep 0; return $status; }
+# Run the installer (stdin closed, so no install-scope prompt), then give
+# KWin its turn.
+install_sh() { "$pkg/install/install.sh" "$@" < /dev/null > "$work/out" 2>&1; local status=$?; sleep 0; return $status; }
 # Whether KWin runs the installed binary.
 kwin_runs_installed() { [ -f "$FAKE_KWIN/running" ] && [ "$(cat "$FAKE_KWIN/running")" = "$(sha256sum < "$HOME/.local/bin/nebulakeys")" ]; }
 im() { kreadconfig6 --file kwinrc --group Wayland --key InputMethod; }
@@ -435,6 +444,63 @@ before="$(snapshot)"
 install_sh; status=$?
 check "exits non-zero" '[ $status != 0 ]'
 check "home and kwinrc unchanged" '[ "$(snapshot)" = "$before" ]'
+
+echo "--system: system paths, udev rule, slot points at the system file"
+setup good
+export NEBULAKEYS_SYSROOT="$work/sysroot"
+install_sh --system; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "system binary installed" '[ -x "$work/sysroot/usr/local/bin/nebulakeys" ]'
+check "system word lists installed" '[ -f "$work/sysroot/usr/local/share/nebulakeys/words.txt" ]'
+sys_desktop="$work/sysroot/usr/local/share/applications/nebulakeys.desktop"
+check "system desktop file installed" '[ -f "$sys_desktop" ]'
+check "udev rule installed" '[ -f "$work/sysroot/etc/udev/rules.d/70-nebulakeys-uinput.rules" ] && grep -qx uinput "$work/sysroot/etc/modules-load.d/nebulakeys-uinput.conf"'
+check "nothing in ~/.local/bin" '[ ! -e "$HOME/.local/bin/nebulakeys" ]'
+check "KWin slot is the system file" '[ "$(im)" = "$sys_desktop" ]'
+check "KWin runs it" '[ -f "$FAKE_KWIN/running" ]'
+
+echo "--system --uninstall: files, rule and slot all go"
+install_sh --system --uninstall; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "system binary removed" '[ ! -e "$work/sysroot/usr/local/bin/nebulakeys" ]'
+check "system desktop file removed" '[ ! -e "$sys_desktop" ]'
+check "udev rule removed" '[ ! -e "$work/sysroot/etc/udev/rules.d/70-nebulakeys-uinput.rules" ] && [ ! -e "$work/sysroot/etc/modules-load.d/nebulakeys-uinput.conf" ]'
+check "slot freed" '[ -z "$(im)" ]'
+
+echo "Uninstall without a flag finds the system install"
+setup good
+export NEBULAKEYS_SYSROOT="$work/sysroot"
+install_sh --system
+install_sh --uninstall; status=$?
+check "auto-detected system scope" '[ $status = 0 ] && [ ! -e "$work/sysroot/usr/local/bin/nebulakeys" ]'
+check "slot freed" '[ -z "$(im)" ]'
+
+echo "--system when a per-user install owns the slot: both can leave"
+setup good
+install_sh; status=$?
+check "user install took the slot" '[ $status = 0 ] && [ "$(im)" = "$desktop" ]'
+export NEBULAKEYS_SYSROOT="$work/sysroot"
+install_sh --system --uninstall
+check "system uninstall leaves the user's slot" '[ "$(im)" = "$desktop" ]'
+install_sh --uninstall
+check "user uninstall frees the slot" '[ -z "$(im)" ]'
+
+echo "--user and --system together: usage error"
+setup good
+install_sh --user --system; status=$?
+check "exits non-zero" '[ $status != 0 ]'
+
+echo "--udev: just the rule, nothing else"
+setup good
+export NEBULAKEYS_SYSROOT="$work/sysroot"
+install_sh --udev; status=$?
+check "exits 0" '[ $status = 0 ]'
+check "udev rule installed" '[ -f "$work/sysroot/etc/udev/rules.d/70-nebulakeys-uinput.rules" ] && grep -qx uinput "$work/sysroot/etc/modules-load.d/nebulakeys-uinput.conf"'
+check "nothing else installed" '[ ! -e "$HOME/.local/bin/nebulakeys" ] && [ ! -e "$work/sysroot/usr/local/bin/nebulakeys" ]'
+check "says rule installed" 'grep -q "uinput rule installed" "$work/out"'
+install_sh --udev --uninstall; status=$?
+check "udev uninstall exits 0" '[ $status = 0 ]'
+check "udev rule removed" '[ ! -e "$work/sysroot/etc/udev/rules.d/70-nebulakeys-uinput.rules" ] && [ ! -e "$work/sysroot/etc/modules-load.d/nebulakeys-uinput.conf" ]'
 
 echo
 if [ "$failures" = 0 ]; then

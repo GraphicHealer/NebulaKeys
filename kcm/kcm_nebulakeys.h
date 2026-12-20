@@ -1,0 +1,53 @@
+/**
+ * SPDX-FileCopyrightText: 2026 GraphicHealer
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#pragma once
+
+#include <KQuickConfigModule>
+#include <QVariantMap>
+
+// The System Settings page for NebulaKeys. It edits the same plain
+// "key = value" config file the keyboard reads (~/.config/nebulakeys/config)
+// and tells the running keyboard to reload it on save.
+class NebulaKeysModule : public KQuickConfigModule
+{
+    Q_OBJECT
+    Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
+    Q_PROPERTY(bool running READ running NOTIFY runningChanged)
+    Q_PROPERTY(QString version READ version CONSTANT)
+    Q_PROPERTY(bool inputMethod READ inputMethod CONSTANT)
+    Q_PROPERTY(QString configPath READ configPath CONSTANT)
+
+public:
+    NebulaKeysModule(QObject *parent, const KPluginMetaData &data);
+
+    QVariantMap settings() const;
+    bool running() const;
+    QString version() const;
+    // Whether KWin's virtual keyboard slot points at us.
+    bool inputMethod() const;
+    QString configPath() const;
+
+    // Stage a setting; it reaches the file on save().
+    Q_INVOKABLE void set(const QString &key, const QVariant &value);
+    // Clear the learned words and pairs.
+    Q_INVOKABLE void forgetLearned();
+    // --show / --hide / --quit the running keyboard.
+    Q_INVOKABLE void sendCommand(const QString &command);
+
+    void load() override;
+    void save() override;
+    void defaults() override;
+
+Q_SIGNALS:
+    void settingsChanged();
+    void runningChanged();
+
+private:
+    // Keys the file may hold that this page doesn't set: kept on save.
+    QVariantMap m_extra;
+    QVariantMap m_settings;
+    QString m_version;
+};

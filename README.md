@@ -92,7 +92,8 @@ This works on any x86_64 distribution with Plasma 6 on Wayland, including Arch, 
 cd ~/Downloads
 tar xzf nebulakeys-0.5.8-x86_64-linux.tar.gz
 cd nebulakeys-0.5.8-x86_64-linux
-./install/install.sh   # installs to ~/.local; see "What the install does" below
+./install/install.sh   # asks: this user (~/.local) or system-wide (/usr/local)
+                       # --user or --system skips the question
 ```
 
 The binary needs glibc 2.34 or newer, which every distribution with Plasma 6 has, except musl-based ones such as Alpine: [build from source](#from-source) there.
@@ -118,7 +119,9 @@ Then run `./install/install.sh` in the source folder. It builds the program firs
 
 ### What the install does
 
-`install.sh` copies the program and its word lists to `~/.local`, and installs `nebulakeys.desktop`, which asks KWin for its fake-input protocol. It doesn't change your keyboard layout or how your real keyboard types.
+`install.sh` copies the program and its word lists to `~/.local` (or, with `--system`, to `/usr/local`), and installs `nebulakeys.desktop`, which asks KWin for its fake-input protocol. It doesn't change your keyboard layout or how your real keyboard types.
+
+When cmake and the KDE development packages are there, it also builds the **NebulaKeys** page for System Settings → Keyboard (skip it with `--no-kcm`). For a per-user install that needs cmake, a C++ compiler, `extra-cmake-modules` and the KF6/Qt6 development packages, then a log out and back in before the page appears. A `--system` install also adds the udev rule below.
 
 KWin has one **virtual keyboard** slot (System Settings → Keyboard → Virtual Keyboard). On-screen keyboards use it, and so do input methods such as Fcitx5 and IBus. NebulaKeys works best in that slot, but it doesn't need it:
 
@@ -132,10 +135,10 @@ You can change this later in System Settings → Keyboard → Virtual Keyboard: 
 
 #### Only if key presses don't work
 
-If KWin doesn't give NebulaKeys its fake-input protocol (on another compositor, for example), NebulaKeys uses `/dev/uinput`, which needs a udev rule. NebulaKeys shows a notification when this is the case: letters still type, but Enter, Backspace, Tab, Esc, the arrow keys and shortcuts don't. Install the rule with:
+If KWin doesn't give NebulaKeys its fake-input protocol (on another compositor, for example), NebulaKeys uses `/dev/uinput`, which needs a udev rule. NebulaKeys shows a notification when this is the case: letters still type, but Enter, Backspace, Tab, Esc, the arrow keys and shortcuts don't. A `--system` install adds the rule already; to add just the rule:
 
 ```sh
-sudo ./install/install.sh --system   # lets your user use /dev/uinput
+./install/install.sh --udev   # lets your user use /dev/uinput; asks sudo where needed
 ```
 
 The keys work right away, without logging out.
@@ -156,8 +159,9 @@ Then choose NebulaKeys in System Settings → Keyboard → Virtual Keyboard. To 
 ### Uninstalling
 
 ```sh
-./install/install.sh --uninstall                # stops and removes NebulaKeys; empties the virtual keyboard slot if NebulaKeys was in it
-sudo ./install/install.sh --system --uninstall  # removes the uinput rule, if you installed it
+./install/install.sh --uninstall          # stops and removes NebulaKeys; empties the virtual keyboard slot if NebulaKeys was in it
+./install/install.sh --system --uninstall # removes a system-wide install, including the udev rule
+./install/install.sh --udev --uninstall   # removes just the udev rule
 ```
 
 Your settings and learned words are kept. To remove them too, delete `~/.config/nebulakeys` and `~/.local/share/nebulakeys`.
@@ -187,6 +191,7 @@ Your settings and learned words are kept. To remove them too, delete `~/.config/
 | `tools/build_next.py` | Builds `data/next.txt` from Tatoeba's English sentences |
 | `packaging/arch/` | PKGBUILD for Arch Linux (system-wide install with pacman) |
 | `install/` | `install.sh` (installs and registers with KWin), the optional uinput udev rule, and `package.sh` (builds the release tarball) |
+| `kcm/` | The System Settings page (C++/QML, built by `install.sh` when the KDE development packages are there) |
 
 `nebulakeys --render-png FILE [dark|light|system-colors] [typed-word]` draws the keyboard with default settings to a PNG file. `docs/screenshot.png` was made with `--render-png docs/screenshot.png dark hel`, and the `docs/theme-*.png` images the same way with `light` or `system-colors` (with that color scheme active).
 
@@ -196,7 +201,7 @@ The tests need the XKB layout data and libX11's compose tables, which a desktop 
 
 `python3 tests/smoke.py` clicks and touches the built program (`cargo build --release` first) on a small simulated Wayland display, and checks the text, key presses and learned words that come out. The simulated text fields can report late or in steps, as Firefox does. It needs no desktop and uses a temporary home folder.
 
-`bash tests/installer.sh` tests `install/install.sh` in a temporary home folder, with stand-ins for KDE's config tools, so it doesn't change your desktop. It covers a first install, an upgrade, uninstalling, a slot that holds the distribution's default or another input method, `--no-input-method`, a custom `XDG_DATA_HOME`, and a binary that doesn't run or doesn't build.
+`bash tests/installer.sh` tests `install/install.sh` in a temporary home folder, with stand-ins for KDE's config tools, so it doesn't change your desktop. It covers a first install, an upgrade, uninstalling, a slot that holds the distribution's default or another input method, `--no-input-method`, `--system` and `--udev` installs into a staging root, a custom `XDG_DATA_HOME`, and a binary that doesn't run or doesn't build.
 
 GitHub Actions runs the tests on Rust 1.89 (the minimum) and on stable, with Clippy, `cargo fmt --check` and the installer tests (`.github/workflows/ci.yml`).
 

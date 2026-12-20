@@ -1,28 +1,137 @@
 #!/bin/bash
-# Install NebulaKeys for the current user.
+# Install NebulaKeys, for the current user or system-wide.
 # If KWin's virtual keyboard slot (System Settings > Virtual Keyboard) is empty,
 # a distro default, or already NebulaKeys, it takes the slot. If another keyboard or input method
 # (Fcitx5, Maliit, ...) is there, it leaves it alone and starts at login instead.
-#   ./install/install.sh                        install for this user
+#   ./install/install.sh                        install (asks on a terminal, else for this user)
+#   ./install/install.sh --user                 install for this user
+#   ./install/install.sh --system               install system-wide (asks sudo where needed)
 #   ./install/install.sh --no-input-method      never take the slot; start at login instead
-#   sudo ./install/install.sh --system          install the uinput permission rule
-#                                               (only needed if KWin doesn't offer fake input)
-#   ./install/install.sh --uninstall            remove the per-user install
-#   sudo ./install/install.sh --system --uninstall   remove the uinput rule
+#   ./install/install.sh --no-kcm               skip the System Settings page
+#   ./install/install.sh --uninstall            remove the install (add --system for system-wide)
+#   ./install/install.sh --udev                 just the uinput rule (add --uninstall to remove it)
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 
+user=false
 system=false
 uninstall=false
+udev_only=false
 use_slot=auto
+build_kcm=true
 for arg in "$@"; do
     case "$arg" in
+        --user) user=true ;;
         --system) system=true ;;
         --uninstall) uninstall=true ;;
+        --udev) udev_only=true ;;
         --no-input-method) use_slot=false ;;
-        *) echo "usage: $0 [--system] [--uninstall] [--no-input-method]" >&2; exit 2 ;;
+        --no-kcm) build_kcm=false ;;
+        *) echo "usage: $0 [--user | --system | --udev] [--uninstall] [--no-input-method] [--no-kcm]" >&2; exit 2 ;;
     esac
 done
+# --udev only combines with --uninstall; everything else is an install scope.
+if ($user && $system) || ($udev_only && ($user || $system || ! $build_kcm || [[ $use_slot == false ]])); then
+    echo "usage: $0 [--user | --system | --udev] [--uninstall] [--no-input-method] [--no-kcm]" >&2
+    exit 2
+fi
+
+# The session user KWin is configured for: ourselves, or whoever ran sudo
+# when the script itself runs as root. Their kwinrc, autostart folder,
+# running NebulaKeys and D-Bus session are what slot handling touches.
+sess_uid="$(id -u)"
+sess_home="$HOME"
+as_user=()
+if [ "$sess_uid" = 0 ] && [ -n "${SUDO_USER-}" ] && [ "$SUDO_USER" != root ]; then
+    sess_uid="$SUDO_UID"
+    sess_home="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+    rt="/run/user/$sess_uid"
+    as_user=(sudo -u "$SUDO_USER" "XDG_RUNTIME_DIR=$rt" "DBUS_SESSION_BUS_ADDRESS=unix:path=$rt/bus")
+fi
+run_as_user() { "${as_user[@]}" "$@"; }
+
+# NEBULAKEYS_SYSROOT is a test hook: it moves the system paths somewhere
+# writable. It is not meant for real installs.
+sys_root="${NEBULAKEYS_SYSROOT-}"
+rules="$sys_root/etc/udev/rules.d/70-nebulakeys-uinput.rules"
+modules="$sys_root/etc/modules-load.d/nebulakeys-uinput.conf"
+
+# Writes under $sys_root go through sudo unless we already are root; writes
+# under the user's folders go through run_as_user (a no-op normally). as_root
+# is set again after the scope decision, which can still pick --system.
+as_root=()
+$udev_only && [ "$(id -u)" != 0 ] && as_root=(sudo)
+as_target() { if $system; then "${as_root[@]}" "$@"; else run_as_user "$@"; fi; }
+
+# The uinput permission rule, needed only when KWin doesn't offer fake input.
+install_udev() {
+    "${as_root[@]}" install -Dm 0644 "$here/install/70-nebulakeys-uinput.rules" "$rules"
+    local src
+    src="$(mktemp)"
+    echo uinput > "$src"
+    chmod 0644 "$src"
+    "${as_root[@]}" install -Dm 0644 "$src" "$modules"
+    rm -f "$src"
+    "${as_root[@]}" modprobe uinput || echo "install: could not modprobe uinput; it loads at boot" >&2
+    "${as_root[@]}" udevadm control --reload-rules
+    "${as_root[@]}" udevadm trigger --subsystem-match=misc --sysname-match=uinput --settle || true
+}
+remove_udev() {
+    "${as_root[@]}" rm -f "$rules" "$modules"
+    "${as_root[@]}" udevadm control --reload-rules
+    "${as_root[@]}" udevadm trigger --subsystem-match=misc --sysname-match=uinput --settle || true
+}
+
+if $udev_only; then
+    if $uninstall; then
+        remove_udev
+        echo "uinput rule removed."
+    else
+        install_udev
+        echo "uinput rule installed."
+    fi
+    exit 0
+fi
+
+# Decide the scope. No flag: root means system, a terminal gets asked,
+# anything else gets the per-user install.
+if ! $system && ! $user; then
+    if $uninstall && [ -e "${NEBULAKEYS_SYSROOT-}/usr/local/bin/nebulakeys" ] && [ ! -e "$sess_home/.local/bin/nebulakeys" ]; then
+        system=true
+    elif [ "$(id -u)" = 0 ]; then
+        system=true
+    elif ! $uninstall && [ -t 0 ] && [ -t 1 ]; then
+        read -r -p "Install for this user only, or system-wide? [U/s] " choice
+        case "$choice" in s|S|system|system-wide) system=true ;; *) user=true ;; esac
+    else
+        user=true
+    fi
+fi
+$system && [ "$(id -u)" != 0 ] && as_root=(sudo)
+
+# An XDG base directory: $1 if it is an absolute path, else the default $2.
+# The spec says to ignore an empty or relative value, and NebulaKeys does too.
+xdg_dir() { if [[ "$1" == /* ]]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+
+data_home="$(xdg_dir "${XDG_DATA_HOME-}" "$sess_home/.local/share")"
+config_dir="$(xdg_dir "${XDG_CONFIG_HOME-}" "$sess_home/.config")"
+autostart="$config_dir/autostart/nebulakeys.desktop"
+# The settings page for a per-user install needs a QT_PLUGIN_PATH hint.
+env_script="$config_dir/plasma-workspace/env/nebulakeys.sh"
+if $system; then
+    bin_dest="$sys_root/usr/local/bin/nebulakeys"
+    data_dir="$sys_root/usr/local/share/nebulakeys"
+    desktop="$sys_root/usr/local/share/applications/nebulakeys.desktop"
+    kcm_prefix="$sys_root/usr/local"
+    earlier_desktop=/nonexistent # an old per-user file is not ours to remove
+else
+    bin_dest="$sess_home/.local/bin/nebulakeys"
+    data_dir="$data_home/nebulakeys"
+    desktop="$data_home/applications/nebulakeys.desktop"
+    # Before 0.5.1 the desktop file always went here, even with XDG_DATA_HOME set.
+    earlier_desktop="$sess_home/.local/share/applications/nebulakeys.desktop"
+    kcm_prefix="$sess_home/.local"
+fi
 
 # Give KWin's virtual keyboard slot back to the distribution's default
 # (Plasma Keyboard on Fedora and Bazzite, which the lock screen needs on a
@@ -35,54 +144,20 @@ release_slot() {
     local im enabled empty
     # Read the defaults with an empty user config folder. It has to exist and
     # be writable: otherwise kreadconfig6 shows an error dialog and waits.
-    empty="$(mktemp -d)"
-    im="$(XDG_CONFIG_HOME="$empty" kreadconfig6 --file kwinrc --group Wayland --key InputMethod)"
-    enabled="$(XDG_CONFIG_HOME="$empty" kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled --default false)"
+    empty="$(run_as_user mktemp -d)"
+    im="$(run_as_user env XDG_CONFIG_HOME="$empty" kreadconfig6 --file kwinrc --group Wayland --key InputMethod)"
+    enabled="$(run_as_user env XDG_CONFIG_HOME="$empty" kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled --default false)"
     rm -rf "$empty"
-    kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
+    run_as_user kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
     # Give KWin a moment to see the change (see take_slot).
     sleep 1
-    kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$im"
-    kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled "$enabled"
+    run_as_user kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$im"
+    run_as_user kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled "$enabled"
     if [[ -f "$file" ]]; then
-        sed -i '/^\[Wayland\]/,/^\[/{/^InputMethod[=[]/d;/^VirtualKeyboardEnabled[=[]/d}' "$file"
+        run_as_user sed -i '/^\[Wayland\]/,/^\[/{/^InputMethod[=[]/d;/^VirtualKeyboardEnabled[=[]/d}' "$file"
     fi
 }
 
-rules=/etc/udev/rules.d/70-nebulakeys-uinput.rules
-modules=/etc/modules-load.d/nebulakeys-uinput.conf
-
-if $system; then
-    if $uninstall; then
-        rm -f "$rules" "$modules"
-        udevadm control --reload-rules
-        udevadm trigger --subsystem-match=misc --sysname-match=uinput --settle
-        echo "uinput rule removed."
-    else
-        install -m 0644 "$here/install/70-nebulakeys-uinput.rules" "$rules"
-        echo uinput > "$modules"
-        modprobe uinput
-        udevadm control --reload-rules
-        udevadm trigger --subsystem-match=misc --sysname-match=uinput --settle
-        echo "uinput rule installed."
-    fi
-    exit 0
-fi
-
-# An XDG base directory: $1 if it is an absolute path, else the default $2.
-# The spec says to ignore an empty or relative value, and NebulaKeys does too.
-xdg_dir() { if [[ "$1" == /* ]]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
-
-bin_dest="$HOME/.local/bin/nebulakeys"
-# NebulaKeys reads its word lists from here, and Plasma looks for the desktop
-# file here.
-data_home="$(xdg_dir "${XDG_DATA_HOME-}" "$HOME/.local/share")"
-data_dir="$data_home/nebulakeys"
-desktop="$data_home/applications/nebulakeys.desktop"
-# Before 0.5.1 the desktop file always went here, even with XDG_DATA_HOME set.
-earlier_desktop="$HOME/.local/share/applications/nebulakeys.desktop"
-config_dir="$(xdg_dir "${XDG_CONFIG_HOME-}" "$HOME/.config")"
-autostart="$config_dir/autostart/nebulakeys.desktop"
 # Whether desktop file $1 (such as KWin's input method setting) is NebulaKeys
 # from this install or an earlier one, which may have used another
 # XDG_DATA_HOME, in the home folder or not: one of ours runs $bin_dest, also
@@ -93,7 +168,7 @@ ours() {
     [[ "${1##*/}" == nebulakeys.desktop ]] || return 1
     if [[ ! -f "$1" ]]; then
         # Gone, so there is nothing to protect: ours if one of ours went there.
-        [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" || "$1" == "$HOME"/*/applications/nebulakeys.desktop ]]
+        [[ "$1" == "$desktop" || "$1" == "$earlier_desktop" || "$1" == "$sess_home"/*/applications/nebulakeys.desktop ]]
         return
     fi
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -108,7 +183,7 @@ ours() {
 matching_pids() {
     local pattern
     pattern="$(printf '%s --show' "$bin_dest" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
-    pgrep -u "$(id -u)" -x -f "$pattern"
+    pgrep -u "$sess_uid" -x -f "$pattern"
 }
 
 # The old and new commands look identical. After install replaces the file,
@@ -126,14 +201,14 @@ current_build_running() {
 
 # take_slot runs inside an if, so errexit cannot catch write failures.
 set_slot() {
-    kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$1" || return 1
-    kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled "$2" || return 1
+    run_as_user kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$1" || return 1
+    run_as_user kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled "$2" || return 1
 }
 
 slot_matches() {
     local im enabled
-    im="$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod)" || return 1
-    enabled="$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled --default false)" || return 1
+    im="$(run_as_user kreadconfig6 --file kwinrc --group Wayland --key InputMethod)" || return 1
+    enabled="$(run_as_user kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled --default false)" || return 1
     [[ "$im" == "$1" && "$enabled" == "$2" ]]
 }
 
@@ -145,7 +220,7 @@ slot_matches() {
 # runs. Return 1 when startup is unverified, 2 on a settings failure.
 take_slot() {
     local try
-    "$bin_dest" --quit 2>/dev/null || true
+    run_as_user "$bin_dest" --quit 2>/dev/null || true
     for _ in {1..20}; do matching_pids >/dev/null || break; sleep 0.1; done
     for try in 1 2; do
         set_slot "" false || continue
@@ -161,21 +236,21 @@ take_slot() {
 # A missing entry and a user who explicitly chose "None" can both read
 # as empty. Keep the distinction for each key, even with no distro default.
 user_setting() {
-    XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file kwinrc --group Wayland --key "$1" --default @inherited@
+    run_as_user env XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file kwinrc --group Wayland --key "$1" --default @inherited@
 }
 
 # Notify KWin of the old values, then remove only the entries that had
 # been inherited. As in release_slot, --delete would mask the defaults.
 restore_slot() {
     local file="$config_dir/kwinrc" im enabled
-    kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$current_im" || true
-    kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled "$old_enabled" || true
+    run_as_user kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$current_im" || true
+    run_as_user kwriteconfig6 --notify --file kwinrc --group Wayland --key VirtualKeyboardEnabled "$old_enabled" || true
     if [[ -f "$file" ]]; then
         if [[ "$old_user_im" == @inherited@ ]]; then
-            sed -i '/^\[Wayland\]/,/^\[/{/^InputMethod[=[]/d;}' "$file" || return 1
+            run_as_user sed -i '/^\[Wayland\]/,/^\[/{/^InputMethod[=[]/d;}' "$file" || return 1
         fi
         if [[ "$old_user_enabled" == @inherited@ ]]; then
-            sed -i '/^\[Wayland\]/,/^\[/{/^VirtualKeyboardEnabled[=[]/d;}' "$file" || return 1
+            run_as_user sed -i '/^\[Wayland\]/,/^\[/{/^VirtualKeyboardEnabled[=[]/d;}' "$file" || return 1
         fi
     fi
     im="$(user_setting InputMethod)" || return 1
@@ -183,6 +258,10 @@ restore_slot() {
     [[ "$im" == "$old_user_im" && "$enabled" == "$old_user_enabled" ]] || return 1
     slot_matches "$current_im" "$old_enabled"
 }
+
+# The settings page's plugin files, wherever the last build put them.
+kcm_files() { find "$kcm_prefix" -name 'kcm_nebulakeys*' 2>/dev/null; }
+kcm_plugin() { find "$kcm_prefix" -name 'kcm_nebulakeys.so' -print -quit 2>/dev/null; }
 
 # Find or build the binary, and make sure it runs here, before changing
 # anything: a binary that can't start (built against a newer glibc than this
@@ -199,10 +278,10 @@ if ! $uninstall; then
     if [[ -x "$here/nebulakeys" ]]; then
         bin="$here/nebulakeys"
     else
-        (cd "$here" && cargo build --release)
+        (cd "$here" && run_as_user cargo build --release)
         bin="$here/target/release/nebulakeys"
     fi
-    if ! err="$("$bin" --help 2>&1 >/dev/null)"; then
+    if ! err="$(run_as_user "$bin" --help 2>&1 >/dev/null)"; then
         echo "install: $bin does not run on this system:" >&2
         echo "${err:-(no error message)}" >&2
         echo "Nothing was changed." >&2
@@ -218,10 +297,10 @@ if ! $uninstall; then
     fi
 fi
 
-current_im="$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod)"
+current_im="$(run_as_user kreadconfig6 --file kwinrc --group Wayland --key InputMethod)"
 # What the user chose themselves: a distro default (Fedora sets Plasma's own
 # keyboard in /usr/share/kde-settings) is not a choice, so it may be replaced.
-user_im="$(XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file kwinrc --group Wayland --key InputMethod)"
+user_im="$(run_as_user env XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file kwinrc --group Wayland --key InputMethod)"
 # Decided now, while their desktop files are still there to check.
 current_ours=false user_ours=false
 if ours "$current_im"; then current_ours=true; fi
@@ -232,29 +311,38 @@ if $uninstall; then
     # Only if the slot is ours: another input method stays as it is.
     if $current_ours; then
         release_slot
-        rm -f "$current_im"
+        as_target rm -f "$current_im"
     fi
     if [[ -x "$bin_dest" ]]; then
-        "$bin_dest" --quit 2>/dev/null || true
+        run_as_user "$bin_dest" --quit 2>/dev/null || true
     fi
-    for path in "$desktop" "$earlier_desktop" "$autostart"; do
-        if ours "$path"; then rm -f "$path"; fi
+    for path in "$desktop" "$earlier_desktop"; do
+        if ours "$path"; then as_target rm -f "$path"; fi
     done
-    rm -f "$bin_dest" "$data_dir/words.txt" "$data_dir/next.txt"
-    rmdir --ignore-fail-on-non-empty "$data_dir" 2>/dev/null || true
+    if ours "$autostart"; then run_as_user rm -f "$autostart"; fi
+    as_target rm -f "$bin_dest" "$data_dir/words.txt" "$data_dir/next.txt"
+    as_target rmdir --ignore-fail-on-non-empty "$data_dir" 2>/dev/null || true
+    kcm_files | while read -r f; do as_target rm -f "$f"; done
+    if $system; then
+        remove_udev
+    else
+        run_as_user rm -f "$env_script"
+        if [[ -e "$rules" ]]; then
+            echo "The uinput rule stays; to remove it: $0 --system --uninstall"
+        fi
+    fi
     echo "Uninstalled."
     echo "Kept your settings and learned words; to delete them too:"
-    printf '  rm -r %q %q\n' "$config_dir/nebulakeys" "$data_dir"
-    if [[ -e "$rules" ]]; then
-        echo "To remove the uinput rule: sudo $0 --system --uninstall"
-    fi
+    printf '  rm -r %q %q\n' "$config_dir/nebulakeys" "$data_home/nebulakeys"
     exit 0
 fi
 
-install -Dm 0755 "$bin" "$bin_dest"
-install -Dm 0644 "$here/data/words.txt" "$data_dir/words.txt"
-install -Dm 0644 "$here/data/next.txt" "$data_dir/next.txt"
-install -Dm 0644 /dev/stdin "$desktop" <<DESKTOP
+as_target install -Dm 0755 "$bin" "$bin_dest"
+as_target install -Dm 0644 "$here/data/words.txt" "$data_dir/words.txt"
+as_target install -Dm 0644 "$here/data/next.txt" "$data_dir/next.txt"
+desktop_src="$(mktemp)"
+chmod 0644 "$desktop_src"
+cat > "$desktop_src" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=NebulaKeys
@@ -265,6 +353,8 @@ Categories=Utility;Accessibility;
 X-KDE-Wayland-VirtualKeyboard=true
 X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input
 DESKTOP
+as_target install -Dm 0644 "$desktop_src" "$desktop"
+rm -f "$desktop_src"
 
 if [[ "$use_slot" == auto ]]; then
     if [[ -z "$user_im" ]] || $user_ours; then
@@ -275,7 +365,7 @@ if [[ "$use_slot" == auto ]]; then
 fi
 
 if $use_slot; then
-    old_enabled="$(kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled --default false)"
+    old_enabled="$(run_as_user kreadconfig6 --file kwinrc --group Wayland --key VirtualKeyboardEnabled --default false)"
     old_user_im="$(user_setting InputMethod)"
     old_user_enabled="$(user_setting VirtualKeyboardEnabled)"
     if take_slot; then
@@ -291,18 +381,18 @@ if $use_slot; then
         fi
         exit 1
     fi
-    rm -f "$autostart"
+    run_as_user rm -f "$autostart"
     echo "To switch back, use System Settings > Keyboard > Virtual Keyboard."
 else
     if $current_ours; then
         # --no-input-method on a system where the slot was ours: free it.
         release_slot
     fi
-    install -Dm 0644 "$desktop" "$autostart"
+    run_as_user install -Dm 0644 "$desktop" "$autostart"
     # Restart a running copy so the new binary is used.
-    "$bin_dest" --quit 2>/dev/null || true
-    for _ in {1..20}; do pgrep -x nebulakeys >/dev/null || break; sleep 0.1; done
-    setsid -f "$bin_dest" --show >/dev/null 2>&1 < /dev/null
+    run_as_user "$bin_dest" --quit 2>/dev/null || true
+    for _ in {1..20}; do pgrep -u "$sess_uid" -x nebulakeys >/dev/null || break; sleep 0.1; done
+    run_as_user setsid -f "$bin_dest" --show >/dev/null 2>&1 < /dev/null
     echo "Installed. NebulaKeys now starts when you log in."
     if [[ -n "$user_im" ]] && ! $user_ours; then
         echo "KWin's virtual keyboard is set to $(basename "$user_im" .desktop), so NebulaKeys left it alone."
@@ -317,6 +407,43 @@ for other in "$earlier_desktop" "$current_im"; do
     # Different spellings (a trailing slash in XDG_DATA_HOME or a
     # symlinked directory) can name the file we just installed.
     if [[ "$other" != "$desktop" && ! "$other" -ef "$desktop" ]] && ours "$other"; then
-        rm -f "$other"
+        run_as_user rm -f "$other"
     fi
 done
+
+# System-wide installs also get the uinput permission rule. It is only needed
+# when KWin doesn't offer fake input (it does for its own virtual keyboard),
+# but it costs nothing and covers the autostart fallback.
+if $system; then
+    install_udev
+fi
+
+# The System Settings page is C++/QML. Build and install it when cmake and
+# the KDE development packages are here; skip it quietly when they aren't.
+if $build_kcm && [[ -f "$here/kcm/CMakeLists.txt" ]] && command -v cmake > /dev/null 2>&1; then
+    kcm_build="$(mktemp -d)"
+    if cmake -S "$here/kcm" -B "$kcm_build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$kcm_prefix" > "$kcm_build/out" 2>&1 \
+        && cmake --build "$kcm_build" >> "$kcm_build/out" 2>&1 \
+        && as_target cmake --install "$kcm_build" >> "$kcm_build/out" 2>&1; then
+        echo "Installed the System Settings page (Settings > Keyboard > NebulaKeys)."
+        if ! $system; then
+            # Plasma looks for KCM plugins on QT_PLUGIN_PATH: point it at the
+            # per-user prefix with an env script, picked up at the next login.
+            plugin="$(kcm_plugin)"
+            if [[ -n "$plugin" ]]; then
+                plugins_root="${plugin%/plasma/kcms/systemsettings/*}"
+                script="$(mktemp)"
+                chmod 0644 "$script"
+                printf 'export QT_PLUGIN_PATH="%s${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"\n' "$plugins_root" > "$script"
+                run_as_user install -Dm 0644 "$script" "$env_script"
+                rm -f "$script"
+                echo "Log out and back in for the page to appear."
+            fi
+        fi
+    else
+        echo "The System Settings page was skipped:" >&2
+        tail -5 "$kcm_build/out" >&2 || true
+        echo "It needs cmake, a C++ compiler, extra-cmake-modules and the KF6/Qt6 development packages." >&2
+    fi
+    rm -rf "$kcm_build"
+fi

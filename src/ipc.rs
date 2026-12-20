@@ -65,6 +65,8 @@ pub fn listen(tx: Sender<Msg>) {
                 "show" => Msg::Show,
                 "hide" => Msg::Hide,
                 "quit" => Msg::Quit,
+                "reload" => Msg::Reload,
+                "forget" => Msg::ForgetLearned,
                 _ => continue,
             };
             if tx.send(msg).is_err() {

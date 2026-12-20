@@ -45,6 +45,8 @@ pub struct Config {
     pub function_row: bool,
     /// Show when a text field gets focus, and hide again when it loses it.
     pub auto_show: bool,
+    /// With auto_show: only while KDE is in tablet mode.
+    pub auto_show_tablet_only: bool,
     pub theme: ThemeChoice,
     pub start_visible: bool,
 }
@@ -61,6 +63,7 @@ impl Default for Config {
             learning: true,
             function_row: false,
             auto_show: false,
+            auto_show_tablet_only: true,
             theme: ThemeChoice::Dark,
             // Shown on first run; after that, it starts as it was left.
             start_visible: true,
@@ -123,6 +126,7 @@ impl Config {
                 "learning" => config.learning = value == "true",
                 "function_row" => config.function_row = value == "true",
                 "auto_show" => config.auto_show = value == "true",
+                "auto_show_tablet_only" => config.auto_show_tablet_only = value == "true",
                 "theme" => config.theme = ThemeChoice::parse(value).unwrap_or(config.theme),
                 "start_visible" => config.start_visible = value == "true",
                 _ => {}
@@ -134,7 +138,7 @@ impl Config {
     pub fn save(&self) {
         let _ = fs::create_dir_all(config_dir());
         let text = format!(
-            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\ntheme = {}\nstart_visible = {}\n",
+            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\nauto_show_tablet_only = {}\ntheme = {}\nstart_visible = {}\n",
             self.x,
             self.y,
             self.width,
@@ -144,6 +148,7 @@ impl Config {
             self.learning,
             self.function_row,
             self.auto_show,
+            self.auto_show_tablet_only,
             self.theme.name(),
             self.start_visible
         );
