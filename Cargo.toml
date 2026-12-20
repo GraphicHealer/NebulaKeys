@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.89"
 license = "MIT"
 description = "A small, fast on-screen keyboard for KDE Plasma on Wayland, for mouse and touch"
-repository = "https://github.com/GraphicHealer/nebulakeys"
+repository = "https://github.com/GraphicHealer/NebulaKeys"
 
 [dependencies]
 evdev = "0.13.2"

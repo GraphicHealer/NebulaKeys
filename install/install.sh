@@ -212,7 +212,7 @@ if ! $uninstall; then
             echo "Install ${lib:-the missing library} with your package manager, then run this again." >&2
         else
             echo "Build NebulaKeys from source instead:" >&2
-            echo "  https://github.com/GraphicHealer/nebulakeys#from-source" >&2
+            echo "  https://github.com/GraphicHealer/NebulaKeys#from-source" >&2
         fi
         exit 1
     fi
