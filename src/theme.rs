@@ -16,6 +16,8 @@ pub struct Palette {
     pub command: Rgba,
     /// Positive (green): the Super shortcut hints.
     pub positive: Rgba,
+    /// Neutral (amber): the Alt modifier's colour.
+    pub notice: Rgba,
     pub text: Rgba,
     pub text_dim: Rgba,
     pub suggestion: Rgba,
@@ -32,6 +34,7 @@ pub const DARK: Palette = Palette {
     accent: Rgba(61, 123, 217, 255),
     command: Rgba(194, 40, 40, 255),
     positive: Rgba(90, 200, 125, 255),
+    notice: Rgba(200, 110, 30, 255),
     text: Rgba(236, 240, 246, 255),
     text_dim: Rgba(150, 160, 176, 255),
     suggestion: Rgba(30, 36, 47, 255),
@@ -47,6 +50,7 @@ pub const LIGHT: Palette = Palette {
     accent: Rgba(46, 108, 204, 255),
     command: Rgba(194, 40, 40, 255),
     positive: Rgba(25, 145, 75, 255),
+    notice: Rgba(185, 95, 15, 255),
     text: Rgba(28, 33, 41, 255),
     text_dim: Rgba(98, 108, 124, 255),
     suggestion: Rgba(232, 236, 242, 255),
@@ -81,6 +85,9 @@ pub fn from_kde(scheme: &Scheme) -> Option<Palette> {
     // (The built-in red is at least 3:1 against both black and white.)
     let command = if contrast(on_accent, negative) >= 3.0 { negative } else { DARK.command };
     let positive = readable_at(get("Button/ForegroundPositive").unwrap_or(DARK.positive), key, 2.5, DARK.positive);
+    // Alt's colour: the scheme's neutral is a foreground colour — often a
+    // bright amber — so darken it until it can carry the accent text.
+    let notice = fill_for(on_accent, get("Button/ForegroundNeutral").unwrap_or(DARK.notice), DARK.notice);
 
     Some(Palette {
         bg,
@@ -91,6 +98,7 @@ pub fn from_kde(scheme: &Scheme) -> Option<Palette> {
         accent,
         command,
         positive,
+        notice,
         text,
         text_dim,
         suggestion: mix(bg, key, 0.35),
@@ -165,6 +173,19 @@ fn readable(c: Rgba, bg: Rgba) -> Rgba {
 /// Like `readable` with a lower bar, falling back to `fallback`.
 fn readable_at(c: Rgba, bg: Rgba, min: f32, fallback: Rgba) -> Rgba {
     if contrast(c, bg) >= min { c } else { fallback }
+}
+
+/// `c` as a fill `text` can sit on: darkened in steps until the contrast
+/// holds, keeping the scheme's hue; `fallback` if it never gets there.
+fn fill_for(text: Rgba, c: Rgba, fallback: Rgba) -> Rgba {
+    let mut c = c;
+    for _ in 0..20 {
+        if contrast(text, c) >= 3.0 {
+            return c;
+        }
+        c = mix(c, Rgba(0, 0, 0, 255), 0.15);
+    }
+    fallback
 }
 
 #[cfg(test)]

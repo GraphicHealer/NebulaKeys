@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use fontdue::{Font, FontSettings, Metrics};
-use tiny_skia::{FillRule, Paint, PathBuilder, PixmapMut, Rect, Transform};
+use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, PixmapMut, PixmapPaint, Rect, Transform};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgba(pub u8, pub u8, pub u8, pub u8);
@@ -15,6 +15,8 @@ const GLYPH_CACHE_BYTES: usize = 2 << 20;
 
 pub struct Renderer {
     font: Option<Font>,
+    /// Emoji live here — the UI font rarely carries them.
+    emoji: Option<Font>,
     glyphs: HashMap<(char, u32), (Metrics, Vec<u8>)>,
     glyph_bytes: usize,
 }
@@ -44,18 +46,36 @@ fn find_font() -> Option<Font> {
     })
 }
 
+/// The emoji font: Noto Emoji's monochrome outlines rasterize cleanly.
+/// Fontconfig's coverage list is the fallback — Symbola covers emoji too,
+/// but its glyphs are ornate next to the rest of the board.
+fn find_emoji_font() -> Option<Font> {
+    let preferred = [
+        "/usr/share/fonts/google-noto-emoji-fonts/NotoEmoji-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoEmoji-Regular.ttf",
+        "/usr/share/fonts/gdouros-symbola/Symbola.ttf",
+        "/usr/share/fonts/google-noto-color-emoji-fonts/Noto-COLRv1.ttf",
+    ];
+    let paths = std::process::Command::new("fc-match")
+        .args(["-s", "-f", "%{file}\n", ":charset=1F600"])
+        .output()
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .unwrap_or_default();
+    let candidates = preferred.iter().map(|s| s.to_string()).chain(paths.lines().map(|l| l.trim().to_string()));
+    let mut fonts = candidates.filter_map(|path| Font::from_bytes(std::fs::read(path).ok()?, FontSettings::default()).ok());
+    fonts.find(|f| f.lookup_glyph_index('😀') != 0)
+}
+
 impl Renderer {
     pub fn new() -> Self {
         let font = find_font();
         if font.is_none() {
             eprintln!("nebulakeys: no font found; labels will be missing");
         }
-        Renderer { font, glyphs: HashMap::new(), glyph_bytes: 0 }
+        Renderer { font, emoji: find_emoji_font(), glyphs: HashMap::new(), glyph_bytes: 0 }
     }
 
-    pub fn has_glyph(&self, ch: char) -> bool {
-        self.font.as_ref().is_some_and(|f| f.lookup_glyph_index(ch) != 0)
-    }
 
     #[allow(clippy::too_many_arguments)] // drawing primitives: a rect is four numbers
     pub fn fill_round_rect(&self, pixmap: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, color: Rgba) {
@@ -102,8 +122,14 @@ impl Renderer {
         pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
     }
 
+    /// Composite `src` src-over at (x, y) — for icon-theme labels rastered
+    /// ahead of paint.
+    pub fn blit(&self, pixmap: &mut PixmapMut, src: &Pixmap, x: f32, y: f32) {
+        pixmap.draw_pixmap(x.round() as i32, y.round() as i32, src.as_ref(), &PixmapPaint::default(), Transform::default(), None);
+    }
+
     pub fn text_width(&mut self, text: &str, px: f32) -> f32 {
-        text.chars().map(|ch| self.glyph(ch, px).0.advance_width).sum()
+        text.chars().filter(|&ch| !is_variation_selector(ch)).map(|ch| self.glyph(ch, px).0.advance_width).sum()
     }
 
     /// Draw `text` centred in the given box, shrinking it to fit if needed.
@@ -121,7 +147,7 @@ impl Renderer {
         let (ascent, descent) = line.map_or((px * 0.8, -px * 0.2), |l| (l.ascent, l.descent));
         let baseline = cy + (ascent + descent) / 2.0;
         let mut pen_x = cx - self.text_width(text, px) / 2.0;
-        for ch in text.chars() {
+        for ch in text.chars().filter(|&ch| !is_variation_selector(ch)) {
             let (metrics, bitmap) = self.glyph(ch, px);
             let gx = (pen_x + metrics.xmin as f32).round() as i32;
             let gy = (baseline - metrics.height as f32 - metrics.ymin as f32).round() as i32;
@@ -133,7 +159,13 @@ impl Renderer {
     fn glyph(&mut self, ch: char, px: f32) -> &(Metrics, Vec<u8>) {
         let key = (ch, (px * 4.0).round() as u32);
         if !self.glyphs.contains_key(&key) {
-            let glyph = match self.font.as_ref() {
+            // The emoji font takes chars the UI font doesn't carry.
+            let font = [self.font.as_ref(), self.emoji.as_ref()]
+                .into_iter()
+                .flatten()
+                .find(|f| f.lookup_glyph_index(ch) != 0)
+                .or(self.font.as_ref());
+            let glyph = match font {
                 Some(font) => font.rasterize(ch, px),
                 None => (Metrics::default(), Vec::new()),
             };
@@ -149,6 +181,12 @@ impl Renderer {
         }
         &self.glyphs[&key]
     }
+}
+
+/// Variation selectors (✌️'s U+FE0F): per-char rasterizing would draw a
+/// stray box; the base char already gives the emoji glyph.
+pub fn is_variation_selector(ch: char) -> bool {
+    ('\u{fe00}'..='\u{fe0f}').contains(&ch)
 }
 
 fn round_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {

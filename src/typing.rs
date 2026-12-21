@@ -38,8 +38,9 @@ pub struct Typing {
     /// The modifiers `tap_mode` applies to (`tap_modifiers`): a tap on the
     /// rest sends the modifier alone — the usual fire-once keys like Super.
     tap_mods: Vec<u16>,
-    /// When Shift's one-shot was tapped on, for the caps double-tap window.
-    shift_tap_at: Option<Instant>,
+    /// When a modifier's one-shot was tapped on, for the double-tap-to-lock
+    /// window: a quick second tap locks (Shift's caps rule, now general).
+    mod_tap_at: Option<(u16, Instant)>,
     /// `caps_double_tap_ms`: Shift's one-shot + a tap inside it is caps;
     /// outside it, off.
     caps_window: Duration,
@@ -120,10 +121,19 @@ impl Typing {
         self.symbols
     }
 
+    /// Force the layer — a settings change can turn it off under the pane.
+    pub fn set_symbols(&mut self, on: bool) {
+        self.symbols = on;
+    }
+
     /// Caps lock: under `tap_mode` a locked Shift is caps (letters only,
     /// not shifted digits).
     pub fn caps(&self) -> bool {
         self.mods.active().iter().any(|&m| layout::is_shift(m) && self.tap_cycles(m) && self.mods.is_locked(m))
+    }
+
+    pub fn mods_mut(&mut self) -> &mut Modifiers {
+        &mut self.mods
     }
 
     pub fn mods(&self) -> &Modifiers {
@@ -196,7 +206,7 @@ impl Typing {
     /// with `auto_caps`, Shift one-shots for the next letter. Never disarms.
     pub fn sentence_start(&mut self) {
         if self.auto_caps && !self.shift_active() && !self.caps() {
-            self.mods.cycle(layout::MOD_SHIFT_L);
+            self.mods.arm(layout::MOD_SHIFT_L);
         }
     }
 
@@ -316,9 +326,58 @@ impl Typing {
         self.restorable.take().map(|undo| undo.learn).unwrap_or_default()
     }
 
+    /// A decided piece of text commits: a double space becomes ". ", a
+    /// suggestion's space is taken back, and word tracking follows what
+    /// went out. The Char arm and `Text` keys share it.
+    fn emit_text(&mut self, text: String, auto_space: bool, out: &mut Vec<Output>) {
+        let wordy = text.chars().all(|c| c.is_alphabetic() || c == '\'');
+        let replaced = auto_space && attaches_to_word(&text);
+        // A second space right after a word: ". " instead.
+        let double_space = text == " "
+            && self.double_space
+            && self.last_space.is_some_and(|(before, at)| at.elapsed() < DOUBLE_SPACE && (before.is_alphanumeric() || before == '\''));
+        if double_space {
+            self.last_space = None;
+            self.last_char = Some(' ');
+            self.cap_next = true;
+            self.period_undo = true;
+            out.push(Output::Replace { delete: " ".into(), text: ". ".into() });
+        } else {
+            if text == " " {
+                // The char before this space: the field's own text where
+                // it can be read — it survives the backspaces and resets
+                // that clear `last_char` — which is the fallback.
+                let before = self.field_before.as_deref().and_then(|t| t.chars().last()).or(self.last_char);
+                self.cap_next |= matches!(before, Some('.' | '!' | '?'));
+                self.last_space = before.map(|c| (c, Instant::now()));
+            } else {
+                // The window is for a second space right after the first —
+                // a key between ends it.
+                self.last_space = None;
+            }
+            if replaced {
+                out.push(Output::Replace { delete: " ".into(), text: text.clone() });
+            } else {
+                out.push(Output::Text(text.clone()));
+            }
+            if wordy {
+                self.word.push_str(&text);
+            } else if text != " " && !replaced && text.chars().count() == 1 {
+                // One Backspace deletes exactly this character, so
+                // keep what it ended in case that comes next.
+                let (word, previous) = (self.word.clone(), self.previous.clone());
+                let learn = self.finish_word(true, false);
+                self.restorable = Some(Undo { word, previous, learn });
+            } else {
+                out.extend(self.finish_word(true, text == " "));
+            }
+            self.last_char = text.chars().last();
+        }
+    }
+
     /// A click on `key`; `right_click` shifts a character key. A modifier
     /// gets the same click either way (see `modifier_click`).
-    pub fn key(&mut self, key: Key, right_click: bool, keymap: Option<&mut SystemKeymap>) -> Vec<Output> {
+    pub fn key(&mut self, key: &Key, right_click: bool, keymap: Option<&mut SystemKeymap>) -> Vec<Output> {
         // Only the very next key can take back the space after a suggestion.
         let auto_space = std::mem::take(&mut self.auto_space);
         // And only the very next Backspace undoes a double space's ". ".
@@ -345,24 +404,31 @@ impl Typing {
             }
             out.extend(undo.learn);
         }
-        match key.kind {
-            Kind::Resize => return out,
+        match &key.kind {
+            // Spacer cells pad a grid; they type nothing.
+            Kind::Resize | Kind::Blank | Kind::Header(_) => return out,
             Kind::Modifier(_) => {
-                // Tap-cycling modifiers go one-shot → locked → off on a
-                // tap; a locked Shift is caps, but only on a quick second
-                // tap — a slow second tap turns it off. A tap on the rest
-                // sends the modifier alone, as a click always has.
+                // Tap-cycling modifiers arm one-shot on a tap; a second
+                // tap inside the window locks (a locked Shift is caps),
+                // a slow one toggles off. A tap on a different modifier
+                // arms it alongside — the armed group releases together
+                // on the next key. The rest send the modifier alone, as
+                // a click always has.
                 if self.tap_cycles(key.code) {
-                    if layout::is_shift(key.code) && self.mods.is_one_shot(key.code) {
-                        if self.shift_tap_at.is_some_and(|t| t.elapsed() < self.caps_window) {
+                    if self.mods.is_one_shot(key.code) {
+                        // A tap on an armed modifier: inside the window a
+                        // deliberate double tap locks it; a slow second
+                        // tap just toggles it off — Shift's caps rule.
+                        let double = self.mod_tap_at.is_some_and(|(code, at)| code == key.code && at.elapsed() < self.caps_window);
+                        if double {
                             self.mods.lock(key.code);
                         } else {
                             self.mods.release(key.code);
                         }
                     } else {
                         self.mods.cycle(key.code);
-                        if layout::is_shift(key.code) && self.mods.is_one_shot(key.code) {
-                            self.shift_tap_at = Some(Instant::now());
+                        if self.mods.is_one_shot(key.code) {
+                            self.mod_tap_at = Some((key.code, Instant::now()));
                         }
                     }
                 } else {
@@ -372,6 +438,12 @@ impl Typing {
             }
             Kind::Symbols => {
                 self.symbols = !self.symbols;
+                self.clear_mods();
+                return out;
+            }
+            // A pane key jumps to another pane — it stays on the layer.
+            Kind::Pane(_) => {
+                self.symbols = true;
                 self.clear_mods();
                 return out;
             }
@@ -409,69 +481,21 @@ impl Typing {
                     }
                 }
             }
+            // A Text key types its label — no keymap, no shifting. It's the
+            // whole point of the symbols pane, so the layer stays up.
+            Kind::Text(text) => self.emit_text(text.clone(), auto_space, &mut out),
             Kind::Space | Kind::Char => match keymap {
                 Some(km) if !self.command_active() || self.symbols => {
                     let shift = right_click || self.shift_held();
-                    // The symbols layer replaces what the keymap gives.
-                    let symbol = self.symbols.then(|| layout::symbol_label(key.code)).flatten();
-                    let typed = match symbol {
-                        Some(text) => Typed::Text(text.to_string()),
-                        None => km.press(key.code, shift, self.caps()),
-                    };
-                    // A key the layer has no symbol for is the way back to
-                    // letters (GBoard's ?123 convention) — except the digits
-                    // row, which belongs to the symbol page's number band.
-                    let digit_row = (2..=13).contains(&key.code) || key.code == 41;
-                    if self.symbols && symbol.is_none() && !digit_row {
+                    let typed = km.press(key.code, shift, self.caps());
+                    // Space is a way off the symbols layer, like Enter —
+                    // GBoard's ?123 convention. Char keys on the pane are
+                    // the digits row and keep it up.
+                    if self.symbols && key.kind == Kind::Space {
                         self.symbols = false;
                     }
                     if let Typed::Text(text) = typed {
-                        let wordy = text.chars().all(|c| c.is_alphabetic() || c == '\'');
-                        let replaced = auto_space && attaches_to_word(&text);
-                        // A second space right after a word: ". " instead.
-                        let double_space = text == " "
-                            && self.double_space
-                            && self
-                                .last_space
-                                .is_some_and(|(before, at)| at.elapsed() < DOUBLE_SPACE && (before.is_alphanumeric() || before == '\''));
-                        if double_space {
-                            self.last_space = None;
-                            self.last_char = Some(' ');
-                            self.cap_next = true;
-                            self.period_undo = true;
-                            out.push(Output::Replace { delete: " ".into(), text: ". ".into() });
-                        } else {
-                            if text == " " {
-                                // The char before this space: the field's
-                                // own text where it can be read — it
-                                // survives the backspaces and resets that
-                                // clear `last_char` — which is the fallback.
-                                let before = self.field_before.as_deref().and_then(|t| t.chars().last()).or(self.last_char);
-                                self.cap_next |= matches!(before, Some('.' | '!' | '?'));
-                                self.last_space = before.map(|c| (c, Instant::now()));
-                            } else {
-                                // The window is for a second space right
-                                // after the first — a key between ends it.
-                                self.last_space = None;
-                            }
-                            if replaced {
-                                out.push(Output::Replace { delete: " ".into(), text: text.clone() });
-                            } else {
-                                out.push(Output::Text(text.clone()));
-                            }
-                            if wordy {
-                                self.word.push_str(&text);
-                            } else if text != " " && !replaced && text.chars().count() == 1 {
-                                // One Backspace deletes exactly this character, so
-                                // keep what it ended in case that comes next.
-                                let (word, previous) = (self.word.clone(), self.previous.clone());
-                                let learn = self.finish_word(true, false);
-                                self.restorable = Some(Undo { word, previous, learn });
-                            } else {
-                                out.extend(self.finish_word(true, text == " "));
-                            }
-                            self.last_char = text.chars().last();
-                        }
+                        self.emit_text(text, auto_space, &mut out);
                     }
                 }
                 _ => {
@@ -615,7 +639,7 @@ mod tests {
     fn find(code: u16) -> Key {
         [false, true]
             .iter()
-            .flat_map(|&iso| layout::rows(iso, true))
+            .flat_map(|&iso| layout::rows(iso, true, true).rows)
             .flatten()
             .find(|k| k.code == code)
             .unwrap_or_else(|| panic!("no key {code}"))
@@ -632,11 +656,11 @@ mod tests {
         }
 
         fn click(&mut self, code: u16) -> Vec<Output> {
-            self.typing.key(find(code), false, Some(&mut self.km))
+            self.typing.key(&find(code), false, Some(&mut self.km))
         }
 
         fn right_click(&mut self, code: u16) -> Vec<Output> {
-            self.typing.key(find(code), true, Some(&mut self.km))
+            self.typing.key(&find(code), true, Some(&mut self.km))
         }
 
         /// Long-press a modifier once: armed for one key.
@@ -644,10 +668,10 @@ mod tests {
             self.typing.long_press(code);
         }
 
-        /// Long-press a modifier twice: locked.
+        /// Lock a modifier directly — the tap paths are covered in the
+        /// click tests; this skips the double-tap dance.
         fn lock(&mut self, code: u16) {
-            self.typing.long_press(code);
-            self.typing.long_press(code);
+            self.typing.mods_mut().lock(code);
         }
 
         /// Click keys and collect the text they type.
@@ -816,7 +840,7 @@ mod tests {
         let mut t = Test::new("us");
         t.type_keys(&[KEY_H, KEY_I]);
         t.arm(MOD_CTRL_L);
-        let out = t.typing.key(layout::ESC, false, Some(&mut t.km));
+        let out = t.typing.key(&layout::ESC, false, Some(&mut t.km));
         assert_eq!(out, [Output::Key { code: layout::KEY_ESC, held: vec![MOD_CTRL_L] }]);
         assert_eq!(t.typing.word(), "");
         // One-shot Ctrl was used up by Esc.
@@ -1134,7 +1158,7 @@ mod tests {
     #[test]
     fn without_a_keymap_keys_go_out_as_keys() {
         let mut typing = Typing::new();
-        let out = typing.key(find(KEY_A), false, None);
+        let out = typing.key(&find(KEY_A), false, None);
         assert_eq!(out, [Output::Key { code: KEY_A, held: vec![] }]);
     }
 
@@ -1349,39 +1373,59 @@ mod tests {
     fn symbols_key() -> Key {
         [false, true]
             .iter()
-            .flat_map(|&iso| layout::rows(iso, true))
+            .flat_map(|&iso| layout::rows(iso, true, true).rows)
             .flatten()
             .find(|k| matches!(k.kind, Kind::Symbols))
             .expect("a ?123 key")
+    }
+
+    /// A pane key — the ?123 page's keys are `Text`, typing their label.
+    fn text_key(text: &str) -> Key {
+        Key { code: 0, width: 1.0, kind: Kind::Text(text.to_string()) }
+    }
+
+    /// Click `Text` keys and collect what they type.
+    fn type_texts(t: &mut Test, texts: &[&str]) -> String {
+        let mut out = String::new();
+        for text in texts {
+            for o in t.typing.key(&text_key(text), false, Some(&mut t.km)) {
+                if let Output::Text(t) = o {
+                    out += &t;
+                }
+            }
+        }
+        out
     }
 
     #[test]
     fn the_symbols_layer_types_symbols_until_toggled_back() {
         let mut t = Test::new("us");
         let symbols = symbols_key();
-        t.typing.key(symbols, false, Some(&mut t.km));
+        t.typing.key(&symbols, false, Some(&mut t.km));
         assert!(t.typing.symbols());
-        assert_eq!(t.type_keys(&[KEY_A, KEY_Q, KEY_SLASH]), "@~…");
+        assert_eq!(type_texts(&mut t, &["@", "~", "…"]), "@~…");
         // The layer is sticky — a second tap returns to letters.
-        t.typing.key(symbols, false, Some(&mut t.km));
+        t.typing.key(&symbols, false, Some(&mut t.km));
         assert!(!t.typing.symbols());
         assert_eq!(t.type_keys(&[KEY_A]), "a");
     }
 
     #[test]
-    fn keys_off_the_symbol_map_still_type_normally_on_the_layer() {
+    fn char_keys_on_the_symbols_layer_type_normally() {
+        // The pane's digits are Char keys — they keep the keymap's labels.
         let mut t = Test::new("us");
-        t.typing.key(symbols_key(), false, Some(&mut t.km));
+        t.typing.key(&symbols_key(), false, Some(&mut t.km));
         assert_eq!(t.type_keys(&[KEY_1, KEY_4]), "14");
     }
 
     #[test]
     fn space_and_enter_leave_the_symbols_layer() {
         let mut t = Test::new("us");
-        t.typing.key(symbols_key(), false, Some(&mut t.km));
-        assert_eq!(t.type_keys(&[KEY_A, KEY_SPACE]), "@ ");
+        t.typing.key(&symbols_key(), false, Some(&mut t.km));
+        type_texts(&mut t, &["@"]);
+        t.click(KEY_SPACE);
         assert!(!t.typing.symbols());
-        t.typing.key(symbols_key(), false, Some(&mut t.km));
+        t.typing.key(&symbols_key(), false, Some(&mut t.km));
         t.click(KEY_ENTER);
         assert!(!t.typing.symbols());
     }
@@ -1389,7 +1433,7 @@ mod tests {
     #[test]
     fn digits_and_backspace_keep_the_symbols_layer() {
         let mut t = Test::new("us");
-        t.typing.key(symbols_key(), false, Some(&mut t.km));
+        t.typing.key(&symbols_key(), false, Some(&mut t.km));
         t.type_keys(&[KEY_1]);
         assert!(t.typing.symbols());
         t.click(KEY_BACKSPACE);
@@ -1456,6 +1500,24 @@ mod tests {
         assert_eq!(t.click(MOD_SHIFT_L), []);
         assert!(!t.typing.shift_active());
         assert!(!t.typing.caps());
+    }
+
+    #[test]
+    fn a_ctrl_double_tap_locks_and_a_slow_tap_only_toggles() {
+        let mut t = Test::new("us");
+        t.tap_mode();
+        // A deliberate double tap locks Ctrl, like Shift's caps.
+        t.click(MOD_CTRL_L);
+        t.click(MOD_CTRL_L);
+        assert!(t.typing.mods().is_locked(MOD_CTRL_L));
+        t.click(MOD_CTRL_L); // a tap frees a locked modifier
+        assert!(!t.typing.mods().is_active(MOD_CTRL_L));
+        // A slow second tap is just the toggle: off, never locked.
+        t.typing.set_caps_window(0);
+        t.click(MOD_CTRL_L);
+        t.click(MOD_CTRL_L);
+        assert!(!t.typing.mods().is_active(MOD_CTRL_L));
+        assert!(!t.typing.mods().is_locked(MOD_CTRL_L));
     }
 
     #[test]

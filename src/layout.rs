@@ -3,7 +3,7 @@
 //! The ISO key left of Z appears when the layout needs it (`< > |` on German,
 //! French), and right Alt when the layout uses it as AltGr.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     /// Types a character (label comes from the system keymap).
     Char,
@@ -15,17 +15,45 @@ pub enum Kind {
     Modifier(&'static str),
     /// The "?123"/"ABC" symbols-page toggle (where Caps Lock used to sit).
     Symbols,
+    /// Switches to another pane by name (`?123` back to symbols, `emoji`…).
+    Pane(String),
     /// The resize grip, in the bottom-right corner.
     Resize,
+    /// Types a fixed string: symbol panes, emoji — no evdev code.
+    Text(String),
+    /// An empty cell padding a grid — paints and does nothing (`blank`
+    /// in layout files; the recents page pads with it).
+    Blank,
+    /// A section-divider label row — the emoji grid's category headers.
+    /// Paints dim text only and does nothing.
+    Header(String),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Key {
-    /// Linux evdev key code.
+    /// Linux evdev key code (0 on keys that type text or do layout jobs).
     pub code: u16,
     /// Width in key units.
     pub width: f32,
     pub kind: Kind,
+}
+
+/// A key grid and its row heights — the alpha layout from `rows()` or a
+/// pane loaded from a layout file. Derefs to the row list, so `layout[2][5]`
+/// and `layout.iter()` work like the old fixed array.
+#[derive(Clone, Debug)]
+pub struct Layout {
+    /// Rows top to bottom; index 0 is the function row.
+    pub rows: Vec<Vec<Key>>,
+    /// Each row's height relative to a main row (1.0).
+    pub weights: Vec<f32>,
+}
+
+impl std::ops::Deref for Layout {
+    type Target = [Vec<Key>];
+    fn deref(&self) -> &[Vec<Key>] {
+        &self.rows
+    }
 }
 
 pub const ROWS: usize = 6;
@@ -65,6 +93,12 @@ pub enum Target {
     Resize,
     /// The gear: opens System Settings on our page.
     Settings,
+    /// The smiley: jumps to the emoji pane.
+    Emoji,
+    /// An emoji-strip category icon: scrolls the grid to its section.
+    EmojiCat(&'static str),
+    /// A cell in the scrolling emoji grid (grid row, cell index).
+    EmojiCell(usize, usize),
     Hide,
 }
 
@@ -80,25 +114,34 @@ impl Rect {
     pub fn contains(&self, px: f32, py: f32) -> bool {
         px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
     }
+
+    /// The rect grown by `amount` on every side.
+    pub fn grown(&self, amount: f32) -> Rect {
+        Rect { x: self.x - amount, y: self.y - amount, w: self.w + 2.0 * amount, h: self.h + 2.0 * amount }
+    }
 }
 
 pub const SUGGESTION_SLOTS: usize = 5;
-/// Space between neighbouring keys, in logical pixels.
-const KEY_GAP: f32 = 4.0;
+/// Space between neighbouring keys, in logical pixels. Visual only —
+/// `hit` claims the middle of the gap for each side.
+pub const KEY_GAP: f32 = 4.0;
 
 /// The top strip, left to right, in key units. Hide is in the top-right corner.
 fn strip() -> Vec<(Target, f32)> {
     let mut items = vec![(Target::Esc, 1.25)];
-    items.extend((0..SUGGESTION_SLOTS).map(|i| (Target::Suggestion(i), 11.25 / SUGGESTION_SLOTS as f32)));
-    items.extend([(Target::Move, 1.0), (Target::Settings, 0.75), (Target::Hide, 0.75)]);
+    items.extend((0..SUGGESTION_SLOTS).map(|i| (Target::Suggestion(i), 10.5 / SUGGESTION_SLOTS as f32)));
+    items.extend([(Target::Move, 1.0), (Target::Emoji, 0.75), (Target::Settings, 0.75), (Target::Hide, 0.75)]);
     items
 }
 
 /// Where everything is on a `width` x `height` panel, in logical pixels.
-pub fn targets(width: f32, height: f32, function_row: bool, rows: &[Vec<Key>; ROWS]) -> Vec<(Rect, Target)> {
+pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, layout: &Layout) -> Vec<(Rect, Target)> {
     let unit = (width - 2.0 * PAD) / UNITS;
-    let first_row = if function_row { 0 } else { 1 };
-    let row_unit = (height - 2.0 * PAD) / rows_weight(function_row);
+    // The emoji pane's first row is its window pad, not the function
+    // row — nothing is skipped there.
+    let first_row = if function_row || emoji_pane { 0 } else { 1 };
+    let weights: f32 = layout.weights.iter().skip(first_row).sum::<f32>() + STRIP_WEIGHT;
+    let row_unit = (height - 2.0 * PAD) / weights;
     let inset = |x: f32, y: f32, w: f32, h: f32| Rect { x: x + KEY_GAP / 2.0, y: y + KEY_GAP / 2.0, w: w - KEY_GAP, h: h - KEY_GAP };
     let mut out = Vec::new();
 
@@ -108,9 +151,23 @@ pub fn targets(width: f32, height: f32, function_row: bool, rows: &[Vec<Key>; RO
         x += unit * width;
     }
 
+    // The emoji category rail: a column of section icons at the window's
+    // right edge, each scrolling the grid to its section.
+    if emoji_pane {
+        let pad_idx = usize::from(function_row);
+        let pad_row = layout.get(pad_idx);
+        let pad_w: f32 = pad_row.map(|row| row.iter().map(|k| k.width).sum()).unwrap_or(UNITS);
+        let rail_x = PAD + unit * pad_w;
+        let rail_h = row_unit * layout.weights.get(pad_idx).copied().unwrap_or(1.0);
+        let cell = rail_h / EMOJI_NAV.len() as f32;
+        for (k, &(name, _, _)) in EMOJI_NAV.iter().enumerate() {
+            out.push((inset(rail_x, PAD + strip_h + k as f32 * cell, unit * EMOJI_RAIL_W, cell), Target::EmojiCat(name)));
+        }
+    }
+
     let mut y = PAD + strip_h;
-    for (r, row) in rows.iter().enumerate().skip(first_row) {
-        let h = row_unit * ROW_WEIGHTS[r];
+    for (r, row) in layout.iter().enumerate().skip(first_row) {
+        let h = row_unit * layout.weights.get(r).copied().unwrap_or(1.0);
         let mut x = PAD;
         for (i, key) in row.iter().enumerate() {
             match key.kind {
@@ -148,14 +205,44 @@ pub const KEY_BACKSPACE: u16 = 14;
 pub const KEY_TAB: u16 = 15;
 pub const KEY_ENTER: u16 = 28;
 pub const KEY_SPACE: u16 = 57;
+pub const KEY_SYSRQ: u16 = 99;
+pub const KEY_HOME: u16 = 102;
 pub const KEY_UP: u16 = 103;
+pub const KEY_PAGEUP: u16 = 104;
 pub const KEY_LEFT: u16 = 105;
 pub const KEY_RIGHT: u16 = 106;
+pub const KEY_END: u16 = 107;
 pub const KEY_DOWN: u16 = 108;
+pub const KEY_PAGEDOWN: u16 = 109;
+pub const KEY_INSERT: u16 = 110;
 pub const KEY_DELETE: u16 = 111;
 /// Hold-to-repeat makes sense for destructive and cursor keys only —
 /// a letter held by accident typing `kkkk` is just noise.
 pub const REPEAT_KEYS: [u16; 6] = [KEY_BACKSPACE, KEY_UP, KEY_LEFT, KEY_RIGHT, KEY_DOWN, KEY_DELETE];
+
+/// The navigation key an Alt-held arrow fires instead — left = Home,
+/// right = End, up = PgUp, down = PgDn, the ChromeOS convention.
+pub fn nav_key(code: u16) -> Option<u16> {
+    Some(match code {
+        KEY_LEFT => KEY_HOME,
+        KEY_RIGHT => KEY_END,
+        KEY_UP => KEY_PAGEUP,
+        KEY_DOWN => KEY_PAGEDOWN,
+        _ => return None,
+    })
+}
+
+/// What the arrow's nav key is called — its corner hint and the label
+/// the key shows while Alt is armed.
+pub fn nav_label(code: u16) -> &'static str {
+    match code {
+        KEY_LEFT => "Home",
+        KEY_RIGHT => "End",
+        KEY_UP => "PgUp",
+        KEY_DOWN => "PgDn",
+        _ => "",
+    }
+}
 /// The ISO key between left Shift and Z.
 pub const KEY_102ND: u16 = 86;
 
@@ -260,49 +347,6 @@ pub fn symbol_hint(base: &str) -> Option<char> {
         _ => return None,
     };
     Some(hint)
-}
-
-/// What a character key types on the symbols layer (the "?123" page),
-/// keyed by evdev code. Unmapped keys (digits, `-=`, Space, ...) keep
-/// their normal label.
-pub fn symbol_label(code: u16) -> Option<&'static str> {
-    Some(match code {
-        16 => "~",
-        17 => "`",
-        18 => "%",
-        19 => "*",
-        20 => "(",
-        21 => ")",
-        22 => "|",
-        23 => "{",
-        24 => "}",
-        25 => "[",
-        26 => "]",
-        27 => "\\",
-        43 => "_",
-        30 => "@",
-        31 => "#",
-        32 => "$",
-        33 => "&",
-        34 => "^",
-        35 => "°",
-        36 => "-",
-        37 => "+",
-        38 => "=",
-        39 => ";",
-        40 => "\"",
-        44 => "<",
-        45 => ">",
-        46 => "€",
-        47 => "£",
-        48 => "¥",
-        49 => "§",
-        50 => "¶",
-        51 => ",",
-        52 => ".",
-        53 => "…",
-        _ => return None,
-    })
 }
 
 /// Long-press alternates for a glyph: accents, variants, related symbols.
@@ -423,10 +467,10 @@ const fn md(code: u16, width: f32, label: &'static str) -> Key {
 /// Right Shift fills the space right of ↑.
 /// The resize grip takes the bottom-right corner, so the arrows sit one grip
 /// width further left.
-pub fn rows(iso: bool, altgr: bool) -> [Vec<Key>; ROWS] {
+pub fn rows(iso: bool, altgr: bool, symbols: bool) -> Layout {
     let shift_l: &[Key] = if iso { &[md(MOD_SHIFT_L, 1.25, "Shift"), ch(KEY_102ND)] } else { &[md(MOD_SHIFT_L, 2.25, "Shift")] };
-    [
-        // F1-F12 Home End Del
+    let rows = vec![
+        // F1-F12 PrtSc Ins Del — Home/End/PgUp/PgDn live on Alt-held arrows.
         vec![
             sp(59, 1.0, "F1"),
             sp(60, 1.0, "F2"),
@@ -440,26 +484,27 @@ pub fn rows(iso: bool, altgr: bool) -> [Vec<Key>; ROWS] {
             sp(68, 1.0, "F10"),
             sp(87, 1.0, "F11"),
             sp(88, 1.0, "F12"),
-            sp(102, 1.0, "Home"),
-            sp(107, 1.0, "End"),
-            sp(KEY_DELETE, 1.0, "Del"),
+            sp(KEY_SYSRQ, 1.0, "PrtSc"),
+            sp(KEY_INSERT, 1.0, "Ins"),
+            sp(KEY_DELETE, 1.0, "⌦"),
         ],
         // ` 1 2 3 4 5 6 7 8 9 0 - =  Backspace
         [41, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].into_iter().map(ch).chain([sp(KEY_BACKSPACE, 2.0, "⌫")]).collect(),
         // Tab Q W E R T Y U I O P [ ] \
-        std::iter::once(sp(KEY_TAB, 1.5, "Tab"))
+        std::iter::once(sp(KEY_TAB, 1.5, "⇥"))
             .chain([16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27].into_iter().map(ch))
             .chain([Key { code: 43, width: 1.5, kind: Kind::Char }])
             .collect(),
-        // ?123 A S D F G H J K L ; ' Enter
-        std::iter::once(Key { code: 0, width: 1.75, kind: Kind::Symbols })
+        // ?123 A S D F G H J K L ; ' Enter — no ?123 when the pane is off,
+        // and Enter takes its width.
+        symbols.then_some(Key { code: 0, width: 1.75, kind: Kind::Symbols }).into_iter()
             .chain([30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40].into_iter().map(ch))
-            .chain([sp(KEY_ENTER, 2.25, "Enter")])
+            .chain([sp(KEY_ENTER, if symbols { 2.25 } else { 4.0 }, "⏎")])
             .collect(),
         // Shift (ISO key) Z X C V B N M , . /  ↑ (above ↓)  Shift
         shift_l
             .iter()
-            .copied()
+            .cloned()
             .chain([44, 45, 46, 47, 48, 49, 50, 51, 52, 53].into_iter().map(ch))
             .chain([sp(KEY_UP, 1.0, "↑"), md(MOD_SHIFT_R, 1.75, "Shift")])
             .collect(),
@@ -473,13 +518,196 @@ pub fn rows(iso: bool, altgr: bool) -> [Vec<Key>; ROWS] {
         .chain(altgr.then(|| md(MOD_ALT_R, 1.0, "AltGr")))
         .chain([sp(KEY_LEFT, 1.0, "←"), sp(KEY_DOWN, 1.0, "↓"), sp(KEY_RIGHT, 1.0, "→"), Key { code: 0, width: 0.75, kind: Kind::Resize }])
         .collect(),
-    ]
+    ];
+    Layout { rows, weights: ROW_WEIGHTS.to_vec() }
 }
 
 /// Codes of the main-block keys every keyboard has (used to prefer them when
 /// several keys could type a character).
 pub fn common_codes() -> Vec<u16> {
-    rows(false, false).iter().skip(1).flatten().filter(|k| k.code != 0 && k.kind != Kind::Resize).map(|k| k.code).collect()
+    rows(false, false, true).iter().skip(1).flatten().filter(|k| k.code != 0 && k.kind != Kind::Resize).map(|k| k.code).collect()
+}
+
+// ------------------------------------------------------------ layout files
+
+/// Named keys in a layout file: `bksp`, `shift_r`, `abc`, `resize`, …
+/// Anything else that's a single word is literal text (`@`, `€`, `☺`);
+/// `KEY_*` names take their real evdev code.
+fn named_key(name: &str, width: f32) -> Option<Key> {
+    let (code, kind) = match name {
+        "bksp" => (KEY_BACKSPACE, Kind::Special("⌫")),
+        "enter" => (KEY_ENTER, Kind::Special("⏎")),
+        "tab" => (KEY_TAB, Kind::Special("⇥")),
+        "esc" => (KEY_ESC, Kind::Special("Esc")),
+        "del" => (KEY_DELETE, Kind::Special("⌦")),
+        "ins" => (KEY_INSERT, Kind::Special("Ins")),
+        "prtsc" | "print" => (KEY_SYSRQ, Kind::Special("PrtSc")),
+        "home" => (KEY_HOME, Kind::Special("Home")),
+        "end" => (KEY_END, Kind::Special("End")),
+        "pgup" => (KEY_PAGEUP, Kind::Special("PgUp")),
+        "pgdn" => (KEY_PAGEDOWN, Kind::Special("PgDn")),
+        "up" => (KEY_UP, Kind::Special("↑")),
+        "down" => (KEY_DOWN, Kind::Special("↓")),
+        "left" => (KEY_LEFT, Kind::Special("←")),
+        "right" => (KEY_RIGHT, Kind::Special("→")),
+        "space" => (KEY_SPACE, Kind::Space),
+        "shift" => (MOD_SHIFT_L, Kind::Modifier("Shift")),
+        "shift_r" => (MOD_SHIFT_R, Kind::Modifier("Shift")),
+        "ctrl" => (MOD_CTRL_L, Kind::Modifier("Ctrl")),
+        "alt" => (MOD_ALT_L, Kind::Modifier("Alt")),
+        "altgr" => (MOD_ALT_R, Kind::Modifier("AltGr")),
+        "super" => (MOD_SUPER_L, Kind::Modifier("Super")),
+        "abc" => (0, Kind::Symbols),
+        "symbols" | "?123" => (0, Kind::Pane("symbols".to_string())),
+        "emoji" => (0, Kind::Pane("emoji".to_string())),
+        // The emoji pages' category strip: each jumps to its category
+        // (the base name — tapping it on that category turns the page).
+        "e-recent" => (0, Kind::Pane("emoji-recent".to_string())),
+        "e-smileys" => (0, Kind::Pane("emoji-smileys".to_string())),
+        "e-people" => (0, Kind::Pane("emoji-people".to_string())),
+        "e-animals" => (0, Kind::Pane("emoji-animals".to_string())),
+        "e-food" => (0, Kind::Pane("emoji-food".to_string())),
+        "e-activities" => (0, Kind::Pane("emoji-activities".to_string())),
+        "e-travel" => (0, Kind::Pane("emoji-travel".to_string())),
+        "e-objects" => (0, Kind::Pane("emoji-objects".to_string())),
+        "e-symbols" => (0, Kind::Pane("emoji-symbols".to_string())),
+        "e-flags" => (0, Kind::Pane("emoji-flags".to_string())),
+        "resize" => (0, Kind::Resize),
+        "blank" => (0, Kind::Blank),
+        _ => return None,
+    };
+    Some(Key { code, width, kind })
+}
+
+/// The emoji categories in strip order (`emoji-<cat>.txt`), each a
+/// section of the one scrolling grid.
+pub const EMOJI_CATS: &[&str] = &["smileys", "people", "animals", "food", "activities", "travel", "objects", "symbols", "flags"];
+
+/// Cells per emoji grid row — denser than the 15-unit key grid since
+/// the emoji pane is a flat sheet, not keycaps.
+pub const EMOJI_COLS: usize = 18;
+/// The category rail's width in key units, at the window's right edge.
+pub const EMOJI_RAIL_W: f32 = 1.0;
+
+/// The emoji strip's category icons: (section name, glyph, header title)
+/// — recents first, then the categories in `EMOJI_CATS` order.
+pub const EMOJI_NAV: &[(&str, &str, &str)] = &[
+    ("emoji-recent", "🕘", "Recently used"),
+    ("emoji-smileys", "😀", "Smileys & Emotion"),
+    ("emoji-people", "👋", "People & Body"),
+    ("emoji-animals", "🐻", "Animals & Nature"),
+    ("emoji-food", "🍔", "Food & Drink"),
+    ("emoji-activities", "⚽", "Activities"),
+    ("emoji-travel", "🚗", "Travel & Places"),
+    ("emoji-objects", "💡", "Objects"),
+    ("emoji-symbols", "🔣", "Symbols"),
+    ("emoji-flags", "🏁", "Flags"),
+];
+
+/// The category strip and nav row every emoji page ends with; the recent
+/// page builds its rows around the same tail.
+/// The emoji pane's pinned bottom row — the categories live in the top
+/// strip, which scrolls the window instead of swapping pages.
+pub const EMOJI_TAIL: &str = "abc:1.25 ?123:1.25 space:6.75 bksp:2 left down right resize:0.75\n";
+
+/// A pane key's label: the emoji category icons the nav strip shows.
+/// A page suffix (`emoji-smileys-2`) labels as its category.
+pub fn pane_label(name: &str) -> &str {
+    let name = name
+        .rsplit_once('-')
+        .filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()))
+        .map_or(name, |(base, _)| base);
+    match name {
+        "emoji" => "☺",
+        "symbols" => "?123",
+        "emoji-recent" => "🕘",
+        "emoji-smileys" => "😀",
+        "emoji-people" => "👋",
+        "emoji-animals" => "🐻",
+        "emoji-food" => "🍔",
+        "emoji-activities" => "⚽",
+        "emoji-travel" => "🚗",
+        "emoji-objects" => "💡",
+        "emoji-symbols" => "🔣",
+        "emoji-flags" => "🏁",
+        other => other,
+    }
+}
+
+/// An evdev code for a `KEY_*` name (`KEY_PLAYPAUSE`, `KEY_102ND`, …).
+fn evdev_code(name: &str) -> Option<u16> {
+    (0..=767).map(evdev::KeyCode).find(|code| format!("{code:?}") == name).map(|code| code.0)
+}
+
+/// One key from a layout-file token: `name[:width]`.
+fn parse_key(token: &str) -> Option<Key> {
+    let (name, width) = match token.rsplit_once(':') {
+        Some((name, w)) if !name.is_empty() && w.parse::<f32>().is_ok() => (name, w.parse().ok()?),
+        _ => (token, 1.0),
+    };
+    if let Some(key) = named_key(name, width) {
+        return Some(key);
+    }
+    if let Some(code) = name.strip_prefix("KEY_").and_then(|_| evdev_code(name)) {
+        return Some(Key { code, width, kind: Kind::Char });
+    }
+    // Anything else types what it says: symbols, emoji, ".com".
+    Some(Key { code: 0, width, kind: Kind::Text(name.to_string()) })
+}
+
+/// A layout file: `#` comments, one row per line of `name[:width]`
+/// entries, an optional leading `weight <f>` scaling the row's height.
+/// Panes describe the main block only — the function row is prepended
+/// when it's on.
+pub fn parse(text: &str) -> Option<Layout> {
+    let mut layout = Layout { rows: Vec::new(), weights: Vec::new() };
+    for line in text.lines() {
+        // `#` only comments at a line's start — it's a symbol on panes.
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut tokens = line.split_whitespace().peekable();
+        let mut weight = 1.0;
+        if tokens.next_if_eq(&"weight").is_some() {
+            weight = tokens.next().and_then(|w| w.parse().ok())?;
+        }
+        let row: Vec<Key> = tokens.map_while(parse_key).collect();
+        if row.is_empty() {
+            return None;
+        }
+        layout.weights.push(weight);
+        layout.rows.push(row);
+    }
+    (!layout.rows.is_empty()).then_some(layout)
+}
+
+/// A layout by name: the user's `layouts/<name>.txt` wins, then the
+/// copy the installer left, then the one built into the binary.
+pub fn load(name: &str) -> Option<Layout> {
+    for dir in [crate::config::data_dir().join("layouts"), crate::config::system_data_dir().join("layouts")] {
+        if let Ok(text) = std::fs::read_to_string(dir.join(format!("{name}.txt")))
+            && let Some(layout) = parse(&text)
+        {
+            return Some(layout);
+        }
+    }
+    let text = match name {
+        "symbols" => include_str!("../layouts/symbols.txt"),
+        "symbols-programming" => include_str!("../layouts/symbols-programming.txt"),
+        "symbols-cmd" => include_str!("../layouts/symbols-cmd.txt"),
+        "emoji-smileys" => include_str!("../layouts/emoji-smileys.txt"),
+        "emoji-people" => include_str!("../layouts/emoji-people.txt"),
+        "emoji-animals" => include_str!("../layouts/emoji-animals.txt"),
+        "emoji-food" => include_str!("../layouts/emoji-food.txt"),
+        "emoji-activities" => include_str!("../layouts/emoji-activities.txt"),
+        "emoji-travel" => include_str!("../layouts/emoji-travel.txt"),
+        "emoji-objects" => include_str!("../layouts/emoji-objects.txt"),
+        "emoji-symbols" => include_str!("../layouts/emoji-symbols.txt"),
+        "emoji-flags" => include_str!("../layouts/emoji-flags.txt"),
+        _ => return None,
+    };
+    parse(text)
 }
 
 #[cfg(test)]
@@ -501,11 +729,11 @@ mod tests {
             KeyCode::KEY_F10,
             KeyCode::KEY_F11,
             KeyCode::KEY_F12,
-            KeyCode::KEY_HOME,
-            KeyCode::KEY_END,
+            KeyCode::KEY_SYSRQ,
+            KeyCode::KEY_INSERT,
             KeyCode::KEY_DELETE,
         ];
-        let codes: Vec<u16> = super::rows(false, false)[0].iter().map(|k| k.code).collect();
+        let codes: Vec<u16> = super::rows(false, false, true)[0].iter().map(|k| k.code).collect();
         assert_eq!(codes, expected.iter().map(|k| k.0).collect::<Vec<_>>());
     }
 
@@ -525,7 +753,7 @@ mod tests {
         let left_edge = |row: &[super::Key], code: u16| -> f32 { row.iter().take_while(|k| k.code != code).map(|k| k.width).sum() };
         let all = [(false, false), (false, true), (true, false), (true, true)];
         for (iso, altgr) in all {
-            let rows = super::rows(iso, altgr);
+            let rows = super::rows(iso, altgr, true);
             assert!((left_edge(&rows[4], 103) - left_edge(&rows[5], 108)).abs() < 1e-4);
         }
     }
@@ -533,7 +761,7 @@ mod tests {
     #[test]
     fn rows_are_fifteen_units() {
         let all = [(false, false), (false, true), (true, false), (true, true)];
-        for row in all.into_iter().flat_map(|(iso, altgr)| super::rows(iso, altgr)) {
+        for row in all.into_iter().flat_map(|(iso, altgr)| super::rows(iso, altgr, true).rows) {
             let total: f32 = row.iter().map(|k| k.width).sum();
             assert!((total - super::UNITS).abs() < 1e-4, "row width {total}");
         }
@@ -550,7 +778,7 @@ mod tests {
         use super::Target;
         for function_row in [false, true] {
             let (w, h) = (1000.0, super::proportional_height(1000.0, function_row));
-            let t = super::targets(w, h, function_row, &super::rows(true, true));
+            let t = super::targets(w, h, function_row, false, &super::rows(true, true, true));
             for (i, (a, _)) in t.iter().enumerate() {
                 for (b, _) in &t[i + 1..] {
                     let overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -565,6 +793,56 @@ mod tests {
             assert!((resize.x + resize.w - rightmost).abs() < 1e-2 && (resize.y + resize.h - bottom).abs() < 1e-2);
             assert!((hide.x + hide.w - rightmost).abs() < 1e-2 && t.iter().all(|(r, _)| r.y >= hide.y));
         }
+    }
+
+    #[test]
+    fn layout_files_parse() {
+        // The shipped symbols pane: five rows, literals and named keys.
+        let pane = super::parse(include_str!("../layouts/symbols.txt")).expect("symbols.txt parses");
+        assert_eq!(pane.rows.len(), 5);
+        // The other shipped panes parse and tile the grid too.
+        for (name, text) in [
+            ("symbols-programming", include_str!("../layouts/symbols-programming.txt")),
+            ("symbols-cmd", include_str!("../layouts/symbols-cmd.txt")),
+        ] {
+            let pane = super::parse(text).unwrap_or_else(|| panic!("{name} parses"));
+            for row in &pane.rows {
+                let total: f32 = row.iter().map(|k| k.width).sum();
+                assert!((total - super::UNITS).abs() < 1e-4, "{name} row width {total}");
+            }
+        }
+        // Every emoji section parses; cells sit on the scroll grid's own
+        // denser column count — the last row may be short (blank-padded
+        // at merge).
+        for cat in super::EMOJI_CATS {
+            let name = format!("emoji-{cat}");
+            let pane = super::load(&name).unwrap_or_else(|| panic!("{name} parses"));
+            assert!(pane.rows.len() > 3, "{name} has rows");
+            // Rows hold at most a screen's worth — the merge blank-pads
+            // short rows, and a user's older copy may be less dense.
+            for row in &pane.rows {
+                assert!(row.len() <= super::EMOJI_COLS, "{name} row has {} cells", row.len());
+            }
+        }
+        let tail = super::parse(super::EMOJI_TAIL).expect("the emoji tail parses");
+        for row in &tail.rows {
+            let total: f32 = row.iter().map(|k| k.width).sum();
+            assert!((total - super::UNITS).abs() < 1e-4, "emoji tail row width {total}");
+        }
+        assert!(pane.weights.iter().all(|&w| w == 1.0));
+        let at = pane.rows.iter().flatten().find(|k| matches!(&k.kind, super::Kind::Text(t) if t == "@")).expect("an @ key");
+        assert_eq!(at.code, 0);
+        assert!(pane.rows.iter().flatten().any(|k| k.kind == super::Kind::Symbols));
+        assert!(pane.rows.iter().flatten().any(|k| k.code == super::KEY_BACKSPACE));
+        // Every row is exactly 15 units wide.
+        for row in &pane.rows {
+            let total: f32 = row.iter().map(|k| k.width).sum();
+            assert!((total - super::UNITS).abs() < 1e-4, "row width {total}");
+        }
+        // A bad row fails the whole file; comments and blanks are skipped.
+        assert!(super::parse("# just a comment\n\n   ").is_none());
+        let weighted = super::parse("weight 0.7 a b").unwrap();
+        assert_eq!(weighted.weights, vec![0.7]);
     }
 
     #[test]

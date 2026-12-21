@@ -83,6 +83,16 @@ pub struct Config {
     /// (the number row's digits and symbols), leading the popup with
     /// them. Off, hints only point at what a tap can't reach.
     pub symbol_hints: bool,
+    /// The ?123 key and its symbols pane.
+    pub symbols_enabled: bool,
+    /// A bubble that shows the pressed key's glyph floating above it.
+    pub key_preview: bool,
+    /// An arrow's hold opens its nav-key popup (Home/End/PgUp/PgDn).
+    /// Off: arrows repeat instead — Alt+arrow reaches nav either way.
+    pub arrow_nav: bool,
+    /// Which symbols preset the ?123 pane shows (default/programming/cmd),
+    /// or a `layouts/<name>.txt` of the user's own.
+    pub symbols_preset: String,
     /// Shift one-shots at a field's start and after a sentence's ". ".
     pub auto_caps: bool,
     /// A second space right after a word types ". " instead.
@@ -139,6 +149,10 @@ impl Default for Config {
             modifier_tap: ModifierTap::Toggle,
             hold_alternates: false,
             symbol_hints: false,
+            symbols_enabled: true,
+            key_preview: true,
+            arrow_nav: true,
+            symbols_preset: "default".to_string(),
             auto_caps: true,
             double_space_period: true,
             punct_hold: true,
@@ -184,6 +198,11 @@ pub fn data_dir() -> PathBuf {
     xdg_data_home().join("nebulakeys")
 }
 
+/// Where a `--system` install puts shared files (words, layouts).
+pub fn system_data_dir() -> PathBuf {
+    PathBuf::from("/usr/local/share/nebulakeys")
+}
+
 /// Write via a temporary file and rename, so a crash or kill mid-write never
 /// leaves a truncated file behind.
 pub fn write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
@@ -221,6 +240,10 @@ impl Config {
                 "modifier_tap" => config.modifier_tap = ModifierTap::parse(value).unwrap_or(config.modifier_tap),
                 "hold_alternates" | "hold_for_symbols" => config.hold_alternates = value == "true",
                 "symbol_hints" => config.symbol_hints = value == "true",
+                "symbols_enabled" => config.symbols_enabled = value == "true",
+                "key_preview" => config.key_preview = value == "true",
+                "arrow_nav" => config.arrow_nav = value == "true",
+                "symbols_preset" => config.symbols_preset = value.to_string(),
                 "auto_caps" => config.auto_caps = value == "true",
                 "double_space_period" => config.double_space_period = value == "true",
                 "punct_hold" => config.punct_hold = value == "true",
@@ -247,7 +270,7 @@ impl Config {
     pub fn save(&self) {
         let _ = fs::create_dir_all(config_dir());
         let text = format!(
-            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\nauto_show_tablet_only = {}\ntheme = {}\nstart_visible = {}\nmodifier_tap = {}\nhold_alternates = {}\nsymbol_hints = {}\nauto_caps = {}\ndouble_space_period = {}\npunct_hold = {}\nspacebar_cursor = {}\nkey_repeat_delay = {}\nkey_repeat_interval = {}\nbackspace_swipe = {}\nkey_sound = {}\nkey_sound_volume = {}\nkey_vibrate = {}\nkey_vibrate_ms = {}\ntap_modifiers = {}\ncaps_double_tap_ms = {}\nswipe_deadzone = {}\nbackspace_swipe_distance = {}\nspacebar_accel = {}\nspacebar_accel_level = {}\n",
+            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\nauto_show_tablet_only = {}\ntheme = {}\nstart_visible = {}\nmodifier_tap = {}\nhold_alternates = {}\nsymbol_hints = {}\nsymbols_enabled = {}\nkey_preview = {}\narrow_nav = {}\nsymbols_preset = {}\nauto_caps = {}\ndouble_space_period = {}\npunct_hold = {}\nspacebar_cursor = {}\nkey_repeat_delay = {}\nkey_repeat_interval = {}\nbackspace_swipe = {}\nkey_sound = {}\nkey_sound_volume = {}\nkey_vibrate = {}\nkey_vibrate_ms = {}\ntap_modifiers = {}\ncaps_double_tap_ms = {}\nswipe_deadzone = {}\nbackspace_swipe_distance = {}\nspacebar_accel = {}\nspacebar_accel_level = {}\n",
             self.x,
             self.y,
             self.width,
@@ -263,6 +286,10 @@ impl Config {
             self.modifier_tap.name(),
             self.hold_alternates,
             self.symbol_hints,
+            self.symbols_enabled,
+            self.key_preview,
+            self.arrow_nav,
+            self.symbols_preset,
             self.auto_caps,
             self.double_space_period,
             self.punct_hold,

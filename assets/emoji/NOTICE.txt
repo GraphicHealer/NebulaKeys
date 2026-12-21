@@ -1,0 +1,9 @@
+The emoji artwork in this directory is Twemoji
+(https://github.com/jdecked/twemoji), licensed CC-BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). Copyright Twitter, Inc.
+and other contributors. File names are the emoji's codepoints in
+lowercase hex joined by '-', with variation selectors (U+FE00-FE0F)
+dropped — e.g. 😀 is 1f600.svg, ❤️ is 2764.svg.
+
+Add a matching <name>.svg here to give any emoji key a color icon;
+labels without an asset fall back to the monochrome emoji font.

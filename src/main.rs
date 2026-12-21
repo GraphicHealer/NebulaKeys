@@ -3,6 +3,7 @@
 mod app;
 mod config;
 mod feedback;
+mod icons;
 mod ipc;
 mod kde;
 mod keymap;

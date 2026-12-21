@@ -1,0 +1,20 @@
+# The ?123 symbols pane: one row per line, `name[:width]` entries.
+# Names: bksp enter tab esc del ins home end pgup pgdn up down left right
+# space shift shift_r ctrl alt altgr super symbols abc resize; a KEY_*
+# evdev name for any other key; anything else types the literal text.
+# `weight <f>` first on a line scales that row's height (default 1.0).
+
+# ` 1 2 3 4 5 6 7 8 9 0 - =  Backspace — the digits keep their labels.
+KEY_GRAVE KEY_1 KEY_2 KEY_3 KEY_4 KEY_5 KEY_6 KEY_7 KEY_8 KEY_9 KEY_0 KEY_MINUS KEY_EQUAL bksp:2
+
+# Tab ~ ` % * ( ) | { } [ ] \ _
+tab:1.5 ~ ` % * ( ) | { } [ ] \ _:1.5
+
+# ?123 @ # $ & ^ ° - + = ; " Enter — "abc"/"symbols" is the ABC toggle.
+abc:1.75 @ # $ & ^ ° - + = ; " enter:2.25
+
+# Shift < > € £ ¥ § ¶ , . … ↑ Shift
+shift:2.25 < > € £ ¥ § ¶ , . … up:1 shift_r:1.75
+
+# Ctrl Super Alt Space ← ↓ → grip
+ctrl:1.25 super:1.25 alt:1.25 space:7.5 left down right resize:0.75

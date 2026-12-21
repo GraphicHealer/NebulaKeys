@@ -67,9 +67,26 @@ KCMUtils.SimpleKCM {
         }
         Controls.CheckBox {
             Kirigami.FormData.label: i18n("Layout:")
-            text: i18n("Function row (F1–F12, Home, End, Del)")
+            text: i18n("Function row (F1–F12, PrtSc, Ins, Del)")
             checked: kcm.settings.function_row === true
             onToggled: kcm.set("function_row", checked)
+        }
+        Controls.CheckBox {
+            text: i18n("Symbols pane (?123)")
+            checked: kcm.settings.symbols_enabled === true
+            onToggled: kcm.set("symbols_enabled", checked)
+        }
+        Controls.CheckBox {
+            text: i18n("Show the pressed key above it (key preview)")
+            checked: kcm.settings.key_preview === true
+            onToggled: kcm.set("key_preview", checked)
+        }
+        Controls.ComboBox {
+            visible: kcm.settings.symbols_enabled === true
+            property list<string> values: ["default", "programming", "cmd"]
+            model: [i18n("Default"), i18n("Programming"), i18n("Command line")]
+            currentIndex: Math.max(0, values.indexOf(kcm.settings.symbols_preset))
+            onActivated: kcm.set("symbols_preset", values[currentIndex])
         }
         RowLayout {
             Kirigami.FormData.label: i18n("Opacity:")
@@ -143,6 +160,11 @@ KCMUtils.SimpleKCM {
             text: i18n("Hint at touch-&&-hold alternates")
             checked: kcm.settings.hold_alternates === true
             onToggled: kcm.set("hold_alternates", checked)
+        }
+        Controls.CheckBox {
+            text: i18n("Hold an arrow for Home/End/PgUp/PgDn")
+            checked: kcm.settings.arrow_nav === true
+            onToggled: kcm.set("arrow_nav", checked)
         }
         Controls.CheckBox {
             text: i18n("Hint at symbols already on the board")

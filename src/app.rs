@@ -59,6 +59,7 @@ use wayland_protocols::xdg::activation::v1::client::{
 
 use crate::config::{Config, ModifierTap, ThemeChoice, data_dir};
 use crate::feedback::Feedback;
+use crate::icons::Icons;
 use crate::keymap::SystemKeymap;
 use crate::keys::Keys;
 use crate::layout::{self, Key, Kind, Rect, SUGGESTION_SLOTS, Target};
@@ -95,6 +96,21 @@ const MIN_W: u32 = 420;
 const MIN_H: u32 = 170;
 /// Upper bound for a saved size, before any output is known to fit it to.
 const MAX_SIDE: u32 = 8192;
+/// Recents on the 🕘 page: it fills at most a section of the emoji grid.
+const EMOJI_RECENT_MAX: usize = 90;
+/// The emoji window's height in row units — plus the pinned nav row it
+/// takes the space the letters pane's five rows use, so the cells sit
+/// slightly tighter than keys.
+/// The window pad's layout weight: the letters pane leaves 4.0 units of
+/// rows height once the strip and nav row are spoken for, so the emoji
+/// window takes exactly that — the keys around it stay keyboard-sized.
+const EMOJI_PAD: f32 = 4.0;
+/// Emoji rows visible in the window at once — cells are 4/5 of a key
+/// unit tall, a little denser than the key grid.
+const EMOJI_VIS: f32 = 5.0;
+/// Emoji grid row heights in units — headers are slimmer than cell rows.
+const EMOJI_ROW_H: f32 = 0.85;
+const EMOJI_HDR_H: f32 = 0.5;
 
 /// Tracing for the press/popup/sink path: on while `data_dir()/debug`
 /// exists, appending to `debug.log` next to it. A file, so it needs no
@@ -120,6 +136,9 @@ enum Drag {
     /// stays put, so surface-local positions stay valid. Keeps square keys
     /// unless `free`.
     Resize { start_local: (f64, f64), start_size: (u32, u32), free: bool },
+    /// Scrolls the emoji pane's grid; `last_y` is the pointer's previous
+    /// position, deltas moving the window's offset row by row.
+    Emoji { last_y: f64 },
 }
 
 /// A held key: a long press if it stays down, a tap if released first.
@@ -138,6 +157,10 @@ enum HoldKind {
     /// replace in `word` only — the field never saw it, so nothing is
     /// ever taken back.
     Popup(PendingPress),
+    /// An emoji cell: a long press has no alternates — it never fires.
+    /// The release commits the emoji where the finger ended; a drag
+    /// turned into a scroll instead.
+    Emoji(PendingPress),
     /// The spacebar: firing starts the cursor slide; released first it's
     /// a tap, so the key types on release like a modifier's.
     Cursor,
@@ -170,6 +193,14 @@ struct CursorSlide {
     accel: f64,
 }
 
+/// A popup item: what it shows, and what picking it emits — text for
+/// alternates, a raw key code for nav picks (Home on ←'s hold).
+#[derive(Clone)]
+struct AltItem {
+    label: String,
+    code: Option<u16>,
+}
+
 /// The alternates strip a character's long press opened: sliding picks a
 /// cell, and on release the pick goes out instead of the held-back press.
 struct Popup {
@@ -178,7 +209,7 @@ struct Popup {
     /// The press's held-back output: a pick replaces it in `word`, and a
     /// popup lost to a second finger commits it as a tap.
     pending: PendingPress,
-    items: Vec<String>,
+    items: Vec<AltItem>,
     /// The cell under the pointer. `Some` right away under
     /// `hold_alternates`: a hold-and-release types the hinted item.
     selected: Option<usize>,
@@ -327,7 +358,35 @@ pub struct App {
     group: u32,
     sink: Sink,
 
-    rows: [Vec<Key>; layout::ROWS],
+    /// What the board shows: `alpha`, or the symbols pane while it's up.
+    rows: layout::Layout,
+    /// The main layout, rebuilt when the keymap's shape changes.
+    alpha: layout::Layout,
+    /// Loaded panes by name (symbols presets, emoji pages).
+    panes: std::collections::HashMap<String, layout::Layout>,
+    /// The pane `rows` currently shows — `None` on the alpha layout.
+    pane_active: Option<String>,
+    /// Which symbols preset `?123` opens (or an emoji page after a jump).
+    pane_name: String,
+    /// The 🕘 page's emoji, newest first.
+    emoji_recent: Vec<String>,
+    /// The emoji pane's full scrollable grid: recents, then each
+    /// category's rows in `EMOJI_CATS` order — header rows between.
+    emoji_grid: Vec<Vec<Key>>,
+    /// Each grid row's top edge, in units — cell rows are `EMOJI_ROW_H`,
+    /// headers `EMOJI_HDR_H`.
+    emoji_offsets: Vec<f32>,
+    /// The grid's full height in units.
+    emoji_total: f32,
+    /// `(pane name, top edge)` per emoji grid section, recents first.
+    emoji_cats: Vec<(String, f32)>,
+    /// The grid offset at the window's top edge, in units — fractional
+    /// for smooth scrolling.
+    emoji_scroll: f64,
+    /// Where the press landed — a drag's deadzone measures from here.
+    press_at: (f64, f64),
+    /// Session icon-theme lookups for logo labels (Super's logo).
+    icons: Icons,
     /// Modifiers, Caps, the word being typed: what a click types.
     typing: Typing,
 
@@ -738,7 +797,34 @@ pub fn run(mode: Mode) -> bool {
         keymap: None,
         group: 0,
         sink: Sink::new(if keyboard { Keys::new(fake_input) } else { Keys::disabled() }),
-        rows: layout::rows(false, false),
+        rows: layout::rows(false, false, config.symbols_enabled),
+        alpha: layout::rows(false, false, config.symbols_enabled),
+        panes: std::collections::HashMap::new(),
+        pane_active: None,
+        pane_name: "symbols".to_string(),
+        emoji_recent: {
+            let mut recents: Vec<String> = std::fs::read_to_string(crate::config::data_dir().join("emoji-recent.txt"))
+                .map(|text| text.split_whitespace().map(String::from).take(EMOJI_RECENT_MAX).collect())
+                .unwrap_or_default();
+            // The 🕘 section starts with the usual suspects filling it
+            // out; your own picks top the list and push them out.
+            for seed in "😂 ❤️ 🤣 😊 😍 🙏 💕 😭 😘 👍 😅 👏 🔥 ✨ 🎉 💯 🤔 😎 🥺 🙌 💀 🤷 👀 🥹 ✅ ⭐ 🎶 🌹 ☀️ 🍀 🌍".split_whitespace() {
+                if recents.len() >= 30 {
+                    break;
+                }
+                if !recents.iter().any(|e| e == seed) {
+                    recents.push(seed.to_string());
+                }
+            }
+            recents
+        },
+        emoji_grid: Vec::new(),
+        emoji_offsets: Vec::new(),
+        emoji_total: 0.0,
+        emoji_cats: Vec::new(),
+        emoji_scroll: 0.0,
+        press_at: (0.0, 0.0),
+        icons: Icons::new(),
         typing: {
             let mut typing = Typing::new();
             typing.set_tap_mode(config.modifier_tap == ModifierTap::Toggle);
@@ -971,6 +1057,11 @@ impl App {
                 self.config.opacity = saved.opacity;
                 self.config.modifier_tap = saved.modifier_tap;
                 self.config.hold_alternates = saved.hold_alternates;
+                self.config.symbol_hints = saved.symbol_hints;
+                self.config.symbols_enabled = saved.symbols_enabled;
+                self.config.symbols_preset = saved.symbols_preset;
+                self.config.arrow_nav = saved.arrow_nav;
+                self.config.key_preview = saved.key_preview;
                 self.config.auto_caps = saved.auto_caps;
                 self.config.double_space_period = saved.double_space_period;
                 self.config.punct_hold = saved.punct_hold;
@@ -1005,6 +1096,15 @@ impl App {
                     self.cancel_auto_hide();
                     self.cancel_auto_show();
                 }
+                // A disabled pane drops even while it's up; a preset switch
+                // re-reads the file so user edits land too.
+                if !self.config.symbols_enabled {
+                    self.typing.set_symbols(false);
+                }
+                self.panes.clear();
+                self.pane_name = self.preset_pane();
+                self.refresh_rows();
+                self.sync_layout();
                 self.update_suggestions();
                 self.dirty = true;
                 self.update_tray();
@@ -1049,11 +1149,14 @@ impl App {
     fn refresh_rows(&mut self) {
         let iso = self.keymap.as_mut().is_some_and(|km| km.needs_iso_key());
         let altgr = self.keymap.as_ref().is_some_and(|km| km.level3_code() == Some(layout::MOD_ALT_R));
-        let rows = layout::rows(iso, altgr);
-        if rows.iter().zip(&self.rows).any(|(a, b)| a.len() != b.len()) {
+        let rows = layout::rows(iso, altgr, self.config.symbols_enabled);
+        if rows.iter().zip(self.alpha.iter()).any(|(a, b)| a.len() != b.len()) {
             // Cancel before dropping modifiers that the new layout lacks.
             self.touch_cancel();
-            self.rows = rows;
+            self.alpha = rows;
+            if self.pane_active.is_none() {
+                self.rows = self.alpha.clone();
+            }
             self.hover = None;
             self.pressed = None;
             self.stop_repeat();
@@ -1449,6 +1552,14 @@ impl App {
         if tick && outputs.iter().any(|o| matches!(o, Output::Text(_) | Output::Key { .. } | Output::Replace { .. })) {
             self.feedback.tick();
         }
+        // An emoji typed on the emoji pane tops the 🕘 recents.
+        if self.pane_active.as_deref() == Some("emoji") {
+            for output in &outputs {
+                if let Output::Text(text) = output {
+                    self.record_emoji(text);
+                }
+            }
+        }
         for output in outputs {
             match output {
                 Output::Learn(_) | Output::LearnPair(..) => {
@@ -1550,12 +1661,14 @@ impl App {
     /// an alternates popup to hold back. The undo-slot bookkeeping runs
     /// here, with the compute.
     fn compute_key(&mut self, row: usize, index: usize, right_click: bool) -> (Vec<Output>, Option<String>) {
-        let key = self.rows[row][index];
+        let key = &self.rows[row][index];
         let shown = self.suggestions.clone();
         // The field's text where it can be read, for double-space and
         // sentence checks that outlast our own bookkeeping.
         self.typing.set_field_before(self.sink.before_cursor());
         let out = self.typing.key(key, right_click, self.keymap.as_mut());
+        // A Symbols press or a Space/Enter off the pane flips the layer.
+        self.sync_layout();
         let typed = out.iter().find_map(|o| match o {
             Output::Text(text) => Some(text.clone()),
             _ => None,
@@ -1578,23 +1691,219 @@ impl App {
         typed
     }
 
+    /// The literal text a `Text` key types, so callers can hand it to
+    /// `alternates` without holding a borrow on the rows.
+    fn text_of(key: &Key) -> Option<String> {
+        if let Kind::Text(text) = &key.kind { Some(text.clone()) } else { None }
+    }
+
+    /// The symbols preset's pane name: `default` ships as `symbols.txt`.
+    fn preset_pane(&self) -> String {
+        match self.config.symbols_preset.as_str() {
+            "default" => "symbols".to_string(),
+            preset => format!("symbols-{preset}"),
+        }
+    }
+
+    /// The emoji pane's scrollable grid: recents newest-first, then each
+    /// category's file rows — a header row divides each section, and the
+    /// last cell row is blank-padded so sections start on a boundary.
+    /// Rebuilt on each visit so the latest recents show at the top.
+    fn build_emoji_grid(&mut self) {
+        let blank = || Key { code: 0, width: 1.0, kind: Kind::Blank };
+        let mut grid = Vec::new();
+        let mut cats = Vec::new();
+        let mut offsets = Vec::new();
+        let mut top = 0.0f32;
+        let push = |grid: &mut Vec<Vec<Key>>, offsets: &mut Vec<f32>, top: &mut f32, row: Vec<Key>| {
+            offsets.push(*top);
+            *top += if matches!(row.first().map(|k| &k.kind), Some(Kind::Header(_))) { EMOJI_HDR_H } else { EMOJI_ROW_H };
+            grid.push(row);
+        };
+        let header = |title: &str| vec![Key { code: 0, width: layout::UNITS, kind: Kind::Header(title.to_string()) }];
+        if !self.emoji_recent.is_empty() {
+            cats.push(("emoji-recent".to_string(), 0.0));
+            push(&mut grid, &mut offsets, &mut top, header("Recently used"));
+            for chunk in self.emoji_recent.chunks(layout::EMOJI_COLS) {
+                let mut row: Vec<Key> = chunk.iter().map(|e| Key { code: 0, width: 1.0, kind: Kind::Text(e.clone()) }).collect();
+                row.resize_with(layout::EMOJI_COLS, blank);
+                push(&mut grid, &mut offsets, &mut top, row);
+            }
+        }
+        for &cat in layout::EMOJI_CATS {
+            let name = format!("emoji-{cat}");
+            let title = layout::EMOJI_NAV.iter().find(|(n, _, _)| *n == name).map(|(_, _, t)| *t).unwrap_or(cat);
+            // The section's divider sits at its start row — a category
+            // tap anchors its header at the window's top.
+            cats.push((name.clone(), top));
+            push(&mut grid, &mut offsets, &mut top, header(title));
+            if let Some(pane) = layout::load(&name) {
+                for mut row in pane.rows {
+                    row.resize_with(layout::EMOJI_COLS, blank);
+                    push(&mut grid, &mut offsets, &mut top, row);
+                }
+            }
+        }
+        self.emoji_grid = grid;
+        self.emoji_offsets = offsets;
+        self.emoji_total = top;
+        self.emoji_cats = cats;
+    }
+
+    /// The grid offset a category section starts at (`0` if it isn't one).
+    fn cat_start(&self, name: &str) -> f64 {
+        self.emoji_cats.iter().find(|(n, _)| n == name).map(|(_, r)| *r as f64).unwrap_or(0.0)
+    }
+
+    /// The section the scrolled-to offset belongs to — the lit nav
+    /// icon's name.
+    fn emoji_cat_at(&self, offset: f64) -> &str {
+        self.emoji_cats
+            .iter()
+            .rev()
+            .find(|(_, start)| offset + 1e-3 >= *start as f64)
+            .map(|(n, _)| n.as_str())
+            .unwrap_or("emoji-recent")
+    }
+
+    /// The window's rect — the pad row `rows` mounts for it.
+    fn emoji_window(&self) -> Option<Rect> {
+        self.hits.iter().find(|h| h.1 == Target::Key(usize::from(self.config.function_row), 0)).map(|h| h.0)
+    }
+
+    /// Pixels per grid unit at the window's current height.
+    fn emoji_unit_h(&self) -> f64 {
+        self.emoji_window().map(|r| r.h as f64 / EMOJI_VIS as f64).unwrap_or(40.0)
+    }
+
+    /// The furthest the window can scroll — its last edge on the grid's.
+    fn emoji_max_scroll(&self) -> f64 {
+        (self.emoji_total as f64 - EMOJI_VIS as f64).max(0.0)
+    }
+
+    /// The emoji pane's mounted rows: a pad row claiming the window
+    /// region (hit-tested against the grid by position) minus the
+    /// category rail at its right edge, then the pinned nav row.
+    fn apply_emoji_window(&mut self) {
+        let pad = vec![Key { code: 0, width: layout::UNITS - layout::EMOJI_RAIL_W, kind: Kind::Blank }];
+        let tail = layout::parse(layout::EMOJI_TAIL).expect("the emoji tail parses");
+        let mut rows = vec![pad];
+        rows.extend(tail.rows);
+        let mut weights = vec![EMOJI_PAD, 1.0];
+        if self.config.function_row {
+            rows.insert(0, self.alpha.rows[0].clone());
+            weights.insert(0, layout::ROW_WEIGHTS[0]);
+        }
+        self.rows = layout::Layout { rows, weights };
+    }
+
+    /// The emoji grid as a flat sheet: painted into a sub-pixmap so the
+    /// scrolling content clips at the window's edges, then composited at
+    /// its position — headers draw as dim labels, cells as bare glyphs.
+    fn paint_emoji(&mut self, pixmap: &mut PixmapMut, win: Rect, f: f32, p: &Palette) {
+        let (pw, ph) = ((win.w * f).round().max(1.0) as u32, (win.h * f).round().max(1.0) as u32);
+        let Some(mut sub) = Pixmap::new(pw, ph) else { return };
+        let mut sub = sub.as_mut();
+        let unit_h = win.h * f / EMOJI_VIS;
+        let cell_w = win.w * f / layout::EMOJI_COLS as f32;
+        let scroll = self.emoji_scroll as f32;
+        // The first grid row reaching below the scroll line.
+        let mut gr = self.emoji_offsets.partition_point(|&o| o <= scroll).saturating_sub(1);
+        let mut y = (self.emoji_offsets[gr] - scroll) * unit_h;
+        while gr < self.emoji_grid.len() && y < ph as f32 {
+            let row = &self.emoji_grid[gr];
+            let header = matches!(row.first().map(|k| &k.kind), Some(Kind::Header(_)));
+            let rh = if header { EMOJI_HDR_H } else { EMOJI_ROW_H } * unit_h;
+            match row.first().map(|k| &k.kind) {
+                Some(Kind::Header(title)) => {
+                    let px = (rh * 0.55).max(8.0);
+                    let tw = self.renderer.text_width(title, px);
+                    self.renderer.text_centered(&mut sub, title, 8.0 * f + tw / 2.0, y + rh / 2.0, pw as f32, px, p.text_dim);
+                }
+                _ => {
+                    for (i, key) in row.iter().enumerate() {
+                        let x = i as f32 * cell_w;
+                        let cell = Target::EmojiCell(gr, i);
+                        if matches!(key.kind, Kind::Text(_)) && (self.pressed == Some(cell) || self.hover == Some(cell)) {
+                            self.renderer.fill_round_rect(&mut sub, x + f, y + f, cell_w - 2.0 * f, rh - 2.0 * f, rh / 2.0, p.key_special);
+                        }
+                        if let Kind::Text(t) = &key.kind {
+                            let ep = (cell_w.min(rh) * 0.78).max(1.0) as u32;
+                            if let Some(img) = self.icons.emoji(t, ep) {
+                                let (iw, ih) = (img.width() as f32, img.height() as f32);
+                                self.renderer.blit(&mut sub, img, x + (cell_w - iw) / 2.0, y + (rh - ih) / 2.0);
+                            }
+                        }
+                    }
+                }
+            }
+            y += rh;
+            gr += 1;
+        }
+        pixmap.draw_pixmap((win.x * f).round() as i32, (win.y * f).round() as i32, sub.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+    }
+
+    /// An emoji typed on an emoji page tops the recents the 🕘 section
+    /// shows, deduped and capped.
+    fn record_emoji(&mut self, emoji: &str) {
+        self.emoji_recent.retain(|e| e != emoji);
+        self.emoji_recent.insert(0, emoji.to_string());
+        self.emoji_recent.truncate(EMOJI_RECENT_MAX);
+        let _ = crate::config::write_atomic(&crate::config::data_dir().join("emoji-recent.txt"), &self.emoji_recent.join(" "));
+    }
+
+    /// The symbols pane while the ?123 layer is up: its rows plus the
+    /// function row when that's on. The alpha layout returns otherwise.
+    fn sync_layout(&mut self) {
+        let want = if self.typing.symbols() { Some(self.pane_name.clone()) } else { None };
+        if want == self.pane_active {
+            return;
+        }
+        self.pane_active = want;
+        if self.pane_active.as_deref() == Some("emoji") {
+            // The scrollable pane: recents + categories into one grid —
+            // rebuilt each visit, the window mounted over the tail.
+            self.build_emoji_grid();
+            self.apply_emoji_window();
+        } else {
+            self.rows = match &self.pane_active {
+                Some(name) => {
+                    let mut rows = self
+                        .panes
+                        .entry(name.clone())
+                        .or_insert_with(|| layout::load(name).unwrap_or_else(|| layout::load("symbols").expect("embedded symbols pane")))
+                        .clone();
+                    if self.config.function_row {
+                        rows.rows.insert(0, self.alpha.rows[0].clone());
+                        rows.weights.insert(0, layout::ROW_WEIGHTS[0]);
+                    }
+                    rows
+                }
+                None => self.alpha.clone(),
+            };
+        }
+        self.hover = None;
+        self.pressed = None;
+        self.layout_hits();
+        self.dirty = true;
+    }
+
     /// A character key's long-press alternates: its shifted glyph unless
     /// it's just a case change, then each glyph's accent variants. Every
     /// symbol is already a tap or Shift-tap on the board, so the popup has
     /// none. Returns the items and which one the corner hints at — the
-    /// first not already a visible key label.
-    fn alternates(&mut self, code: u16) -> (Vec<String>, Option<usize>) {
+    /// first not already a visible key label. `text` is a `Text` key's
+    /// literal glyph — its base, and it has no shifted form.
+    fn alternates(&mut self, code: u16, text: Option<String>) -> (Vec<AltItem>, Option<usize>) {
+        // An arrow's hold alternate is its nav key: a pick emits the code.
+        if self.config.arrow_nav && let Some(nav) = layout::nav_key(code) {
+            return (vec![AltItem { label: layout::nav_label(code).to_string(), code: Some(nav) }], Some(0));
+        }
         let Some(km) = self.keymap.as_mut() else { return (Vec::new(), None) };
-        // On the symbols layer the key's glyph is the symbol, not the
-        // keymap's letter.
-        let Some(base) = (if self.typing.symbols() {
-            layout::symbol_label(code).map(|s| s.to_string()).or_else(|| km.label(code, false, false))
-        } else {
-            km.label(code, false, false)
-        }) else {
+        let Some(base) = text.or_else(|| km.label(code, false, false)) else {
             return (Vec::new(), None);
         };
-        let shifted = if self.typing.symbols() { None } else { km.label(code, true, false) };
+        let shifted = km.label(code, true, false);
         let mut items: Vec<String> = Vec::new();
         // `symbol_hints` opts back into leading with a glyph already on
         // the board (GBoard's touch-&-hold-for-symbols map).
@@ -1628,6 +1937,7 @@ impl App {
             let visible = self.visible_glyphs();
             items.iter().position(|item| !visible.contains(item))
         };
+        let items = items.into_iter().map(|label| AltItem { label, code: None }).collect();
         (items, hint_at)
     }
 
@@ -1636,11 +1946,19 @@ impl App {
     fn visible_glyphs(&mut self) -> std::collections::HashSet<String> {
         let mut glyphs = std::collections::HashSet::new();
         let Some(km) = self.keymap.as_mut() else { return glyphs };
-        for key in self.rows.iter().flatten().filter(|k| matches!(k.kind, Kind::Char)) {
-            for shift in [false, true] {
-                if let Some(label) = km.label(key.code, shift, false) {
-                    glyphs.insert(label);
+        for key in self.rows.iter().flatten() {
+            match &key.kind {
+                Kind::Char => {
+                    for shift in [false, true] {
+                        if let Some(label) = km.label(key.code, shift, false) {
+                            glyphs.insert(label);
+                        }
+                    }
                 }
+                Kind::Text(text) => {
+                    glyphs.insert(text.clone());
+                }
+                _ => {}
             }
         }
         glyphs
@@ -1649,17 +1967,21 @@ impl App {
     /// A character's long press fired: open the alternates strip above it,
     /// holding the press's output back for a pick or a late tap.
     fn open_alternates(&mut self, row: usize, index: usize, pending: PendingPress) {
-        let code = self.rows[row][index].code;
-        let (mut items, _) = self.alternates(code);
+        let key = &self.rows[row][index];
+        let (code, text) = (key.code, Self::text_of(key));
+        let (mut items, _) = self.alternates(code, text);
         if items.is_empty() {
             dlog(format!("popup skipped for {code}: no alternates"));
             self.send_quiet(pending.outputs);
             return;
         }
         // Match the case the press typed: caps, or a one-shot Shift.
+        // Code items (nav picks) keep their name — HOME reads wrong.
         if self.typing.caps() || (pending.typed.chars().all(|c| c.is_alphabetic()) && pending.typed == pending.typed.to_uppercase()) {
             for item in &mut items {
-                *item = item.to_uppercase();
+                if item.code.is_none() {
+                    item.label = item.label.to_uppercase();
+                }
             }
         }
         // Nothing is pre-selected: releasing where the hold started
@@ -1689,7 +2011,10 @@ impl App {
     /// The pointer is over the key a hold started on — where releasing
     /// commits the press, not an escape.
     fn on_held_key(&self, row: usize, index: usize) -> bool {
-        matches!(self.hit(self.pointer_pos), Some(Target::Key(r, i)) if r == row && i == index)
+        match self.hit(self.pointer_pos) {
+            Some(Target::Key(r, i)) | Some(Target::EmojiCell(r, i)) => r == row && i == index,
+            _ => false,
+        }
     }
 
     fn popup_cell(&self, pos: (f64, f64)) -> Option<usize> {
@@ -1718,6 +2043,11 @@ impl App {
         }
         let timer = Timer::from_duration(LONG_PRESS);
         let token = self.loop_handle.insert_source(timer, move |_, _, app: &mut App| {
+            // An emoji cell's hold never fires — and its row isn't in
+            // `rows` for the lookups below.
+            if matches!(app.hold.as_ref().map(|h| &h.kind), Some(HoldKind::Emoji(_))) {
+                return TimeoutAction::Drop;
+            }
             let code = app.rows[row][index].code;
             // A tap-cycling modifier's hold is for two-thumb chords — no
             // long-press action (double-tap is caps now); the release still
@@ -1727,7 +2057,9 @@ impl App {
             }
             // A deferred tap with no alternates opens no popup — the hold
             // stays so the release still decides where the finger ended.
-            if matches!(app.hold.as_ref().map(|hold| &hold.kind), Some(HoldKind::Popup(_))) && app.alternates(code).0.is_empty() {
+            if matches!(app.hold.as_ref().map(|hold| &hold.kind), Some(HoldKind::Popup(_)))
+                && app.alternates(code, Self::text_of(&app.rows[row][index])).0.is_empty()
+            {
                 return TimeoutAction::Drop;
             }
             let hold = app.hold.take();
@@ -1758,6 +2090,23 @@ impl App {
         if let Ok(token) = token {
             self.hold = Some(Hold { token, row, index, kind });
         }
+    }
+
+    /// Repeats a raw key code — the nav key an Alt-held arrow became —
+    /// rather than re-pressing the key under the finger.
+    fn start_repeat_code(&mut self, code: u16) {
+        self.stop_repeat();
+        let delay = Duration::from_millis(self.config.key_repeat_delay.max(50));
+        let interval = Duration::from_millis(self.config.key_repeat_interval.max(10));
+        let timer = Timer::from_duration(delay);
+        self.repeat = self
+            .loop_handle
+            .insert_source(timer, move |_, _, app: &mut App| {
+                app.send(vec![Output::Key { code, held: vec![] }]);
+                TimeoutAction::ToDuration(interval)
+            })
+            .ok()
+            .map(|token| (token, code));
     }
 
     fn start_repeat(&mut self, row: usize, index: usize) {
@@ -1808,7 +2157,7 @@ impl App {
     fn layout_hits(&mut self) {
         let (w, h) = self.size();
         let (w, h) = (w as f32, h as f32);
-        self.hits = layout::targets(w, h, self.config.function_row, &self.rows);
+        self.hits = layout::targets(w, h, self.config.function_row, self.pane_active.as_deref() == Some("emoji"), &self.rows);
         // On the lock screen KWin places the keyboard and shows or hides it,
         // so the grip, × and the resize corner aren't drawn.
         if self.locked() {
@@ -1816,8 +2165,33 @@ impl App {
         }
     }
 
+    /// What a point presses. Keys keep their gap only visually: each side
+    /// claims half of it, so neighbouring hit areas meet in the middle.
     fn hit(&self, (px, py): (f64, f64)) -> Option<Target> {
-        self.hits.iter().find(|(r, _)| r.contains(px as f32, py as f32)).map(|hit| hit.1)
+        let target = self.hits.iter().find(|(r, _)| r.grown(layout::KEY_GAP / 2.0).contains(px as f32, py as f32)).map(|hit| hit.1)?;
+        // The emoji pane's window pad isn't a key — the point maps into
+        // the scrolling grid at its own coordinates.
+        if self.pane_active.as_deref() == Some("emoji")
+            && let Target::Key(r, _) = target
+            && r == usize::from(self.config.function_row)
+        {
+            return self.emoji_cell_at(px as f32, py as f32);
+        }
+        Some(target)
+    }
+
+    /// The grid cell under a window position: `emoji_scroll` rows up the
+    /// grid plus however deep into the window the point falls.
+    fn emoji_cell_at(&self, px: f32, py: f32) -> Option<Target> {
+        let win = self.emoji_window()?;
+        let y = self.emoji_scroll as f32 + (py - win.y) / (win.h / EMOJI_VIS);
+        if y < 0.0 {
+            return None;
+        }
+        let gr = self.emoji_offsets.partition_point(|&o| o <= y).saturating_sub(1);
+        let row = self.emoji_grid.get(gr)?;
+        let gc = ((px - win.x) / (win.w / layout::EMOJI_COLS as f32)) as usize;
+        Some(Target::EmojiCell(gr, gc.min(row.len() - 1)))
     }
 
     fn set_cursor(&self, target: Option<Target>) {
@@ -2023,7 +2397,7 @@ impl App {
         // Qt key (uppercase ASCII), and the special keys' own Qt codes.
         let mut keys = Vec::new();
         if let Some(km) = self.keymap.as_mut() {
-            for row in &self.rows {
+            for row in self.rows.iter() {
                 for key in row {
                     match key.kind {
                         Kind::Char => {
@@ -2064,10 +2438,16 @@ impl App {
         let alpha = (self.config.opacity * 255.0) as u8;
         let bg = Rgba(p.bg.0, p.bg.1, p.bg.2, alpha);
         self.renderer.fill_round_rect(pixmap, 0.0, 0.0, pw as f32, ph as f32, 12.0 * f, bg);
+        // key_preview: the pressed key's glyph floats above it, captured in
+        // the loop and drawn after it so no other key covers the bubble.
+        let mut preview: Option<(Rect, String)> = None;
 
         // Size text from a main-row key, not the shorter function row.
         let unit_h = self.hits.iter().find(|h| h.1 == Target::Key(1, 0)).map_or(40.0, |h| h.0.h);
         let font_px = (unit_h * 0.42).clamp(9.0, 30.0) * f;
+        // The session's launcher logo for the Super key, when the icon
+        // theme has one — "Super" text is the fallback.
+        let super_icon = self.icons.super_logo((unit_h * 0.62 * f).max(8.0) as u32);
         let shift = self.typing.shift_held();
         let caps = self.typing.caps();
         let layout_name = self.keymap.as_ref().map(|km| km.layout_name()).unwrap_or_default();
@@ -2087,21 +2467,20 @@ impl App {
             let mut keep_fill = false;
             let (mut fill, label): (Rgba, String) = match target {
                 Target::Key(r, i) => {
-                    let key = self.rows[r][i];
-                    match key.kind {
-                        Kind::Resize => continue,
+                    let key = self.rows[r][i].clone();
+                    match &key.kind {
+                        Kind::Resize | Kind::Blank | Kind::Header(_) => continue,
+                        // A pane key types its own label — it is the glyph.
+                        Kind::Text(text) => {
+                            small = text.chars().count() > 1;
+                            (p.key, text.clone())
+                        }
                         Kind::Char => {
                             // The label is the shifted glyph when Shift or
                             // caps is on; the only corner hint is the
                             // long-press alternate (`hold_alternates`), which
                             // press-and-hold types even while shifted.
-                            let label = if self.typing.symbols() {
-                                layout::symbol_label(key.code).map(|s| s.to_string()).unwrap_or_else(|| {
-                                    self.keymap.as_mut().and_then(|km| km.label(key.code, shift, caps)).unwrap_or_default()
-                                })
-                            } else {
-                                self.keymap.as_mut().and_then(|km| km.label(key.code, shift, caps)).unwrap_or_default()
-                            };
+                            let label = self.keymap.as_mut().and_then(|km| km.label(key.code, shift, caps)).unwrap_or_default();
                             if !self.typing.symbols()
                                 && let Some(cmd) = self.typing.command_modifier()
                             {
@@ -2124,8 +2503,8 @@ impl App {
                             } else if self.config.hold_alternates {
                                 // The corner names the item a hold types —
                                 // the first one not already a tap away.
-                                let (items, hint_at) = self.alternates(key.code);
-                                if let Some(hint) = hint_at.and_then(|at| items.get(at)) {
+                                let (items, hint_at) = self.alternates(key.code, Self::text_of(&key));
+                                if let Some(hint) = hint_at.and_then(|at| items.get(at).map(|item| item.label.clone())) {
                                     corner = Some((hint.clone(), p.text_dim));
                                 }
                             }
@@ -2138,10 +2517,29 @@ impl App {
                             (p.key, layout_name.clone())
                         }
                         Kind::Special(label) => {
-                            let label = if label == "⌫" && !self.renderer.has_glyph('⌫') { "Bksp" } else { label };
-                            small = label.chars().count() > 1;
-                            corner = self.shortcut_corner(key.code);
-                            (p.key_special, label.to_string())
+                            // An arrow's nav key is a hold away — the hint
+                            // is always on, and uncoloured: it isn't a
+                            // modifier pairing. While Alt is armed the key
+                            // wears the nav name itself.
+                            let alt = self.typing.mods().is_active(layout::MOD_ALT_L) || self.typing.mods().is_active(layout::MOD_ALT_R);
+                            let nav = layout::nav_key(key.code);
+                            if nav.is_some() {
+                                if alt {
+                                    // Alt+arrow fires nav whether or not
+                                    // arrow_nav holds it: the label tells.
+                                    small = true;
+                                    (p.key_special, layout::nav_label(key.code).to_string())
+                                } else if self.config.arrow_nav {
+                                    corner = Some((layout::nav_label(key.code).to_string(), p.text_dim));
+                                    (p.key_special, label.to_string())
+                                } else {
+                                    (p.key_special, label.to_string())
+                                }
+                            } else {
+                                small = label.chars().count() > 1;
+                                corner = self.shortcut_corner(key.code);
+                                (p.key_special, label.to_string())
+                            }
                         }
                         Kind::Modifier(label) => {
                             // The ring promises the key stays on after release.
@@ -2152,12 +2550,18 @@ impl App {
                             if active {
                                 text_color = p.on_accent;
                             }
+                            // Each modifier wears its own colour so the
+                            // armed group reads at a glance.
                             let fill = if !active {
                                 p.key_special
                             } else if layout::is_shift(key.code) {
                                 p.accent
-                            } else {
+                            } else if layout::is_ctrl(key.code) {
                                 p.command
+                            } else if layout::is_super(key.code) {
+                                p.positive
+                            } else {
+                                p.notice
                             };
                             // Shift carries the caps-lock glyph — ⇧ armed,
                             // ⇪ locked — drawn as an icon since UI fonts
@@ -2165,7 +2569,7 @@ impl App {
                             let label = if layout::is_shift(key.code) {
                                 if self.typing.mods().is_locked(key.code) { "⇪" } else { "⇧" }
                             } else {
-                                label
+                                *label
                             };
                             small = label.chars().count() > 1;
                             (fill, label.to_string())
@@ -2179,6 +2583,22 @@ impl App {
                                 (p.key_special, "?123".to_string())
                             }
                         }
+                        // Jumps to another pane; label by destination.
+                        // The lit one is the category the page shows.
+                        Kind::Pane(name) => {
+                            small = true;
+                            let current = if self.pane_active.as_deref() == Some("emoji") {
+                                // The lit nav key owns the row the window
+                                // is scrolled to.
+                                self.emoji_cat_at(self.emoji_scroll) == name
+                            } else {
+                                self.pane_active.as_deref().is_some_and(|p| p == name || p.starts_with(&format!("{name}-")))
+                            };
+                            if current {
+                                text_color = p.on_accent;
+                            }
+                            (if current { p.accent } else { p.key_special }, layout::pane_label(name).to_string())
+                        }
                     }
                 }
                 Target::Suggestion(i) => {
@@ -2190,6 +2610,23 @@ impl App {
                     (p.key_special, "Esc".to_string())
                 }
                 Target::Move => (p.suggestion, "@move".to_string()),
+                Target::Emoji => {
+                    small = true;
+                    (p.key_special, "☺".to_string())
+                }
+                // The emoji strip's category bar: the lit one owns the
+                // row the window is scrolled to.
+                // Grid cells don't appear in `hits` — the window paints
+                // them itself, off the pad row's rect.
+                Target::EmojiCell(..) => continue,
+                Target::EmojiCat(name) => {
+                    small = true;
+                    let current = self.emoji_cat_at(self.emoji_scroll) == name;
+                    if current {
+                        text_color = p.on_accent;
+                    }
+                    (if current { p.accent } else { p.suggestion }, layout::pane_label(name).to_string())
+                }
                 Target::Settings => (p.suggestion, "@gear".to_string()),
                 Target::Resize => (p.suggestion, "@resize".to_string()),
                 Target::Hide => {
@@ -2197,6 +2634,19 @@ impl App {
                     (p.suggestion, "×".to_string())
                 }
             };
+            // Only typing keys preview, and only on the alpha layout —
+            // panes spell their keys out already, and the alternates
+            // popup takes over the spot above a held key.
+            if pressed
+                && !label.is_empty()
+                && self.config.key_preview
+                && self.pane_active.is_none()
+                && self.popup.is_none()
+                && let Target::Key(r, i) = target
+                && matches!(self.rows[r][i].kind, Kind::Char | Kind::Text(_))
+            {
+                preview = Some((rect, label.clone()));
+            }
             let empty_suggestion = matches!(target, Target::Suggestion(_)) && label.is_empty();
             if pressed && !keep_fill {
                 fill = p.key_pressed;
@@ -2221,17 +2671,57 @@ impl App {
             if hovered && !empty_suggestion {
                 self.renderer.stroke_round_rect(pixmap, x + 0.5, y + 0.5, w - 1.0, h - 1.0, 6.0 * f, 1.0 * f, p.accent);
             }
-            if self.draw_icon(pixmap, &label, x, y, w, h, f, fill, text_color) {
+            if label == "Super" && let Some(icon) = &super_icon {
+                let ix = x + (w - icon.width() as f32) / 2.0;
+                let iy = y + (h - icon.height() as f32) / 2.0;
+                self.renderer.blit(pixmap, icon, ix, iy);
                 continue;
             }
-            if !label.is_empty() {
-                let px = if small { font_px * 0.72 } else { font_px };
-                self.renderer.text_centered(pixmap, &label, x + w / 2.0, y + h / 2.0, w - 6.0 * f, px, text_color);
+            let icon_drawn = self.draw_icon(pixmap, &label, x, y, w, h, f, fill, text_color);
+            if !icon_drawn && !label.is_empty() {
+                // A shipped emoji SVG beats the font's missing glyph.
+                let ep = (w.min(h) * 0.8) as u32;
+                if let Some(img) = self.icons.emoji(&label, ep) {
+                    let (iw, ih) = (img.width() as f32, img.height() as f32);
+                    self.renderer.blit(pixmap, img, x + (w - iw) / 2.0, y + (h - ih) / 2.0);
+                } else {
+                    let px = if small { font_px * 0.72 } else { font_px };
+                    self.renderer.text_centered(pixmap, &label, x + w / 2.0, y + h / 2.0, w - 6.0 * f, px, text_color);
+                }
             }
             if let Some((hint, color)) = &corner {
                 let px = font_px * 0.42;
                 self.renderer.text_centered(pixmap, hint, x + w - w * 0.2, y + px * 0.72, w * 0.36, px, *color);
             }
+        }
+
+        // The emoji window: the grid painted flat into a clipped sheet at
+        // the (fractional) scroll offset, then the scrollbar over it.
+        if self.pane_active.as_deref() == Some("emoji")
+            && let Some(win) = self.emoji_window()
+        {
+            self.paint_emoji(pixmap, win, f, &p);
+            let max = self.emoji_max_scroll();
+            if max > 0.0 {
+                let span = win.h * f;
+                let bar_h = (span * EMOJI_VIS / self.emoji_total).max(14.0 * f);
+                let y = win.y * f + (self.emoji_scroll / max) as f32 * (span - bar_h);
+                self.renderer.fill_round_rect(pixmap, (win.x + win.w) * f - 3.0 * f, y, 3.0 * f, bar_h, 1.5 * f, p.text_dim);
+            }
+        }
+
+        // The key-press preview bubble: floats above the key, its bottom
+        // edge overlapping the key's top. It can't leave the surface, so
+        // the top row's bubble comes out shorter — GBoard clips the same.
+        if let Some((rect, label)) = preview {
+            let (x, y, w, h) = (rect.x * f, rect.y * f, rect.w * f, rect.h * f);
+            let bh = (h * 1.4).min(y - 4.0 * f);
+            let bw = (w * 1.15).max(font_px * 1.6);
+            let bx = (x + w / 2.0 - bw / 2.0).clamp(2.0 * f, pw as f32 - bw - 2.0 * f);
+            let by = y + h * 0.08 - bh;
+            self.renderer.fill_round_rect(pixmap, bx, by, bw, bh, 8.0 * f, p.suggestion);
+            self.renderer.stroke_round_rect(pixmap, bx + 0.5, by + 0.5, bw - 1.0, bh - 1.0, 8.0 * f, 1.0 * f, p.text_dim);
+            self.renderer.text_centered(pixmap, &label, bx + bw / 2.0, by + bh / 2.0, bw - 8.0 * f, bh * 0.55, p.text);
         }
 
         // The alternates popup: a strip of cells floating above its key.
@@ -2256,7 +2746,7 @@ impl App {
                     );
                 }
                 let color = if selected { p.on_accent } else { p.text };
-                self.renderer.text_centered(pixmap, item, cx, y + h / 2.0, cell * f - 4.0 * f, font_px * 0.9, color);
+                self.renderer.text_centered(pixmap, &item.label, cx, y + h / 2.0, cell * f - 4.0 * f, font_px * 0.9, color);
             }
         }
     }
@@ -2293,6 +2783,43 @@ impl App {
                 if label == "⇪" {
                     self.renderer.fill_round_rect(pixmap, cx - r * 0.62, cy + r * 0.58, r * 1.24, r * 0.26, r * 0.13, ink);
                 }
+            }
+            "⌫" | "⌦" => {
+                // A keycap-shaped delete: the point aims at the text it
+                // erases — left for Backspace, right for Del — with an
+                // × cut out in the key's own fill colour.
+                let s = if label == "⌫" { 1.0f32 } else { -1.0 };
+                let (top, bot) = (cy - r * 0.7, cy + r * 0.7);
+                let (flat, tipx) = (cx + s * r * 0.95, cx - s * r * 0.95);
+                self.renderer.fill_polygon(
+                    pixmap,
+                    &[(cx - s * r * 0.3, top), (flat, top), (flat, bot), (cx - s * r * 0.3, bot), (tipx, cy)],
+                    color,
+                );
+                let (xa, xb) = (cx + s * r * 0.05, cx + s * r * 0.55);
+                self.renderer.line(pixmap, (xa, cy - r * 0.25), (xb, cy + r * 0.25), 1.6 * f, bg);
+                self.renderer.line(pixmap, (xa, cy + r * 0.25), (xb, cy - r * 0.25), 1.6 * f, bg);
+            }
+            "⏎" => {
+                // Return: drops down the right, turns back left into a head.
+                let (stem_x, bot) = (cx + r * 0.45, cy + r * 0.3);
+                self.renderer.line(pixmap, (stem_x, cy - r * 0.85), (stem_x, bot), 1.8 * f, color);
+                self.renderer.line(pixmap, (stem_x, bot), (cx - r * 0.55, bot), 1.8 * f, color);
+                self.renderer.fill_polygon(
+                    pixmap,
+                    &[(cx - r * 0.9, bot), (cx - r * 0.4, bot - r * 0.4), (cx - r * 0.4, bot + r * 0.4)],
+                    color,
+                );
+            }
+            "⇥" => {
+                // Tab: a right arrow ending at a stop bar.
+                self.renderer.line(pixmap, (cx - r * 0.75, cy), (cx + r * 0.35, cy), 1.8 * f, color);
+                self.renderer.fill_polygon(
+                    pixmap,
+                    &[(cx + r * 0.6, cy), (cx + r * 0.15, cy - r * 0.4), (cx + r * 0.15, cy + r * 0.4)],
+                    color,
+                );
+                self.renderer.line(pixmap, (cx + r * 0.75, cy - r * 0.55), (cx + r * 0.75, cy + r * 0.55), 1.8 * f, color);
             }
             "↑" => self.renderer.fill_polygon(pixmap, &[(cx, cy - r), (cx + r, cy + r * 0.6), (cx - r, cy + r * 0.6)], color),
             "↓" => self.renderer.fill_polygon(pixmap, &[(cx, cy + r), (cx + r, cy - r * 0.6), (cx - r, cy - r * 0.6)], color),
@@ -2355,6 +2882,35 @@ impl App {
                 self.renderer.fill_polygon(pixmap, &octagon(r * 0.72, std::f32::consts::FRAC_PI_8), dim);
                 self.renderer.fill_polygon(pixmap, &octagon(r * 0.32, 0.0), bg);
             }
+            "☺" => {
+                // The emoji key: a solid smiley — circle face with the eyes
+                // and smile cut back out in the key's own fill, like ⌫.
+                let n_gon = |rad: f32, n: usize, ox: f32, oy: f32| -> Vec<(f32, f32)> {
+                    (0..n)
+                        .map(|k| {
+                            let a = k as f32 * std::f32::consts::TAU / n as f32;
+                            (cx + ox + rad * a.cos(), cy + oy + rad * a.sin())
+                        })
+                        .collect()
+                };
+                self.renderer.fill_polygon(pixmap, &n_gon(r, 20, 0.0, 0.0), color);
+                self.renderer.fill_polygon(pixmap, &n_gon(r * 0.15, 8, -r * 0.38, -r * 0.3), bg);
+                self.renderer.fill_polygon(pixmap, &n_gon(r * 0.15, 8, r * 0.38, -r * 0.3), bg);
+                // The smile: a crescent swept across the lower face.
+                let (ro, ri, oy) = (r * 0.62, r * 0.4, r * 0.1);
+                let arc = |rad: f32, rev: bool| -> Vec<(f32, f32)> {
+                    (0..=8)
+                        .map(|i| {
+                            let i = if rev { 8 - i } else { i };
+                            let a = (30.0 + i as f32 * 15.0).to_radians();
+                            (cx + rad * a.cos(), cy + oy + rad * a.sin())
+                        })
+                        .collect()
+                };
+                let mut smile = arc(ro, false);
+                smile.extend(arc(ri, true));
+                self.renderer.fill_polygon(pixmap, &smile, bg);
+            }
             _ => return false,
         }
         true
@@ -2377,11 +2933,12 @@ impl App {
             return;
         }
         self.pressed = Some(target);
+        self.press_at = self.pointer_pos;
         self.dirty = true;
         match target {
             Target::Key(r, i) => {
                 let right = button == BTN_RIGHT;
-                let kind = self.rows[r][i].kind;
+                let kind = self.rows[r][i].kind.clone();
                 // Every other key's output ticks in send(); a tap-cycling
                 // modifier emits nothing for it to tick on, so tick on press.
                 if matches!(kind, Kind::Modifier(_)) && self.typing.tap_cycles(self.rows[r][i].code) {
@@ -2398,10 +2955,29 @@ impl App {
                     }
                     return;
                 }
-                // The "?123" key flips the symbols layer on press, like Esc.
-                if matches!(kind, Kind::Symbols) {
+                // The "?123"/"ABC" key flips the layer on press, like Esc;
+                // a pane key jumps to its named pane.
+                if matches!(kind, Kind::Symbols | Kind::Pane(_)) {
                     if !right {
                         self.feedback.tick();
+                        match &kind {
+                            Kind::Symbols => self.pane_name = self.preset_pane(),
+                            // "?123" means the symbols pane — the configured
+                            // preset, not literally symbols.txt.
+                            Kind::Pane(name) if name == "symbols" => self.pane_name = self.preset_pane(),
+                            // Emoji nav keys slide the scroll window to the
+                            // category's section; the pane stays "emoji".
+                            Kind::Pane(name) if name == "emoji" => {
+                                self.pane_name = "emoji".to_string();
+                                self.emoji_scroll = 0.0;
+                            }
+                            Kind::Pane(name) if name.starts_with("emoji-") => {
+                                self.pane_name = "emoji".to_string();
+                                self.emoji_scroll = self.cat_start(name).min(self.emoji_max_scroll());
+                            }
+                            Kind::Pane(name) => self.pane_name = name.clone(),
+                            _ => {}
+                        }
                         let (out, _) = self.compute_key(r, i, false);
                         self.send(out);
                     }
@@ -2417,9 +2993,25 @@ impl App {
                     self.start_hold(r, i, HoldKind::Cursor);
                     return;
                 }
+                // Alt + an arrow is its nav key directly — Alt+← is Home,
+                // Alt+→ is End, ↑/↓ are PgUp/PgDn. A one-shot arm is
+                // consumed so the nav arrives clean; it repeats if held.
+                if !right
+                    && let Some(nav) = layout::nav_key(self.rows[r][i].code)
+                    && (self.typing.mods().is_active(layout::MOD_ALT_L) || self.typing.mods().is_active(layout::MOD_ALT_R))
+                {
+                    self.typing.mods_mut().consume(layout::MOD_ALT_L);
+                    self.typing.mods_mut().consume(layout::MOD_ALT_R);
+                    self.send(vec![Output::Key { code: nav, held: vec![] }]);
+                    self.start_repeat_code(nav);
+                    return;
+                }
                 // Check before perform_key consumes one-shot modifiers.
                 // A held Ctrl+C must not turn into a stream of plain c's.
                 let repeat = !right && !self.typing.mods().has_one_shot() && layout::REPEAT_KEYS.contains(&self.rows[r][i].code);
+                // Arrows defer like characters: their hold opens the nav
+                // popup (Home slides off ←) instead of repeating.
+                let nav = !right && self.config.arrow_nav && layout::nav_key(self.rows[r][i].code).is_some();
                 // backspace_swipe: the first word goes at deadzone + distance.
                 if self.config.backspace_swipe && self.rows[r][i].code == layout::KEY_BACKSPACE {
                     let step = self.config.backspace_swipe_distance as f64;
@@ -2431,12 +3023,12 @@ impl App {
                 // release: on the key commits, a hold opens the popup —
                 // or keeps waiting when there are no alternates — and a
                 // slide off escapes. The field never takes a letter back.
-                let deferred = !right && typed.as_deref().is_some_and(|t| !t.is_empty());
+                let deferred = !right && (typed.as_deref().is_some_and(|t| !t.is_empty()) || nav);
                 dlog(format!("press {}: typed={typed:?} deferred={deferred}", self.rows[r][i].code));
                 if deferred {
                     // Tick for the press itself; the commit stays quiet.
                     self.feedback.tick();
-                    self.start_hold(r, i, HoldKind::Popup(PendingPress { typed: typed.unwrap(), outputs: out }));
+                    self.start_hold(r, i, HoldKind::Popup(PendingPress { typed: typed.unwrap_or_default(), outputs: out }));
                 } else {
                     self.send(out);
                     if repeat {
@@ -2444,12 +3036,43 @@ impl App {
                     }
                 }
             }
+            // A cell in the emoji grid: a tap's output holds back until
+            // the release (slide off is an escape); a drag scrolls.
+            Target::EmojiCell(gr, i) if button == BTN_LEFT => {
+                if let Kind::Text(t) = self.emoji_grid[gr][i].kind.clone() {
+                    self.feedback.tick();
+                    self.start_hold(gr, i, HoldKind::Emoji(PendingPress { typed: t.clone(), outputs: vec![Output::Text(t)] }));
+                }
+            }
             Target::Suggestion(i) if button == BTN_LEFT => self.accept_suggestion(i),
             Target::Esc if button == BTN_LEFT => {
-                let out = self.typing.key(layout::ESC, false, self.keymap.as_mut());
+                let out = self.typing.key(&layout::ESC, false, self.keymap.as_mut());
                 self.send(out);
             }
+            Target::EmojiCat(name) if button == BTN_LEFT => {
+                self.feedback.tick();
+                self.emoji_scroll = self.cat_start(name).min(self.emoji_max_scroll());
+                self.dirty = true;
+            }
             Target::Move if button == BTN_LEFT => self.start_move(),
+            Target::Emoji if button == BTN_LEFT => {
+                self.feedback.tick();
+                if self.pane_active.as_deref() == Some("emoji") {
+                    // Already on the emoji pane: the key toggles back to
+                    // letters, like ABC.
+                    self.typing.set_symbols(false);
+                    self.typing.clear_mods();
+                } else {
+                    // Landing is the grid top: recents, or the first
+                    // category when they're still empty.
+                    self.pane_name = "emoji".to_string();
+                    self.emoji_scroll = 0.0;
+                    let key = Key { code: 0, width: 1.0, kind: Kind::Pane("emoji".to_string()) };
+                    let out = self.typing.key(&key, false, self.keymap.as_mut());
+                    self.send(out);
+                }
+                self.sync_layout();
+            }
             Target::Resize => {
                 // Free resize with a right-drag. On-screen modifiers are for typing
                 // and don't change what the grip does.
@@ -2527,7 +3150,7 @@ impl App {
             self.loop_handle.remove(hold.token);
             let on_key = self.on_held_key(hold.row, hold.index);
             match hold.kind {
-                HoldKind::Popup(pending) if on_key => self.send_quiet(pending.outputs),
+                HoldKind::Popup(pending) | HoldKind::Emoji(pending) if on_key => self.send_quiet(pending.outputs),
                 _ if on_key => {
                     self.perform_key(hold.row, hold.index, false);
                 }
@@ -2540,11 +3163,15 @@ impl App {
             let cell = self.popup_cell(self.pointer_pos);
             let on_key = self.popup.as_ref().is_some_and(|p| self.on_held_key(p.row, p.index));
             let popup = self.popup.take().unwrap();
-            let pick = cell.and_then(|i| popup.items.get(i).cloned());
-            dlog(format!("release: popup typed={:?} pick={pick:?} on_key={on_key}", popup.pending.typed));
+            let pick = cell.and_then(|i| popup.items.get(i));
+            dlog(format!("release: popup typed={:?} pick={:?} on_key={on_key}", popup.pending.typed, pick.map(|item| &item.label)));
             match pick {
-                Some(pick) => {
-                    let out = self.typing.pick_alternate(&popup.pending.typed, &pick);
+                // A nav pick emits its key code; a text pick types.
+                Some(item) if item.code.is_some() => {
+                    self.send_quiet(vec![Output::Key { code: item.code.unwrap(), held: vec![] }]);
+                }
+                Some(item) => {
+                    let out = self.typing.pick_alternate(&popup.pending.typed, &item.label);
                     self.send_quiet(out);
                 }
                 None if on_key => self.send_quiet(popup.pending.outputs),
@@ -2554,8 +3181,10 @@ impl App {
         self.cursor_slide = None;
         self.backspace_slide = None;
         self.stop_repeat();
-        if self.drag.take().is_some() {
-            self.config_dirty = true;
+        if let Some(drag) = self.drag.take() {
+            // Only position/size drags write the config back; an emoji
+            // scroll changes nothing about where the surface sits.
+            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. });
         }
         self.pressed = None;
         self.dirty = true;
@@ -2575,8 +3204,10 @@ impl App {
         self.cursor_slide = None;
         self.backspace_slide = None;
         self.stop_repeat();
-        if self.drag.take().is_some() {
-            self.config_dirty = true;
+        if let Some(drag) = self.drag.take() {
+            // Only position/size drags write the config back; an emoji
+            // scroll changes nothing about where the surface sits.
+            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. });
         }
         self.pressed = None;
         self.hover = None;
@@ -2591,8 +3222,9 @@ impl App {
         let Some(finger) = self.finger.take() else { return };
         let mut held = None;
         if let Some(Target::Key(r, i)) = self.pressed
-            && let Key { code, kind: Kind::Modifier(_), .. } = self.rows[r][i]
+            && let Key { code, kind: Kind::Modifier(_), .. } = &self.rows[r][i]
         {
+            let code = *code;
             let mods = self.typing.mods();
             // A quick chord also takes over an existing one-shot. Keep
             // deliberate locks and a long press that turned a lock off.
@@ -2642,8 +3274,10 @@ impl App {
         self.cursor_slide = None;
         self.backspace_slide = None;
         self.stop_repeat();
-        if self.drag.take().is_some() {
-            self.config_dirty = true;
+        if let Some(drag) = self.drag.take() {
+            // Only position/size drags write the config back; an emoji
+            // scroll changes nothing about where the surface sits.
+            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. });
         }
         self.pressed = None;
         self.dirty = true;
@@ -2669,6 +3303,28 @@ impl App {
                     self.move_sync_pending = true;
                 }
             }
+            return;
+        }
+        // On the emoji pane a vertical drag from the window scrolls the
+        // grid — the held cell's press is cancelled, so nothing fires when
+        // the finger lifts where a different emoji now sits.
+        if self.drag.is_none()
+            && matches!(self.pressed, Some(Target::EmojiCell(..)))
+            && (self.pointer_pos.1 - self.press_at.1).abs() > self.config.swipe_deadzone as f64
+        {
+            if let Some(hold) = self.hold.take() {
+                self.loop_handle.remove(hold.token);
+            }
+            self.pressed = None;
+            self.drag = Some(Drag::Emoji { last_y: self.pointer_pos.1 });
+        }
+        if matches!(self.drag, Some(Drag::Emoji { .. })) {
+            let unit_h = self.emoji_unit_h();
+            let max = self.emoji_max_scroll();
+            let Some(Drag::Emoji { last_y }) = self.drag.as_mut() else { return };
+            self.emoji_scroll = (self.emoji_scroll + (*last_y - self.pointer_pos.1) / unit_h).clamp(0.0, max);
+            *last_y = self.pointer_pos.1;
+            self.dirty = true;
             return;
         }
         // The alternates popup tracks the pointer across its cells; off
@@ -3014,7 +3670,15 @@ impl PointerHandler for App {
                     self.on_press(button);
                 }
                 PointerEventKind::Release { .. } => self.on_release(),
-                PointerEventKind::Axis { .. } => {}
+                // A wheel scrolls the emoji pane's grid — a couple of
+                // rows per click, or the touchpad's pixel stream.
+                PointerEventKind::Axis { vertical, .. } => {
+                    if self.pane_active.as_deref() == Some("emoji") {
+                        let rows = vertical.absolute / self.emoji_unit_h() + vertical.discrete as f64 * 2.0;
+                        self.emoji_scroll = (self.emoji_scroll + rows).clamp(0.0, self.emoji_max_scroll());
+                        self.dirty = true;
+                    }
+                }
             }
         }
     }

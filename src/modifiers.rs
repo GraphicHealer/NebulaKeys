@@ -1,4 +1,12 @@
-//! On-screen modifier state: long-press once for one-shot, again to lock.
+//! On-screen modifier state: a tap arms one-shot, a second locks — except
+//! Ctrl and Alt, which never lock on their own cycle. Tapping a modifier
+//! while others are armed just arms it too — the whole group stays lit
+//! and the next key releases them together.
+
+/// Ctrl and Alt are two-state toggles under `cycle` (evdev codes: left
+/// Ctrl, left Alt, right Alt/AltGr). Their lock comes from a deliberate
+/// double tap — typing's tap-window check — never from `cycle` itself.
+const SINGLE_TOGGLE: [u16; 3] = [29, 56, 100];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Latch {
@@ -44,16 +52,35 @@ impl Modifiers {
         }
     }
 
-    /// Handle a long press on modifier `code`: off -> one-shot -> locked -> off.
+    /// Handle a tap (or long press, on non-cycling keys): off → one-shot →
+    /// locked → off. A tap while other modifiers are one-shot arms this
+    /// one alongside them — nothing locks; the next key releases the
+    /// group. Ctrl and Alt skip Locked on their own cycles.
     pub fn cycle(&mut self, code: u16) {
         if let Some(pos) = self.locked.iter().position(|&m| m == code) {
             self.locked.remove(pos);
         } else if let Some(pos) = self.one_shot.iter().position(|&m| m == code) {
             self.one_shot.remove(pos);
-            self.locked.push(code);
+            if !SINGLE_TOGGLE.contains(&code) {
+                self.locked.push(code);
+            }
         } else {
             self.one_shot.push(code);
         }
+    }
+
+    /// Arm `code` one-shot without touching its toggle state — auto-caps
+    /// arming Shift must not disturb a Ctrl the user left one-shot.
+    pub fn arm(&mut self, code: u16) {
+        if !self.is_active(code) {
+            self.one_shot.push(code);
+        }
+    }
+
+    /// Drop `code`'s one-shot only — a gesture (Alt+arrow → nav) consumed
+    /// the arm; a held or locked copy stays.
+    pub fn consume(&mut self, code: u16) {
+        self.one_shot.retain(|&m| m != code);
     }
 
     /// Turn `code` on until it's released.
@@ -122,6 +149,7 @@ mod tests {
 
     const SHIFT: u16 = 42;
     const CTRL: u16 = 29;
+    const ALT: u16 = 56;
 
     #[test]
     fn only_a_pending_one_shot_blocks_repeat() {
@@ -129,13 +157,16 @@ mod tests {
         assert!(!m.has_one_shot());
         m.cycle(CTRL);
         assert!(m.has_one_shot());
-        m.cycle(CTRL);
+        m.cycle(CTRL); // Ctrl toggles back off — a lock only comes from pairing
         assert!(!m.has_one_shot());
         m.cycle(SHIFT);
         assert!(m.has_one_shot());
         m.clear_one_shot();
         assert!(!m.has_one_shot());
-        assert!(m.is_locked(CTRL));
+        m.cycle(CTRL);
+        m.cycle(ALT); // joins the armed group — nothing locks
+        assert!(m.is_one_shot(ALT));
+        assert!(m.has_one_shot());
     }
 
     #[test]
@@ -166,23 +197,22 @@ mod tests {
     #[test]
     fn second_cycle_locks_and_third_turns_it_off() {
         let mut m = Modifiers::default();
-        m.cycle(CTRL);
-        m.cycle(CTRL);
-        assert!(m.is_locked(CTRL));
+        m.cycle(SHIFT);
+        m.cycle(SHIFT);
+        assert!(m.is_locked(SHIFT));
         for _ in 0..3 {
             m.clear_one_shot(); // several keys pressed
-            assert_eq!(m.active(), vec![CTRL]);
+            assert_eq!(m.active(), vec![SHIFT]);
         }
-        m.cycle(CTRL);
+        m.cycle(SHIFT);
         assert!(m.active().is_empty());
     }
 
     #[test]
     fn release_turns_off_one_shot_and_locked() {
         let mut m = Modifiers::default();
+        m.lock(CTRL);
         m.cycle(SHIFT);
-        m.cycle(CTRL);
-        m.cycle(CTRL);
         m.release(SHIFT);
         m.release(CTRL);
         assert!(m.active().is_empty());
@@ -191,9 +221,8 @@ mod tests {
     #[test]
     fn retain_drops_rejected_modifiers() {
         let mut m = Modifiers::default();
+        m.lock(CTRL);
         m.cycle(SHIFT);
-        m.cycle(CTRL);
-        m.cycle(CTRL);
         m.retain(|code| code != CTRL);
         assert_eq!(m.active(), vec![SHIFT]);
     }
@@ -225,11 +254,42 @@ mod tests {
     #[test]
     fn locked_and_one_shot_combine() {
         let mut m = Modifiers::default();
-        m.cycle(CTRL);
-        m.cycle(CTRL); // Ctrl locked
+        m.lock(CTRL); // Ctrl locked (its own taps can't — it pairs)
         m.cycle(SHIFT); // Shift one-shot
         assert_eq!(m.active(), vec![CTRL, SHIFT]);
         m.clear_one_shot();
         assert_eq!(m.active(), vec![CTRL]);
+    }
+    #[test]
+    fn ctrl_and_alt_only_toggle() {
+        let mut m = Modifiers::default();
+        m.cycle(CTRL);
+        assert!(m.is_one_shot(CTRL));
+        m.cycle(CTRL);
+        assert!(!m.is_active(CTRL)); // off, never locked by itself
+        m.cycle(CTRL);
+        assert!(m.is_one_shot(CTRL));
+    }
+
+    #[test]
+    fn a_second_modifier_joins_the_armed_group() {
+        let mut m = Modifiers::default();
+        m.cycle(CTRL); // armed
+        m.cycle(ALT); // armed alongside — both lit, nothing locked
+        assert!(m.is_one_shot(CTRL));
+        assert!(m.is_one_shot(ALT));
+        assert!(!m.is_locked(CTRL));
+        m.clear_one_shot(); // the next key releases the whole group
+        assert!(m.active().is_empty());
+    }
+
+    #[test]
+    fn the_grouping_runs_either_way() {
+        let mut m = Modifiers::default();
+        m.cycle(SHIFT); // armed
+        m.cycle(CTRL); // Shift + Ctrl armed — not caps, not locked
+        assert!(m.is_one_shot(SHIFT));
+        assert!(m.is_one_shot(CTRL));
+        assert!(!m.is_locked(SHIFT));
     }
 }

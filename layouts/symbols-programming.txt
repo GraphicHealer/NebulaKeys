@@ -1,0 +1,16 @@
+# Symbols pane, "programming" preset: brackets and operators up front.
+
+# ` 1 2 3 4 5 6 7 8 9 0 - =  Backspace
+KEY_GRAVE KEY_1 KEY_2 KEY_3 KEY_4 KEY_5 KEY_6 KEY_7 KEY_8 KEY_9 KEY_0 KEY_MINUS KEY_EQUAL bksp:2
+
+# Tab ( ) [ ] { } = < > | & ~ _
+tab:1.5 ( ) [ ] { } = < > | & ~ _:1.5
+
+# abc ! ^ ` ' " ; : , . / \ Enter
+abc:1.75 ! ^ ` ' " ; : , . / \ enter:2.25
+
+# Shift % @ # ° $ € § ¶ * - ↑ Shift
+shift:2.25 % @ # ° $ € § ¶ * - up:1 shift_r:1.75
+
+# Ctrl Super Alt ☺ Space ← ↓ → grip
+ctrl:1.25 super:1.25 alt:1.25 emoji:1 space:6.5 left down right resize:0.75
