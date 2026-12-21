@@ -16,6 +16,7 @@
 #include <QProcess>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 
 #include <sys/stat.h>
@@ -327,6 +328,53 @@ void NebulaKeysModule::set(const QString &key, const QVariant &value)
     m_settings[key] = value;
     setNeedsSave(true);
     Q_EMIT settingsChanged();
+}
+
+QVariantList NebulaKeysModule::appList() const
+{
+    // .desktop files under every XDG applications dir, first dir winning
+    // on a duplicate id — the same precedence menus use.
+    QVariantList out;
+    QSet<QString> seen;
+    for (const QString &dir : QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation)) {
+        const QDir d(dir);
+        for (const QFileInfo &file : d.entryInfoList({QStringLiteral("*.desktop")}, QDir::Files, QDir::Name)) {
+            const QString id = file.completeBaseName();
+            if (seen.contains(id)) {
+                continue;
+            }
+            QFile f(file.absoluteFilePath());
+            if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                continue;
+            }
+            QString name, icon;
+            bool skip = false;
+            bool inEntry = false;
+            while (!f.atEnd()) {
+                const QString line = QString::fromUtf8(f.readLine()).trimmed();
+                if (line.startsWith(QLatin1Char('['))) {
+                    inEntry = line == QLatin1String("[Desktop Entry]");
+                    continue;
+                }
+                if (!inEntry) {
+                    continue;
+                }
+                if (line.startsWith(QLatin1String("Name="))) {
+                    name = line.mid(5);
+                } else if (line.startsWith(QLatin1String("Icon="))) {
+                    icon = line.mid(5);
+                } else if (line == QLatin1String("NoDisplay=true") || line == QLatin1String("Hidden=true")) {
+                    skip = true;
+                    break;
+                }
+            }
+            if (!skip && !name.isEmpty()) {
+                seen.insert(id);
+                out.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("name"), name}, {QStringLiteral("icon"), icon}});
+            }
+        }
+    }
+    return out;
 }
 
 void NebulaKeysModule::sendCommand(const QString &command)

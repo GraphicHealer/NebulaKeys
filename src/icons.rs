@@ -50,7 +50,7 @@ impl Icons {
 
     /// The first of `names` the theme carries, rastered at `px` — a media
     /// key's icon candidates tried in order.
-    pub fn any(&mut self, names: &[&'static str], px: u32) -> Option<&Pixmap> {
+    pub fn any(&mut self, names: &[&str], px: u32) -> Option<&Pixmap> {
         for name in names {
             if self.pixmap(name, px).is_some() {
                 return self.pixmap(name, px);

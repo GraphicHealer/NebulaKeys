@@ -422,3 +422,43 @@ fn send_notification(summary: String, body: String, timeout_ms: i32) {
         }
     });
 }
+
+/// Run `program` with `args` without waiting — the child's reap runs on a
+/// thread so no zombie is left. Returns whether it spawned (a missing
+/// program fails here, not later).
+fn spawn_detached(program: &str, args: &[&str]) -> bool {
+    match std::process::Command::new(program).args(args).spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(err) => {
+            eprintln!("nebulakeys: could not run {program}: {err}");
+            false
+        }
+    }
+}
+
+/// A media row `cmd:` entry, through the shell.
+pub fn spawn_command(command: &str) {
+    spawn_detached("sh", &["-c", command]);
+}
+
+/// A media row `url:` entry, through the desktop's open handler.
+pub fn spawn_open(target: &str) {
+    spawn_detached("xdg-open", &[target]);
+}
+
+/// A media row `app:` entry — a desktop-file id launched by the first
+/// launcher on PATH that takes it.
+pub fn spawn_app(id: &str) {
+    let desktop = format!("{id}.desktop");
+    for (program, args) in [("gio", vec!["launch", desktop.as_str()]), ("gtk-launch", vec![id]), ("kioclient", vec!["exec", id]), ("kioclient5", vec!["exec", id])] {
+        if spawn_detached(program, &args) {
+            return;
+        }
+    }
+    eprintln!("nebulakeys: no launcher found for app {id}");
+}

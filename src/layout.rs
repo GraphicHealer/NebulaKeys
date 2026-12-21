@@ -27,6 +27,47 @@ pub enum Kind {
     /// A section-divider label row — the emoji grid's category headers.
     /// Paints dim text only and does nothing.
     Header(String),
+    /// Does something other than type: a media-row entry that's a
+    /// command, a URL, an app — or a key wearing a custom icon.
+    Action(Action),
+}
+
+/// A media row entry's action — `cmd:`, `url:` and `app:` entries in
+/// `function_row_keys`, and `key:name|icon` when it overrides the icon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// `key:name|icon` — an evdev key wearing a custom icon.
+    Key { code: u16, icon: Option<String> },
+    /// `cmd:command|icon` — run through `sh -c`.
+    Shell { cmd: String, icon: Option<String> },
+    /// `url:address|icon` — opened with xdg-open.
+    Open { url: String, icon: Option<String> },
+    /// `app:desktop-id|icon` — launched via gio/gtk-launch; the icon
+    /// comes from the app's .desktop entry when none is given.
+    Launch { id: String, icon: Option<String> },
+}
+
+impl Action {
+    /// Theme icon names to try, most specific first.
+    pub fn icon_names(&self) -> Vec<&str> {
+        let (icon, defaults): (&Option<String>, &[&str]) = match self {
+            Action::Key { code, icon } => (icon, media_icon(*code).unwrap_or(&[])),
+            Action::Shell { icon, .. } => (icon, &["utilities-terminal", "terminal", "system-run"]),
+            Action::Open { icon, .. } => (icon, &["applications-internet", "internet-web-browser", "web-browser"]),
+            Action::Launch { icon, .. } => (icon, &["application-x-executable", "applications-other"]),
+        };
+        icon.as_deref().into_iter().chain(defaults.iter().copied()).collect()
+    }
+
+    /// The label drawn when no icon resolves.
+    pub fn label(&self) -> &str {
+        match self {
+            Action::Key { code, .. } => media_label(*code),
+            Action::Shell { .. } => "$_",
+            Action::Open { .. } => "↗",
+            Action::Launch { .. } => "▸",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -131,20 +172,30 @@ pub const SUGGESTION_SLOTS: usize = 5;
 pub const KEY_GAP: f32 = 4.0;
 
 /// The top strip, left to right, in key units. Hide is in the top-right corner.
-fn strip() -> Vec<(Target, f32)> {
+fn strip(docked: bool) -> Vec<(Target, f32)> {
     let mut items = vec![(Target::Esc, 1.25)];
-    items.extend((0..SUGGESTION_SLOTS).map(|i| (Target::Suggestion(i), 10.5 / SUGGESTION_SLOTS as f32)));
-    items.extend([(Target::Move, 1.0), (Target::Emoji, 0.75), (Target::Settings, 0.75), (Target::Hide, 0.75)]);
+    // Docked moves the resize grip into the strip's right corner (it sizes
+    // the dock's height and the key area's width) — its slot comes out of
+    // the suggestions' span.
+    let sugg = if docked { 9.75 } else { 10.5 };
+    items.extend((0..SUGGESTION_SLOTS).map(|i| (Target::Suggestion(i), sugg / SUGGESTION_SLOTS as f32)));
+    items.extend([(Target::Move, 1.0), (Target::Emoji, 0.75), (Target::Settings, 0.75)]);
+    if docked {
+        items.push((Target::Resize, 0.75));
+    }
+    items.push((Target::Hide, 0.75));
     items
 }
 
 /// Where everything is on a `width` x `height` panel, in logical pixels.
 /// The gap between thumb clusters in split mode, in key units — the row's
-/// keys keep their relative widths, divided over `UNITS + SPLIT_GAP`.
+/// keys keep their relative widths, divided over `UNITS + gap`.
 pub const SPLIT_GAP: f32 = 2.0;
 
-pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, split: bool, layout: &Layout) -> Vec<(Rect, Target)> {
-    let gap = if split && !emoji_pane { SPLIT_GAP } else { 0.0 };
+/// `split_gap` > 0 gives the thumb clusters a gap that many key units
+/// wide. `docked` moves the resize grip into the strip's top corner.
+pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, split_gap: f32, docked: bool, layout: &Layout) -> Vec<(Rect, Target)> {
+    let gap = if split_gap > 0.0 && !emoji_pane { split_gap } else { 0.0 };
     let unit = (width - 2.0 * PAD) / (UNITS + gap);
     // The emoji pane's first row is its window pad, not the function
     // row — nothing is skipped there.
@@ -155,7 +206,7 @@ pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, sp
     let mut out = Vec::new();
 
     let (mut x, strip_h) = (PAD, row_unit * STRIP_WEIGHT);
-    for (target, width) in strip() {
+    for (target, width) in strip(docked) {
         out.push((inset(x, PAD, unit * width, strip_h), target));
         x += unit * width;
     }
@@ -189,7 +240,9 @@ pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, sp
         for (i, key) in row.iter().enumerate() {
             let x = PAD + xu * unit + if xu >= split_at { gap * unit } else { 0.0 };
             match key.kind {
-                Kind::Resize => out.push((inset(x, y, unit * key.width, h), Target::Resize)),
+                // Docked: the tail's grip cell is dead — the grip is in
+                // the strip's top corner there.
+                Kind::Resize if !docked => out.push((inset(x, y, unit * key.width, h), Target::Resize)),
                 _ => out.push((inset(x, y, unit * key.width, h), Target::Key(r, i))),
             }
             xu += key.width;
@@ -554,24 +607,70 @@ pub fn common_codes() -> Vec<u16> {
 pub const MEDIA_ROW_DEFAULT: &str =
     "brightnessdown brightnessup kbdillumtoggle previoussong playpause nextsong mute volumedown volumeup sysrq insert delete rfkill sleep search";
 
-/// The function row for `media` mode: `list` names evdev keys which spread
-/// to fill the row. An unparseable or empty list gets the default.
+/// The function row for `media` mode: `list` names what each key does,
+/// which spread to fill the row. A bare name is an evdev key; typed
+/// entries are `key:name`, `cmd:shell`, `url:address` and `app:desktop-id`,
+/// each optionally followed by `|icon-name` for the drawn icon (a URL's
+/// `|` or `||` inside is kept — only a trailing `|name` splits off).
+/// Comma or space separated; a typed entry's value can hold spaces, so
+/// after `kind:` the whole rest of the comma-part is the value. An
+/// unparseable or empty list gets the default; past UNITS keys drop off.
 pub fn media_row(list: &str) -> Vec<Key> {
-    let mut codes: Vec<u16> = list
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|s| !s.is_empty())
-        .filter_map(|name| {
-            let name = name.to_ascii_uppercase();
-            let name = if name.starts_with("KEY_") { name } else { format!("KEY_{name}") };
-            evdev_code(&name)
+    let mut entries: Vec<(u16, Kind)> = list
+        .split(',')
+        .flat_map(|part| {
+            let part = part.trim();
+            let typed = part
+                .split_whitespace()
+                .next()
+                .and_then(|t| t.split_once(':'))
+                .is_some_and(|(kind, _)| matches!(kind.to_ascii_lowercase().as_str(), "key" | "k" | "cmd" | "command" | "sh" | "shell" | "url" | "open" | "link" | "app" | "launch"));
+            if typed { vec![part.to_string()] } else { part.split_whitespace().map(String::from).collect() }
         })
+        .filter_map(|entry| media_entry(&entry))
         .collect();
-    if codes.is_empty() {
+    if entries.is_empty() {
         return media_row(MEDIA_ROW_DEFAULT);
     }
-    codes.truncate(UNITS as usize);
-    let width = UNITS / codes.len() as f32;
-    codes.iter().map(|&code| Key { code, width, kind: Kind::Special(media_label(code)) }).collect()
+    entries.truncate(UNITS as usize);
+    let width = UNITS / entries.len() as f32;
+    entries.into_iter().map(|(code, kind)| Key { code, width, kind }).collect()
+}
+
+/// One `function_row_keys` entry — a key name (`key:` or bare) or a typed
+/// `cmd:`/`url:`/`app:` action, with a trailing `|icon` picked off first.
+fn media_entry(entry: &str) -> Option<(u16, Kind)> {
+    let (body, icon) = match entry.rsplit_once('|') {
+        // Two pipes inside a value (a shell `||`) aren't an icon: only a
+        // single trailing `|word` splits. `cmd:` values can carry either.
+        Some((value, icon)) if !icon.trim().is_empty() && !icon.contains(' ') => (value.trim(), Some(icon.trim().to_string())),
+        _ => (entry, None),
+    };
+    let (kind, value) = body
+        .split_once(':')
+        .map(|(kind, value)| (kind.trim().to_ascii_lowercase(), value.trim()))
+        .unwrap_or_else(|| ("key".to_string(), body.trim()));
+    if value.is_empty() {
+        return None;
+    }
+    let evdev = |name: &str| {
+        let name = name.to_ascii_uppercase();
+        let name = if name.starts_with("KEY_") { name } else { format!("KEY_{name}") };
+        evdev_code(&name)
+    };
+    match kind.as_str() {
+        "key" | "k" => evdev(value).map(|code| {
+            let kind = match icon {
+                Some(icon) => Kind::Action(Action::Key { code, icon: Some(icon) }),
+                None => Kind::Special(media_label(code)),
+            };
+            (code, kind)
+        }),
+        "cmd" | "command" | "sh" | "shell" => Some((0, Kind::Action(Action::Shell { cmd: value.to_string(), icon }))),
+        "url" | "open" | "link" => Some((0, Kind::Action(Action::Open { url: value.to_string(), icon }))),
+        "app" | "launch" => Some((0, Kind::Action(Action::Launch { id: value.to_string(), icon }))),
+        _ => evdev(body).map(|code| (code, Kind::Special(media_label(code)))),
+    }
 }
 
 /// A media row key's label — the text drawn when no theme icon resolves.
@@ -604,7 +703,7 @@ fn media_label(code: u16) -> &'static str {
         224 => "Bri−",
         225 => "Bri+",
         226 => "Media",
-        228 | 229 | 230 => "Kbd",
+        228..=230 => "Kbd",
         245 => "Disp",
         247 => "RF",
         158 => "Back",
@@ -634,7 +733,7 @@ pub fn media_icon(code: u16) -> Option<&'static [&'static str]> {
         224 => &["display-brightness-low-symbolic", "display-brightness-symbolic", "brightness-low"],
         225 => &["display-brightness-high-symbolic", "display-brightness-symbolic", "brightness-high"],
         243 | 244 => &["display-brightness-symbolic", "brightness-high"],
-        228 | 229 | 230 => &["input-keyboard-symbolic", "input-keyboard"],
+        228..=230 => &["input-keyboard-symbolic", "input-keyboard"],
         142 | 205 => &["system-suspend-symbolic", "system-suspend"],
         152 => &["system-lock-screen-symbolic", "system-lock-screen"],
         245 => &["video-display-symbolic", "video-display"],
@@ -898,8 +997,10 @@ mod tests {
 
     #[test]
     fn strip_is_fifteen_units() {
-        let total: f32 = super::strip().iter().map(|(_, w)| w).sum();
-        assert!((total - super::UNITS).abs() < 1e-4, "strip width {total}");
+        for docked in [false, true] {
+            let total: f32 = super::strip(docked).iter().map(|(_, w)| w).sum();
+            assert!((total - super::UNITS).abs() < 1e-4, "strip width {total}");
+        }
     }
 
     #[test]
@@ -907,7 +1008,7 @@ mod tests {
         use super::Target;
         for function_row in [false, true] {
             let (w, h) = (1000.0, super::proportional_height(1000.0, function_row, false));
-            let t = super::targets(w, h, function_row, false, false, &super::rows(true, true, true));
+            let t = super::targets(w, h, function_row, false, 0.0, false, &super::rows(true, true, true));
             for (i, (a, _)) in t.iter().enumerate() {
                 for (b, _) in &t[i + 1..] {
                     let overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -938,6 +1039,11 @@ mod tests {
             ("url", include_str!("../layouts/url.txt")),
         ] {
             let pane = super::parse(text).unwrap_or_else(|| panic!("{name} parses"));
+            // The numpad is narrow on purpose — the floating keyboard
+            // shrinks to fit it.
+            if name == "numpad" {
+                continue;
+            }
             for row in &pane.rows {
                 let total: f32 = row.iter().map(|k| k.width).sum();
                 assert!((total - super::UNITS).abs() < 1e-4, "{name} row width {total}");
@@ -1015,5 +1121,42 @@ mod tests {
         assert!(!super::media_row(super::MEDIA_ROW_DEFAULT).is_empty());
         // Over-long lists trim to the row.
         assert_eq!(super::media_row("f1 ".repeat(20).as_str()).len(), super::UNITS as usize);
+    }
+
+    #[test]
+    fn media_row_parses_typed_entries() {
+        use super::{Action, Kind};
+        let row = super::media_row("mute, cmd:notify-send 'hi there', url:https://kde.org, app:org.kde.dolphin, key:playpause|media-play");
+        assert_eq!(row.len(), 5);
+        // A command keeps its spaces, a custom icon splits off the end.
+        match &row[1].kind {
+            Kind::Action(Action::Shell { cmd, icon }) => {
+                assert_eq!(cmd, "notify-send 'hi there'");
+                assert_eq!(icon.as_deref(), None);
+            }
+            _ => panic!("cmd entry parsed as {:?}", row[1].kind),
+        }
+        match &row[2].kind {
+            Kind::Action(Action::Open { url, .. }) => assert_eq!(url, "https://kde.org"),
+            _ => panic!("url entry parsed as {:?}", row[2].kind),
+        }
+        match &row[3].kind {
+            Kind::Action(Action::Launch { id, .. }) => assert_eq!(id, "org.kde.dolphin"),
+            _ => panic!("app entry parsed as {:?}", row[3].kind),
+        }
+        match &row[4].kind {
+            Kind::Action(Action::Key { code, icon }) => {
+                assert_eq!(*code, 164);
+                assert_eq!(icon.as_deref(), Some("media-play"));
+            }
+            _ => panic!("key: entry parsed as {:?}", row[4].kind),
+        }
+        assert_eq!(row[4].code, 164);
+        // A typed entry's fallback label exists; the icon list has a name.
+        let action = match &row[1].kind {
+            Kind::Action(a) => a,
+            _ => panic!(),
+        };
+        assert!(!action.label().is_empty() && !action.icon_names().is_empty());
     }
 }

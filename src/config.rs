@@ -62,6 +62,8 @@ pub struct Config {
     pub x: i32,
     pub y: i32,
     pub width: u32,
+    /// The key area's width on an unsplit docked panel (margins stay blank).
+    pub dock_width: u32,
     pub height: u32,
     pub opacity: f32,
     pub suggestions: bool,
@@ -100,8 +102,10 @@ pub struct Config {
     pub function_row_keys: String,
     /// Numpad/email/URL panes come up on matching input fields.
     pub adaptive_layouts: bool,
-    /// Rows split into left and right thumb clusters.
+    /// Rows split into left and right thumb clusters (a docked layout).
     pub split: bool,
+    /// The thumb clusters' gap in split mode, in key units.
+    pub split_gap: f32,
     /// `floating` is a movable overlay; `docked` is a bottom panel KWin
     /// manages, like the lock-screen keyboard.
     pub mode: String,
@@ -148,6 +152,7 @@ impl Default for Config {
             x: 45,
             y: 45,
             width: 936,
+            dock_width: 936,
             height: 343,
             opacity: 0.88,
             suggestions: true,
@@ -169,6 +174,7 @@ impl Default for Config {
             function_row_keys: crate::layout::MEDIA_ROW_DEFAULT.to_string(),
             adaptive_layouts: true,
             split: false,
+            split_gap: crate::layout::SPLIT_GAP,
             mode: "floating".to_string(),
             auto_caps: true,
             double_space_period: true,
@@ -245,6 +251,7 @@ impl Config {
                 "x" => config.x = value.parse().unwrap_or(config.x),
                 "y" => config.y = value.parse().unwrap_or(config.y),
                 "width" => config.width = value.parse().unwrap_or(config.width),
+                "dock_width" => config.dock_width = value.parse().unwrap_or(config.dock_width),
                 "height" => config.height = value.parse().unwrap_or(config.height),
                 "opacity" => config.opacity = value.parse::<f32>().unwrap_or(config.opacity).clamp(0.3, 1.0),
                 "suggestions" => config.suggestions = value == "true",
@@ -265,6 +272,7 @@ impl Config {
                 "function_row_keys" => config.function_row_keys = value.to_string(),
                 "adaptive_layouts" => config.adaptive_layouts = value == "true",
                 "split" => config.split = value == "true",
+                "split_gap" => config.split_gap = value.parse::<f32>().unwrap_or(config.split_gap).clamp(0.0, 8.0),
                 "mode" => config.mode = value.to_string(),
                 "auto_caps" => config.auto_caps = value == "true",
                 "double_space_period" => config.double_space_period = value == "true",
@@ -292,10 +300,11 @@ impl Config {
     pub fn save(&self) {
         let _ = fs::create_dir_all(config_dir());
         let text = format!(
-            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\nauto_show_tablet_only = {}\ntheme = {}\nstart_visible = {}\nmodifier_tap = {}\nhold_alternates = {}\nsymbol_hints = {}\nsymbols_enabled = {}\nkey_preview = {}\narrow_nav = {}\nsymbols_preset = {}\nauto_caps = {}\ndouble_space_period = {}\npunct_hold = {}\nspacebar_cursor = {}\nkey_repeat_delay = {}\nkey_repeat_interval = {}\nbackspace_swipe = {}\nkey_sound = {}\nkey_sound_volume = {}\nkey_vibrate = {}\nkey_vibrate_ms = {}\ntap_modifiers = {}\ncaps_double_tap_ms = {}\nswipe_deadzone = {}\nbackspace_swipe_distance = {}\nspacebar_accel = {}\nspacebar_accel_level = {}\nfunction_row_mode = {}\nfunction_row_keys = {}\nadaptive_layouts = {}\nsplit = {}\nmode = {}\n",
+            "x = {}\ny = {}\nwidth = {}\ndock_width = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\nauto_show_tablet_only = {}\ntheme = {}\nstart_visible = {}\nmodifier_tap = {}\nhold_alternates = {}\nsymbol_hints = {}\nsymbols_enabled = {}\nkey_preview = {}\narrow_nav = {}\nsymbols_preset = {}\nauto_caps = {}\ndouble_space_period = {}\npunct_hold = {}\nspacebar_cursor = {}\nkey_repeat_delay = {}\nkey_repeat_interval = {}\nbackspace_swipe = {}\nkey_sound = {}\nkey_sound_volume = {}\nkey_vibrate = {}\nkey_vibrate_ms = {}\ntap_modifiers = {}\ncaps_double_tap_ms = {}\nswipe_deadzone = {}\nbackspace_swipe_distance = {}\nspacebar_accel = {}\nspacebar_accel_level = {}\nfunction_row_mode = {}\nfunction_row_keys = {}\nadaptive_layouts = {}\nsplit = {}\nsplit_gap = {}\nmode = {}\n",
             self.x,
             self.y,
             self.width,
+            self.dock_width,
             self.height,
             self.opacity,
             self.suggestions,
@@ -333,6 +342,7 @@ impl Config {
             self.function_row_keys,
             self.adaptive_layouts,
             self.split,
+            self.split_gap,
             self.mode,
         );
         if let Err(err) = write_atomic(&Self::path(), &text) {

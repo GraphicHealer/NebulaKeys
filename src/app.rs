@@ -62,7 +62,7 @@ use crate::feedback::Feedback;
 use crate::icons::Icons;
 use crate::keymap::SystemKeymap;
 use crate::keys::Keys;
-use crate::layout::{self, Key, Kind, Rect, SUGGESTION_SLOTS, Target};
+use crate::layout::{self, Action, Key, Kind, Rect, SUGGESTION_SLOTS, Target};
 use crate::modifiers::Latch;
 use crate::predict::{self, Predictor};
 use crate::render::{Renderer, Rgba, rgba_to_argb};
@@ -142,6 +142,9 @@ enum Drag {
     /// Scrolls the category rail; the same direct-follow model as the
     /// main grid's drag, on the rail's own offset.
     Rail { last_y: f64 },
+    /// The docked grip: sideways sizes the key area (or the split gap),
+    /// up/down the dock's height.
+    Dock { start_local: (f64, f64), start_size: (u32, u32), start_gap: f32, split: bool },
 }
 
 /// A held key: a long press if it stays down, a tap if released first.
@@ -170,6 +173,9 @@ enum HoldKind {
     /// The spacebar: firing starts the cursor slide; released first it's
     /// a tap, so the key types on release like a modifier's.
     Cursor,
+    /// The move grip: staying inside the deadzone until the timer fires
+    /// cycles the layout; a drag out of it becomes the move.
+    Layout,
 }
 
 /// What a character press computed but did not send: held back while its
@@ -383,6 +389,10 @@ pub struct App {
     /// `ABC` on an adaptive pane mutes it until the field's kind changes —
     /// the user asked for letters.
     adaptive_off: bool,
+    /// A pane narrower than the alpha layout (the number field's numpad)
+    /// shrinks the floating keyboard to fit; `None` draws it at the
+    /// configured size.
+    adaptive_size: Option<(u32, u32)>,
     /// The 🕘 page's emoji, newest first.
     emoji_recent: Vec<String>,
     /// The emoji pane's full scrollable grid: recents, then each
@@ -425,6 +435,10 @@ pub struct App {
     /// Whether the surface's input region is the split keys' union —
     /// set by `apply_input_region`, reset when the surface is remade.
     region_split: bool,
+    /// The docked surface's input region when the key area is narrower
+    /// than the output: `Some((x, width))` — clicks in the margins pass
+    /// through like the split gap's.
+    region_area: Option<(f32, f32)>,
     /// Desktop prefers dark (from the portal); used when the theme follows the system.
     system_dark: bool,
     /// The desktop's KDE colour scheme, for the "Match system theme" option.
@@ -619,6 +633,15 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
                 if purpose != app.field_purpose {
                     app.field_purpose = purpose;
                     app.adaptive_off = false;
+                }
+                // Date, time and datetime fields type digits but KWin never
+                // asks for a keyboard for them, so willShowOnActive's answer
+                // can't open the keyboard — treat the purpose itself as the
+                // request and let auto-show's gates decide.
+                if matches!(purpose, 10..=12) && !app.locked() && !app.shown() && app.sink.in_field() && app.auto_show_allowed() {
+                    app.will_show_pending = None;
+                    app.will_show = Some(true);
+                    app.queue_auto_show();
                 }
                 app.sync_layout();
                 if sensitive {
@@ -839,6 +862,7 @@ pub fn run(mode: Mode) -> bool {
         pane_name: "symbols".to_string(),
         field_purpose: 0,
         adaptive_off: false,
+        adaptive_size: None,
         emoji_recent: {
             let mut recents: Vec<String> = std::fs::read_to_string(crate::config::data_dir().join("emoji-recent.txt"))
                 .map(|text| text.split_whitespace().map(String::from).take(EMOJI_RECENT_MAX).collect())
@@ -881,6 +905,7 @@ pub fn run(mode: Mode) -> bool {
         renderer: Renderer::new(),
         hits: Vec::new(),
         region_split: false,
+        region_area: None,
         system_dark: true,
         system_colors: if matches!(mode, Mode::Render { theme: ThemeChoice::SystemColors, .. }) { kde::system_colors_now() } else { None },
         exit: false,
@@ -1123,6 +1148,7 @@ impl App {
                 self.config.function_row_keys = saved.function_row_keys;
                 self.config.adaptive_layouts = saved.adaptive_layouts;
                 self.config.split = saved.split;
+                self.config.split_gap = saved.split_gap;
                 self.config.mode = saved.mode;
                 // Rebuilt: it holds open devices and the click's volume.
                 self.feedback = Feedback::new(saved.key_sound, saved.key_sound_volume, saved.key_vibrate, saved.key_vibrate_ms);
@@ -1254,7 +1280,36 @@ impl App {
 
     /// The size the keyboard is drawn at, in surface units.
     fn size(&self) -> (u32, u32) {
-        if self.locked() { self.lock_size } else { (self.config.width, self.config.height) }
+        if self.locked() {
+            self.lock_size
+        } else if let Some(size) = self.adaptive_size {
+            size
+        } else if self.docked() {
+            // The dock spans its output edge to edge; the key area centres
+            // inside it at the configured width.
+            (self.output_size().map(|(w, _)| w.max(MIN_W as i32) as u32).unwrap_or(self.config.width), self.config.height)
+        } else {
+            (self.config.width, self.config.height)
+        }
+    }
+
+    /// Where the key layout sits inside the surface, as `(x, width)`:
+    /// centred at the configured width on an unsplit dock, the whole
+    /// surface floating and on a split dock.
+    fn key_area(&self) -> (f32, f32) {
+        let (w, _) = self.size();
+        if self.docked() && !self.locked() && !self.config.split {
+            let kw = (self.config.dock_width as f32).clamp(MIN_W as f32, (w as f32 - 2.0 * layout::PAD).max(MIN_W as f32));
+            (((w as f32 - kw) / 2.0).max(layout::PAD), kw)
+        } else {
+            (0.0, w as f32)
+        }
+    }
+
+    /// Thumb clusters at the surface edges — only as a docked shape now;
+    /// the lock screen's panel docks the same way. Panes stay whole.
+    fn split_active(&self) -> bool {
+        self.config.split && (self.docked() || self.locked()) && self.pane_active.is_none()
     }
 
     /// The lock screen's password field sits a little below the middle, and
@@ -1389,6 +1444,7 @@ impl App {
             self.configured = false;
         }
         self.region_split = false;
+        self.region_area = None;
         self.below_menu = false;
         self.frame_pending = false;
         // Saved right after this event: at logout KWin terminates the process,
@@ -1412,6 +1468,7 @@ impl App {
         }
         let panel = input_panel.get_input_panel_surface(&surface, &self.qh, ProtocolData);
         panel.set_toplevel(&output, zwp_input_panel_surface_v1::Position::CenterBottom as u32);
+        self.panel_output = Some(output);
         self.dock = Some((surface, panel));
         self.configured = true;
         self.frame_pending = false;
@@ -1473,6 +1530,7 @@ impl App {
             surface.destroy();
         }
         self.region_split = false;
+        self.region_area = None;
         self.panel_output = None;
         self.pool = None;
         self.configured = false;
@@ -1664,7 +1722,7 @@ impl App {
 
     fn send_impl(&mut self, outputs: Vec<Output>, tick: bool) {
         // A repeat, popup pick, or undo has no key press of its own to tick.
-        if tick && outputs.iter().any(|o| matches!(o, Output::Text(_) | Output::Key { .. } | Output::Replace { .. })) {
+        if tick && outputs.iter().any(|o| matches!(o, Output::Text(_) | Output::Key { .. } | Output::Replace { .. } | Output::Action(_))) {
             self.feedback.tick();
         }
         // An emoji typed on the emoji pane tops the 🕘 recents.
@@ -1684,6 +1742,8 @@ impl App {
                         self.confirm_learning(false);
                     }
                 }
+                // A media row action: it runs here, the field sees nothing.
+                Output::Action(action) => self.run_action(action),
                 output => {
                     self.own_output_at = Some(Instant::now());
                     let deleted = if let Output::Replace { delete, .. } = &output { delete.clone() } else { String::new() };
@@ -1699,6 +1759,20 @@ impl App {
             }
         }
         self.update_suggestions();
+    }
+
+    /// A media row `cmd:`/`url:`/`app:` entry fires here — the key's
+    /// output is `Output::Action`, and nothing goes to the field.
+    fn run_action(&mut self, action: Action) {
+        match action {
+            // A `key:name|icon` entry: the code still taps through uinput.
+            Action::Key { code, .. } => {
+                self.sink.send(Output::Key { code, held: vec![] }, self.keymap.as_mut());
+            }
+            Action::Shell { cmd, .. } => kde::spawn_command(&cmd),
+            Action::Open { url, .. } => kde::spawn_open(&url),
+            Action::Launch { id, .. } => kde::spawn_app(&id),
+        }
     }
 
     /// Learn the finished words that their field shows right before the
@@ -1829,7 +1903,9 @@ impl App {
         }
         Some(
             match self.field_purpose {
-                2 | 3 | 4 | 9 => "numpad",
+                // Digits/number/phone/PIN — and date, time and datetime:
+                // those fields take digits and separators, which is the pad.
+                2 | 3 | 4 | 9..=12 => "numpad",
                 5 => "url",
                 6 => "email",
                 13 => "symbols-cmd",
@@ -2096,7 +2172,44 @@ impl App {
         }
         self.hover = None;
         self.pressed = None;
+        self.apply_adaptive_size();
         self.layout_hits();
+        self.dirty = true;
+    }
+
+    /// A pane narrower than the alpha layout (the number field's numpad)
+    /// resizes the floating keyboard down to fit; leaving it restores the
+    /// configured size. Docked and locked stay put — their size is a
+    /// shell-arranged band, not a floating box.
+    fn apply_adaptive_size(&mut self) {
+        let want = if self.pane_active.is_none() || self.docked() || self.locked() {
+            None
+        } else {
+            // The pane's own width — the function row rides on top but
+            // doesn't count.
+            let units = self
+                .rows
+                .iter()
+                .skip(usize::from(self.config.function_row))
+                .map(|row| row.iter().map(|k| k.width).sum::<f32>())
+                .fold(0.0f32, f32::max);
+            (units > 0.0 && units < layout::UNITS * 0.85).then(|| {
+                let ratio = units / layout::UNITS;
+                (
+                    (self.config.width as f32 * ratio).round().max(MIN_W as f32) as u32,
+                    (self.config.height as f32 * ratio).round().max(MIN_H as f32) as u32,
+                )
+            })
+        };
+        if want == self.adaptive_size {
+            return;
+        }
+        self.adaptive_size = want;
+        if let Some(layer) = &self.layer {
+            let (w, h) = self.size();
+            layer.set_size(w, h);
+            layer.commit();
+        }
         self.dirty = true;
     }
 
@@ -2260,6 +2373,12 @@ impl App {
             if matches!(app.hold.as_ref().map(|h| &h.kind), Some(HoldKind::Emoji(_) | HoldKind::Cat(_))) {
                 return TimeoutAction::Drop;
             }
+            // The move grip held past the deadzone's span: switch layouts.
+            if matches!(app.hold.as_ref().map(|h| &h.kind), Some(HoldKind::Layout)) {
+                app.hold.take();
+                app.cycle_layout();
+                return TimeoutAction::Drop;
+            }
             let code = app.rows[row][index].code;
             // A tap-cycling modifier's hold is for two-thumb chords — no
             // long-press action (double-tap is caps now); the release still
@@ -2368,33 +2487,52 @@ impl App {
 
     /// Split mode restricts the surface's input region to the keys, so
     /// the thumb gap doesn't eat touches meant for what's behind it.
+    /// The surface's input region: the whole surface normally; on a split
+    /// layout the union of key rects (the middle gap passes clicks); on an
+    /// unsplit dock narrower than the output, the centred key area (the
+    /// margins pass clicks the same way).
     fn apply_input_region(&mut self) {
-        let split = self.config.split && self.pane_active.is_none();
-        if split == self.region_split {
+        let split = self.split_active();
+        let (kx, kw) = self.key_area();
+        let area = (!split && kx > 0.5).then_some((kx, kw));
+        if split == self.region_split && area == self.region_area {
             return;
         }
         let Some(surface) = self.surface() else { return };
-        if split {
+        if split || area.is_some() {
             let region = self.compositor.wl_compositor().create_region(&self.qh, ProtocolData);
-            for (rect, _) in &self.hits {
-                let x0 = rect.x.floor() as i32;
-                let y0 = rect.y.floor() as i32;
-                region.add(x0, y0, (rect.x + rect.w).ceil() as i32 - x0, (rect.y + rect.h).ceil() as i32 - y0);
+            if let Some((ax, aw)) = area {
+                let (_, sh) = self.size();
+                region.add(ax.floor() as i32, 0, aw.ceil() as i32, sh as i32);
+            } else {
+                for (rect, _) in &self.hits {
+                    let x0 = rect.x.floor() as i32;
+                    let y0 = rect.y.floor() as i32;
+                    region.add(x0, y0, (rect.x + rect.w).ceil() as i32 - x0, (rect.y + rect.h).ceil() as i32 - y0);
+                }
             }
             surface.set_input_region(Some(&region));
             region.destroy();
-            self.region_split = true;
         } else {
             surface.set_input_region(None);
-            self.region_split = false;
         }
+        self.region_split = split;
+        self.region_area = area;
     }
 
     fn layout_hits(&mut self) {
-        let (w, h) = self.size();
-        let (w, h) = (w as f32, h as f32);
-        let split = self.config.split && self.pane_active.is_none();
-        self.hits = layout::targets(w, h, self.config.function_row, self.pane_active.as_deref() == Some("emoji"), split, &self.rows);
+        let (_, h) = self.size();
+        let (kx, kw) = self.key_area();
+        let h = h as f32;
+        let emoji_pane = self.pane_active.as_deref() == Some("emoji");
+        let split_gap = if self.split_active() { self.config.split_gap } else { 0.0 };
+        let docked = self.docked() && !self.locked();
+        self.hits = layout::targets(kw, h, self.config.function_row, emoji_pane, split_gap, docked, &self.rows);
+        if kx != 0.0 {
+            for (rect, _) in &mut self.hits {
+                rect.x += kx;
+            }
+        }
         self.apply_input_region();
         // On the lock screen KWin places the keyboard and shows or hides it,
         // so the grip, × and the resize corner aren't drawn.
@@ -2452,6 +2590,10 @@ impl App {
     /// a smaller monitor, the saved position (or size) may no longer fit, and a
     /// panel whose move handle is off-screen can't be dragged back.
     fn fit_to_output(&mut self) {
+        if self.docked() {
+            self.dirty = true;
+            return;
+        }
         if self.locked() {
             // The screen's size can arrive after the lock-screen panel is made
             // (when KWin starts us while the screen is locked): size it again.
@@ -2680,7 +2822,11 @@ impl App {
 
         let alpha = (self.config.opacity * 255.0) as u8;
         let bg = Rgba(p.bg.0, p.bg.1, p.bg.2, alpha);
-        self.renderer.fill_round_rect(pixmap, 0.0, 0.0, pw as f32, ph as f32, 12.0 * f, bg);
+        // The dock's surface spans the output but only its key area is
+        // painted — the margins stay transparent, matching the clicks
+        // that pass through them.
+        let (kx, kw) = self.key_area();
+        self.renderer.fill_round_rect(pixmap, kx * f, 0.0, kw * f, ph as f32, 12.0 * f, bg);
         // key_preview: the pressed key's glyph floats above it, captured in
         // the loop and drawn after it so no other key covers the bubble.
         let mut preview: Option<(Rect, String)> = None;
@@ -2786,6 +2932,9 @@ impl App {
                             } else {
                                 small = label.chars().count() > 1;
                                 corner = self.shortcut_corner(key.code);
+                                // A URL or search field's Enter is "go":
+                                // the spyglass stands for ⏎.
+                                let label: &str = if key.code == layout::KEY_ENTER && self.field_purpose == 5 { "@search" } else { label };
                                 (p.key_special, label.to_string())
                             }
                         }
@@ -2830,6 +2979,12 @@ impl App {
                             } else {
                                 (p.key_special, "?123".to_string())
                             }
+                        }
+                        // A media row action — its theme icon is drawn
+                        // after the match; this is the label fallback.
+                        Kind::Action(action) => {
+                            small = true;
+                            (p.key_special, action.label().to_string())
                         }
                         // Jumps to another pane; label by destination.
                         // The lit one is the category the page shows.
@@ -2916,16 +3071,20 @@ impl App {
                 self.renderer.blit(pixmap, icon, ix, iy);
                 continue;
             }
-            // Media row keys prefer the theme's icon, label as fallback.
-            if let Target::Key(r, i) = target
-                && let Some(code) = self.rows.get(r).and_then(|row| row.get(i)).map(|k| k.code)
-                && let Some(names) = layout::media_icon(code)
-                && let Some(icon) = self.icons.any(names, (h * 0.62) as u32)
-            {
-                let ix = x + (w - icon.width() as f32) / 2.0;
-                let iy = y + (h - icon.height() as f32) / 2.0;
-                self.renderer.blit(pixmap, icon, ix, iy);
-                continue;
+            // Media row keys prefer the theme's icon, label as fallback —
+            // an action's names, or the code's table for a plain key.
+            if let Target::Key(r, i) = target {
+                let names: Vec<String> = match &self.rows[r][i].kind {
+                    Kind::Action(action) => action.icon_names().into_iter().map(str::to_string).collect(),
+                    _ => layout::media_icon(self.rows[r][i].code).map(|names| names.iter().map(|s| s.to_string()).collect()).unwrap_or_default(),
+                };
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                if let Some(icon) = self.icons.any(&refs, (h * 0.62) as u32) {
+                    let ix = x + (w - icon.width() as f32) / 2.0;
+                    let iy = y + (h - icon.height() as f32) / 2.0;
+                    self.renderer.blit(pixmap, icon, ix, iy);
+                    continue;
+                }
             }
             let icon_drawn = self.draw_icon(pixmap, &label, x, y, w, h, f, fill, text_color);
             if !icon_drawn && !label.is_empty() {
@@ -3080,13 +3239,27 @@ impl App {
             "←" => self.renderer.fill_polygon(pixmap, &[(cx - r, cy), (cx + r * 0.6, cy - r), (cx + r * 0.6, cy + r)], color),
             "→" => self.renderer.fill_polygon(pixmap, &[(cx + r, cy), (cx - r * 0.6, cy - r), (cx - r * 0.6, cy + r)], color),
             "@move" => {
-                // 2x3 grip dots
-                for dx in [-0.45, 0.45] {
-                    for dy in [-0.9, 0.0, 0.9] {
-                        let (px, py) = (cx + dx * r, cy + dy * r);
-                        self.renderer.fill_round_rect(pixmap, px - 1.6 * f, py - 1.6 * f, 3.2 * f, 3.2 * f, 1.6 * f, dim);
-                    }
+                // Crossed arrows — the grip drags in any direction.
+                let (head_len, head_half) = (r * 0.5, r * 0.34);
+                for (dx, dy) in [(0.0f32, -1.0f32), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
+                    let tip = (cx + dx * r, cy + dy * r);
+                    let base = (tip.0 - dx * head_len, tip.1 - dy * head_len);
+                    let (px, py) = (-dy, dx);
+                    self.renderer.fill_polygon(pixmap, &[tip, (base.0 + px * head_half, base.1 + py * head_half), (base.0 - px * head_half, base.1 - py * head_half)], dim);
                 }
+                self.renderer.line(pixmap, (cx, cy - r * 0.55), (cx, cy + r * 0.55), 1.6 * f, dim);
+                self.renderer.line(pixmap, (cx - r * 0.55, cy), (cx + r * 0.55, cy), 1.6 * f, dim);
+            }
+            "@search" => {
+                // A spyglass: the ring is a round-capped stroke, the
+                // handle a diagonal line off its edge. On a URL/search
+                // field's Enter — "go".
+                let d = r * 1.1;
+                let (lx, ly) = (cx - d * 0.65, cy - d * 0.68);
+                self.renderer.stroke_round_rect(pixmap, lx, ly, d, d, d / 2.0, 1.9 * f, dim);
+                let s = std::f32::consts::FRAC_1_SQRT_2;
+                let (hx, hy) = (lx + d / 2.0 + s * d * 0.42, ly + d / 2.0 + s * d * 0.42);
+                self.renderer.line(pixmap, (hx, hy), (hx + r * 0.42, hy + r * 0.42), 2.1 * f, dim);
             }
             "@resize" => {
                 // Two-headed diagonal arrow (top-left to bottom-right), matching
@@ -3325,7 +3498,7 @@ impl App {
                 self.feedback.tick();
                 self.start_hold(0, 0, HoldKind::Cat(name));
             }
-            Target::Move if button == BTN_LEFT => self.start_move(),
+            Target::Move if button == BTN_LEFT => self.press_move(),
             Target::Emoji if button == BTN_LEFT => {
                 self.feedback.tick();
                 if self.pane_active.as_deref() == Some("emoji") {
@@ -3345,12 +3518,14 @@ impl App {
                 self.sync_layout();
             }
             Target::Resize => {
-                // Free resize with a right-drag. On-screen modifiers are for typing
-                // and don't change what the grip does.
-                self.drag = Some(Drag::Resize {
-                    start_local: self.pointer_pos,
-                    start_size: (self.config.width, self.config.height),
-                    free: button == BTN_RIGHT,
+                // On the dock the grip sizes the key area sideways and the
+                // band's height; floating, the bottom-right corner resizes.
+                // Free resize with a right-drag. On-screen modifiers are for
+                // typing and don't change what the grip does.
+                self.drag = Some(if self.docked() && !self.locked() {
+                    Drag::Dock { start_local: self.pointer_pos, start_size: (self.config.dock_width, self.config.height), start_gap: self.config.split_gap, split: self.split_active() }
+                } else {
+                    Drag::Resize { start_local: self.pointer_pos, start_size: (self.config.width, self.config.height), free: button == BTN_RIGHT }
                 });
             }
             Target::Hide if button == BTN_LEFT => {
@@ -3398,6 +3573,42 @@ impl App {
                 TimeoutAction::Drop
             })
             .ok();
+    }
+
+    /// The move grip press: hold it (no slide past the deadzone) to cycle
+    /// the layout — floating, docked, docked-split — or slide to move.
+    /// The drag only begins once the deadzone is crossed, in `on_motion`.
+    fn press_move(&mut self) {
+        self.start_hold(0, 0, HoldKind::Layout);
+    }
+
+    /// The move grip's hold cycles the shape: floating → docked → docked
+    /// with thumb clusters → floating. `hold → cycle` is the switcher.
+    fn cycle_layout(&mut self) {
+        if self.locked() || self.input_panel.is_none() {
+            return;
+        }
+        self.feedback.tick();
+        if self.docked() && !self.config.split {
+            self.config.split = true;
+        } else if self.docked() {
+            self.config.split = false;
+            self.config.mode = "floating".to_string();
+        } else {
+            self.config.mode = "docked".to_string();
+        }
+        self.config_dirty = true;
+        if !self.shown() {
+            return;
+        }
+        if self.dock.is_some() != (self.config.mode == "docked") {
+            self.hide();
+            self.show();
+        } else {
+            // A split flip on the dock is a relayout, not a new surface.
+            self.layout_hits();
+            self.dirty = true;
+        }
     }
 
     fn start_move(&mut self) {
@@ -3463,7 +3674,7 @@ impl App {
         if let Some(drag) = self.drag.take() {
             // Only position/size drags write the config back; an emoji
             // scroll changes nothing about where the surface sits.
-            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. });
+            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. });
         }
         self.pressed = None;
         self.dirty = true;
@@ -3486,7 +3697,7 @@ impl App {
         if let Some(drag) = self.drag.take() {
             // Only position/size drags write the config back; an emoji
             // scroll changes nothing about where the surface sits.
-            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. });
+            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. });
         }
         self.pressed = None;
         self.hover = None;
@@ -3556,13 +3767,44 @@ impl App {
         if let Some(drag) = self.drag.take() {
             // Only position/size drags write the config back; an emoji
             // scroll changes nothing about where the surface sits.
-            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. });
+            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. });
         }
         self.pressed = None;
         self.dirty = true;
     }
 
     fn on_motion(&mut self) {
+        // The move grip's deadzone: crossing it cancels the layout-cycle
+        // hold and starts the drag. On the dock there's no move to start.
+        if self.drag.is_none()
+            && matches!(self.pressed, Some(Target::Move))
+            && (self.pointer_pos.0 - self.press_at.0).hypot(self.pointer_pos.1 - self.press_at.1) > self.config.swipe_deadzone as f64
+        {
+            if let Some(hold) = self.hold.take() {
+                self.loop_handle.remove(hold.token);
+            }
+            if !self.docked() {
+                self.start_move();
+            }
+        }
+        if let Some(&Drag::Dock { start_local, start_size, start_gap, split }) = self.drag.as_ref() {
+            let dx = (self.pointer_pos.0 - start_local.0) as f32;
+            let dy = (self.pointer_pos.1 - start_local.1) as f32;
+            let (ow, oh) = self.output_size().unwrap_or((MAX_SIDE as i32, MAX_SIDE as i32));
+            if split {
+                // Sideways widens the thumb gap in key units; up grows the dock.
+                let unit = (self.size().0 as f32 - 2.0 * layout::PAD) / layout::UNITS;
+                self.config.split_gap = (start_gap + dx / unit.max(1.0)).clamp(0.0, 8.0);
+            } else {
+                // Centred: a pixel sideways grows the key area on both sides.
+                self.config.dock_width = (start_size.0 as f32 + 2.0 * dx).round().clamp(MIN_W as f32, (ow as f32 - 2.0 * layout::PAD).max(MIN_W as f32)) as u32;
+            }
+            self.config.height = (start_size.1 as f32 - dy).round().clamp(MIN_H as f32, (oh as f32 * 0.75).max(MIN_H as f32)) as u32;
+            self.layout_hits();
+            self.config_dirty = true;
+            self.dirty = true;
+            return;
+        }
         if let Some(&Drag::Resize { start_local, start_size, free }) = self.drag.as_ref() {
             let target = (
                 start_size.0 as f32 + (self.pointer_pos.0 - start_local.0) as f32,
@@ -3717,7 +3959,8 @@ impl App {
         let room = |output: i32, at: i32| (output - at).min(MAX_SIDE as i32) as f32;
         let max = (room(ow, self.config.x), room(oh, self.config.y));
         let min = (MIN_W as f32, MIN_H as f32);
-        let (w, h) = layout::resize(target, free, self.config.function_row, self.config.split && self.pane_active.is_none(), min, max);
+        // Split is a docked shape — a floating drag resizes whole rows.
+        let (w, h) = layout::resize(target, free, self.config.function_row, false, min, max);
         if (w, h) == (self.config.width, self.config.height) {
             return;
         }
@@ -3726,8 +3969,9 @@ impl App {
             layer.commit();
         } else if self.dock.is_some() {
             // No configure comes on an input panel — its size is the
-            // buffer's, so set it directly and redraw.
-            (self.config.width, self.config.height) = (w, h);
+            // buffer's, so set it directly and redraw. `w` is the centred
+            // key area's width here; the surface stays output-wide.
+            (self.config.dock_width, self.config.height) = (w.min(ow.max(0) as u32), h);
             self.layout_hits();
             self.config_dirty = true;
             self.dirty = true;
@@ -3814,6 +4058,7 @@ impl OutputHandler for App {
                 surface.destroy();
             }
             self.region_split = false;
+            self.region_area = None;
             if let Some(other) = self.output_state.outputs().next() {
                 self.create_dock_panel(other);
             }
@@ -3847,7 +4092,7 @@ impl LayerShellHandler for App {
     }
 
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface, configure: LayerSurfaceConfigure, _: u32) {
-        if configure.new_size.0 > 0 {
+        if configure.new_size.0 > 0 && !self.docked() {
             self.config.width = configure.new_size.0;
         }
         if configure.new_size.1 > 0 {

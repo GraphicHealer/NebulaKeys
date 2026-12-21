@@ -906,7 +906,8 @@ impl Sink {
                     self.type_keys(&text, keymap);
                 }
             },
-            Output::Learn(_) | Output::LearnPair(..) => {}
+            // The app runs these itself; the field sees nothing.
+            Output::Learn(_) | Output::LearnPair(..) | Output::Action(_) => {}
         }
         Sent::Done
     }

@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use crate::keymap::{self, SystemKeymap, Typed};
-use crate::layout::{self, Key, Kind};
+use crate::layout::{self, Action, Key, Kind};
 use crate::modifiers::Modifiers;
 
 /// How quickly the second space of `double_space_period` must follow. Two
@@ -26,6 +26,9 @@ pub enum Output {
     Learn(String),
     /// Remember that the second word was typed right after the first.
     LearnPair(String, String),
+    /// A media row entry that isn't a key: run a command, open a URL,
+    /// launch an app. The app runs it; the field sees nothing.
+    Action(Action),
 }
 
 #[derive(Default)]
@@ -407,6 +410,10 @@ impl Typing {
         match &key.kind {
             // Spacer cells pad a grid; they type nothing.
             Kind::Resize | Kind::Blank | Kind::Header(_) => return out,
+            // A media row action: the app runs it, the field sees nothing.
+            Kind::Action(action) => {
+                out.push(Output::Action(action.clone()));
+            }
             Kind::Modifier(_) => {
                 // Tap-cycling modifiers arm one-shot on a tap; a second
                 // tap inside the window locks (a locked Shift is caps),

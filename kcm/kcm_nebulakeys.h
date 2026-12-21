@@ -42,6 +42,9 @@ public:
     bool tabletModeAvailable() const;
     bool touchAvailable() const;
 
+    // Installed apps for the media-key editor's "app" type:
+    // [{id, name, icon}] from the XDG applications dirs.
+    Q_INVOKABLE QVariantList appList() const;
     // Stage a setting; it reaches the file on save().
     Q_INVOKABLE void set(const QString &key, const QVariant &value);
     // Clear the learned words and pairs.
