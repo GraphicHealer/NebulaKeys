@@ -65,11 +65,57 @@ KCMUtils.SimpleKCM {
             currentIndex: values.indexOf(kcm.settings.theme)
             onActivated: kcm.set("theme", values[currentIndex])
         }
+        Controls.ComboBox {
+            Kirigami.FormData.label: i18n("Mode:")
+            property list<string> values: ["floating", "docked"]
+            model: [i18n("Floating window"), i18n("Docked at the bottom")]
+            currentIndex: Math.max(0, values.indexOf(kcm.settings.mode))
+            onActivated: kcm.set("mode", values[currentIndex])
+        }
         Controls.CheckBox {
             Kirigami.FormData.label: i18n("Layout:")
-            text: i18n("Function row (F1–F12, PrtSc, Ins, Del)")
+            text: i18n("Top row (function or media keys)")
             checked: kcm.settings.function_row === true
             onToggled: kcm.set("function_row", checked)
+        }
+        Controls.ComboBox {
+            visible: kcm.settings.function_row === true
+            property list<string> values: ["media", "fn"]
+            model: [i18n("Media keys"), i18n("F1–F12, PrtSc, Ins, Del")]
+            currentIndex: Math.max(0, values.indexOf(kcm.settings.function_row_mode))
+            onActivated: kcm.set("function_row_mode", values[currentIndex])
+        }
+        RowLayout {
+            visible: kcm.settings.function_row === true && kcm.settings.function_row_mode === "media"
+            spacing: Kirigami.Units.smallSpacing
+            Controls.TextField {
+                Layout.fillWidth: true
+                text: kcm.settings.function_row_keys || ""
+                placeholderText: i18n("mute volumedown volumeup …")
+                onEditingFinished: kcm.set("function_row_keys", text)
+            }
+            Controls.Button {
+                text: i18n("Reset")
+                onClicked: kcm.set("function_row_keys",
+                    "brightnessdown brightnessup kbdillumtoggle previoussong playpause nextsong " +
+                    "mute volumedown volumeup sysrq insert delete rfkill sleep search")
+            }
+        }
+        Controls.Label {
+            visible: kcm.settings.function_row === true && kcm.settings.function_row_mode === "media"
+            wrapMode: Text.WordWrap
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+            text: i18n("Space-separated evdev key names, e.g. mute, playpause, brightnessup.")
+        }
+        Controls.CheckBox {
+            text: i18n("Split layout (thumb clusters)")
+            checked: kcm.settings.split === true
+            onToggled: kcm.set("split", checked)
+        }
+        Controls.CheckBox {
+            text: i18n("Adapt the layout to the field (numpad, email, URL)")
+            checked: kcm.settings.adaptive_layouts === true
+            onToggled: kcm.set("adaptive_layouts", checked)
         }
         Controls.CheckBox {
             text: i18n("Symbols pane (?123)")

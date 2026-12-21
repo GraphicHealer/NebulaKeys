@@ -93,6 +93,18 @@ pub struct Config {
     /// Which symbols preset the ?123 pane shows (default/programming/cmd),
     /// or a `layouts/<name>.txt` of the user's own.
     pub symbols_preset: String,
+    /// `fn` shows F1–F12; `media` shows the `function_row_keys` list.
+    pub function_row_mode: String,
+    /// Evdev key names (comma or space separated, `KEY_` prefix optional)
+    /// that fill the `media` function row.
+    pub function_row_keys: String,
+    /// Numpad/email/URL panes come up on matching input fields.
+    pub adaptive_layouts: bool,
+    /// Rows split into left and right thumb clusters.
+    pub split: bool,
+    /// `floating` is a movable overlay; `docked` is a bottom panel KWin
+    /// manages, like the lock-screen keyboard.
+    pub mode: String,
     /// Shift one-shots at a field's start and after a sentence's ". ".
     pub auto_caps: bool,
     /// A second space right after a word types ". " instead.
@@ -153,6 +165,11 @@ impl Default for Config {
             key_preview: true,
             arrow_nav: true,
             symbols_preset: "default".to_string(),
+            function_row_mode: "media".to_string(),
+            function_row_keys: crate::layout::MEDIA_ROW_DEFAULT.to_string(),
+            adaptive_layouts: true,
+            split: false,
+            mode: "floating".to_string(),
             auto_caps: true,
             double_space_period: true,
             punct_hold: true,
@@ -244,6 +261,11 @@ impl Config {
                 "key_preview" => config.key_preview = value == "true",
                 "arrow_nav" => config.arrow_nav = value == "true",
                 "symbols_preset" => config.symbols_preset = value.to_string(),
+                "function_row_mode" => config.function_row_mode = value.to_string(),
+                "function_row_keys" => config.function_row_keys = value.to_string(),
+                "adaptive_layouts" => config.adaptive_layouts = value == "true",
+                "split" => config.split = value == "true",
+                "mode" => config.mode = value.to_string(),
                 "auto_caps" => config.auto_caps = value == "true",
                 "double_space_period" => config.double_space_period = value == "true",
                 "punct_hold" => config.punct_hold = value == "true",
@@ -270,7 +292,7 @@ impl Config {
     pub fn save(&self) {
         let _ = fs::create_dir_all(config_dir());
         let text = format!(
-            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\nauto_show_tablet_only = {}\ntheme = {}\nstart_visible = {}\nmodifier_tap = {}\nhold_alternates = {}\nsymbol_hints = {}\nsymbols_enabled = {}\nkey_preview = {}\narrow_nav = {}\nsymbols_preset = {}\nauto_caps = {}\ndouble_space_period = {}\npunct_hold = {}\nspacebar_cursor = {}\nkey_repeat_delay = {}\nkey_repeat_interval = {}\nbackspace_swipe = {}\nkey_sound = {}\nkey_sound_volume = {}\nkey_vibrate = {}\nkey_vibrate_ms = {}\ntap_modifiers = {}\ncaps_double_tap_ms = {}\nswipe_deadzone = {}\nbackspace_swipe_distance = {}\nspacebar_accel = {}\nspacebar_accel_level = {}\n",
+            "x = {}\ny = {}\nwidth = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\nauto_show_tablet_only = {}\ntheme = {}\nstart_visible = {}\nmodifier_tap = {}\nhold_alternates = {}\nsymbol_hints = {}\nsymbols_enabled = {}\nkey_preview = {}\narrow_nav = {}\nsymbols_preset = {}\nauto_caps = {}\ndouble_space_period = {}\npunct_hold = {}\nspacebar_cursor = {}\nkey_repeat_delay = {}\nkey_repeat_interval = {}\nbackspace_swipe = {}\nkey_sound = {}\nkey_sound_volume = {}\nkey_vibrate = {}\nkey_vibrate_ms = {}\ntap_modifiers = {}\ncaps_double_tap_ms = {}\nswipe_deadzone = {}\nbackspace_swipe_distance = {}\nspacebar_accel = {}\nspacebar_accel_level = {}\nfunction_row_mode = {}\nfunction_row_keys = {}\nadaptive_layouts = {}\nsplit = {}\nmode = {}\n",
             self.x,
             self.y,
             self.width,
@@ -307,6 +329,11 @@ impl Config {
             self.backspace_swipe_distance,
             self.spacebar_accel,
             self.spacebar_accel_level,
+            self.function_row_mode,
+            self.function_row_keys,
+            self.adaptive_layouts,
+            self.split,
+            self.mode,
         );
         if let Err(err) = write_atomic(&Self::path(), &text) {
             eprintln!("nebulakeys: could not save config: {err}");

@@ -1,0 +1,12 @@
+# The numpad for digits/number/phone/PIN fields: chunky digits with the
+# operators a phone pad needs. `abc` returns to letters.
+
+%:2 +:2 7:3 8:3 9:3 bksp:2
+
+-:2 (:2 4:3 5:3 6:3 .:2
+
+*:2 ):2 1:3 2:3 3:3 enter:2
+
+abc:2.5 =:2.5 ,:2.5 0:5 #:2.5
+
+ctrl:1.25 super:1.25 alt:1.25 space:7.5 left down right resize:0.75

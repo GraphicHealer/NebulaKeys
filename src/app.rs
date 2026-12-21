@@ -19,7 +19,7 @@ use smithay_client_toolkit::{
             Connection, QueueHandle,
             backend::ObjectData,
             globals::registry_queue_init,
-            protocol::{wl_callback, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface, wl_touch},
+            protocol::{wl_callback, wl_keyboard, wl_output, wl_pointer, wl_region, wl_seat, wl_shm, wl_surface, wl_touch},
         },
         protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
     },
@@ -139,6 +139,9 @@ enum Drag {
     /// Scrolls the emoji pane's grid; `last_y` is the pointer's previous
     /// position, deltas moving the window's offset row by row.
     Emoji { last_y: f64 },
+    /// Scrolls the category rail; the same direct-follow model as the
+    /// main grid's drag, on the rail's own offset.
+    Rail { last_y: f64 },
 }
 
 /// A held key: a long press if it stays down, a tap if released first.
@@ -161,6 +164,9 @@ enum HoldKind {
     /// The release commits the emoji where the finger ended; a drag
     /// turned into a scroll instead.
     Emoji(PendingPress),
+    /// A rail icon: the section jump waits for the release, so a drag
+    /// through the rail scrolls it instead of jumping on the press.
+    Cat(&'static str),
     /// The spacebar: firing starts the cursor slide; released first it's
     /// a tap, so the key types on release like a modifier's.
     Cursor,
@@ -235,6 +241,9 @@ pub struct App {
     /// input method, so it can type into the password field).
     input_panel: Option<ZwpInputPanelV1>,
     lock_panel: Option<(wl_surface::WlSurface, ZwpInputPanelSurfaceV1)>,
+    /// `mode = docked`: the keyboard as an input-method panel like the
+    /// lock screen's — KWin docks it at the bottom and slides windows up.
+    dock: Option<(wl_surface::WlSurface, ZwpInputPanelSurfaceV1)>,
     /// The keyboard's size on the lock screen (smaller, so it doesn't cover
     /// the password field). The saved size is left alone.
     lock_size: (u32, u32),
@@ -368,6 +377,12 @@ pub struct App {
     pane_active: Option<String>,
     /// Which symbols preset `?123` opens (or an emoji page after a jump).
     pane_name: String,
+    /// The focused field's zwp_text_input_v3 content purpose — adaptive
+    /// layouts pick a pane from it (0 is normal/unreported).
+    field_purpose: u32,
+    /// `ABC` on an adaptive pane mutes it until the field's kind changes —
+    /// the user asked for letters.
+    adaptive_off: bool,
     /// The 🕘 page's emoji, newest first.
     emoji_recent: Vec<String>,
     /// The emoji pane's full scrollable grid: recents, then each
@@ -383,6 +398,9 @@ pub struct App {
     /// The grid offset at the window's top edge, in units — fractional
     /// for smooth scrolling.
     emoji_scroll: f64,
+    /// The category rail's offset, in icon cells — it scrolls on its
+    /// own surface, independent of the grid's.
+    rail_scroll: f64,
     /// Where the press landed — a drag's deadzone measures from here.
     press_at: (f64, f64),
     /// Session icon-theme lookups for logo labels (Super's logo).
@@ -404,6 +422,9 @@ pub struct App {
     tray: Option<ksni::blocking::Handle<tray::Tray>>,
     renderer: Renderer,
     hits: Vec<(Rect, Target)>,
+    /// Whether the surface's input region is the split keys' union —
+    /// set by `apply_input_region`, reset when the surface is remade.
+    region_split: bool,
     /// Desktop prefers dark (from the portal); used when the theme follows the system.
     system_dark: bool,
     /// The desktop's KDE colour scheme, for the "Match system theme" option.
@@ -488,6 +509,9 @@ impl Dispatch2<WpViewporter, App> for ProtocolData {
 impl Dispatch2<WpViewport, App> for ProtocolData {
     fn event(&self, _: &mut App, _: &WpViewport, _: <WpViewport as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
 }
+impl Dispatch2<wl_region::WlRegion, App> for ProtocolData {
+    fn event(&self, _: &mut App, _: &wl_region::WlRegion, _: <wl_region::WlRegion as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
+}
 impl Dispatch2<WpFractionalScaleV1, App> for ProtocolData {
     fn event(&self, app: &mut App, _: &WpFractionalScaleV1, event: wp_fractional_scale_v1::Event, _: &Connection, _: &QueueHandle<App>) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event
@@ -539,6 +563,8 @@ impl Dispatch2<ZwpInputMethodV1, App> for ImData {
                 app.stop_repeat_of_old_field();
                 app.sink.activate(id);
                 app.typing.sensitive = false;
+                app.field_purpose = 0;
+                app.adaptive_off = false;
                 app.reset_field();
                 app.field_focused();
             }
@@ -587,6 +613,14 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
                     app.stop_repeat_of_old_field();
                 }
                 app.typing.sensitive = sensitive;
+                // Every content_type event lands here — the field's kind
+                // may have an adaptive pane for it.
+                let purpose = app.sink.content_purpose().unwrap_or(0);
+                if purpose != app.field_purpose {
+                    app.field_purpose = purpose;
+                    app.adaptive_off = false;
+                }
+                app.sync_layout();
                 if sensitive {
                     // A password field: drop the word, which clears the strip now.
                     app.reset_field();
@@ -736,6 +770,7 @@ pub fn run(mode: Mode) -> bool {
         layer: None,
         input_panel,
         lock_panel: None,
+        dock: None,
         lock_size: (0, 0),
         screen_locked: false,
         lock_output: None,
@@ -797,11 +832,13 @@ pub fn run(mode: Mode) -> bool {
         keymap: None,
         group: 0,
         sink: Sink::new(if keyboard { Keys::new(fake_input) } else { Keys::disabled() }),
-        rows: layout::rows(false, false, config.symbols_enabled),
-        alpha: layout::rows(false, false, config.symbols_enabled),
+        rows: App::alpha_rows(&config, false, false),
+        alpha: App::alpha_rows(&config, false, false),
         panes: std::collections::HashMap::new(),
         pane_active: None,
         pane_name: "symbols".to_string(),
+        field_purpose: 0,
+        adaptive_off: false,
         emoji_recent: {
             let mut recents: Vec<String> = std::fs::read_to_string(crate::config::data_dir().join("emoji-recent.txt"))
                 .map(|text| text.split_whitespace().map(String::from).take(EMOJI_RECENT_MAX).collect())
@@ -823,6 +860,7 @@ pub fn run(mode: Mode) -> bool {
         emoji_total: 0.0,
         emoji_cats: Vec::new(),
         emoji_scroll: 0.0,
+        rail_scroll: 0.0,
         press_at: (0.0, 0.0),
         icons: Icons::new(),
         typing: {
@@ -842,6 +880,7 @@ pub fn run(mode: Mode) -> bool {
         tray,
         renderer: Renderer::new(),
         hits: Vec::new(),
+        region_split: false,
         system_dark: true,
         system_colors: if matches!(mode, Mode::Render { theme: ThemeChoice::SystemColors, .. }) { kde::system_colors_now() } else { None },
         exit: false,
@@ -896,7 +935,7 @@ fn render_to_file(app: &mut App, event_loop: &mut EventLoop<App>, path: &str, wo
         return false;
     }
     app.config.width = 1000;
-    app.config.height = layout::proportional_height(1000.0, app.config.function_row).round() as u32;
+    app.config.height = layout::proportional_height(1000.0, app.config.function_row, app.config.split).round() as u32;
     app.typing.set_word(word);
     app.update_suggestions();
     let (pw, ph) = app.buffer_size(1.0);
@@ -920,7 +959,7 @@ impl App {
     fn handle_msg(&mut self, msg: Msg) {
         match msg {
             Msg::Toggle => {
-                if self.layer.is_some() {
+                if self.shown() {
                     self.hide();
                 } else {
                     self.show();
@@ -1009,7 +1048,7 @@ impl App {
             Msg::VkbState { mode, visible } => {
                 let was = self.vkb_visible;
                 self.vkb_visible = visible;
-                if visible && !was && !self.locked() && self.layer.is_none() && mode != VKB_MODE_NEVER {
+                if visible && !was && !self.locked() && !self.shown() && mode != VKB_MODE_NEVER {
                     // KWin asked for the virtual keyboard itself (its
                     // Virtual Keyboard button, or a forceActivate call):
                     // an explicit request, so show whatever auto-show says.
@@ -1031,7 +1070,7 @@ impl App {
                     // Unanswered (no KWin, an old version): a normal focus,
                     // which auto-show's own policy still decides.
                     self.will_show = Some(show.unwrap_or(true));
-                    if show == Some(false) && self.layer.is_some() && !self.locked() {
+                    if show == Some(false) && self.shown() && !self.locked() {
                         // KWin doesn't want the keyboard for the last input —
                         // a mouse or a physical keyboard was used, like typing
                         // on a real keyboard: close it.
@@ -1046,6 +1085,7 @@ impl App {
             Msg::Reload => {
                 let saved = Config::load();
                 let pairing_changed = self.config.suggestions != saved.suggestions || self.config.learning != saved.learning;
+                let mode_changed = self.config.mode != saved.mode;
                 // What a settings page can change; the app keeps owning
                 // position, size and start_visible while it runs.
                 self.config.theme = saved.theme;
@@ -1079,6 +1119,11 @@ impl App {
                 self.config.backspace_swipe_distance = saved.backspace_swipe_distance;
                 self.config.spacebar_accel = saved.spacebar_accel;
                 self.config.spacebar_accel_level = saved.spacebar_accel_level;
+                self.config.function_row_mode = saved.function_row_mode;
+                self.config.function_row_keys = saved.function_row_keys;
+                self.config.adaptive_layouts = saved.adaptive_layouts;
+                self.config.split = saved.split;
+                self.config.mode = saved.mode;
                 // Rebuilt: it holds open devices and the click's volume.
                 self.feedback = Feedback::new(saved.key_sound, saved.key_sound_volume, saved.key_vibrate, saved.key_vibrate_ms);
                 self.typing.set_tap_mode(saved.modifier_tap == ModifierTap::Toggle);
@@ -1105,6 +1150,11 @@ impl App {
                 self.pane_name = self.preset_pane();
                 self.refresh_rows();
                 self.sync_layout();
+                // A mode switch remakes the surface in the new shape.
+                if mode_changed && self.shown() && !self.locked() {
+                    self.hide();
+                    self.show();
+                }
                 self.update_suggestions();
                 self.dirty = true;
                 self.update_tray();
@@ -1144,13 +1194,23 @@ impl App {
         }
     }
 
+    /// The letter pane's rows for the config: the base layout, with the
+    /// `media` row swapped in for F1–F12 when that's the function row mode.
+    fn alpha_rows(config: &Config, iso: bool, altgr: bool) -> layout::Layout {
+        let mut alpha = layout::rows(iso, altgr, config.symbols_enabled);
+        if config.function_row_mode == "media" {
+            alpha.rows[0] = layout::media_row(&config.function_row_keys);
+        }
+        alpha
+    }
+
     /// Rebuilds the rows for the active layout: with the ISO key left of Z
     /// and right Alt only when that layout needs them.
     fn refresh_rows(&mut self) {
         let iso = self.keymap.as_mut().is_some_and(|km| km.needs_iso_key());
         let altgr = self.keymap.as_ref().is_some_and(|km| km.level3_code() == Some(layout::MOD_ALT_R));
-        let rows = layout::rows(iso, altgr, self.config.symbols_enabled);
-        if rows.iter().zip(self.alpha.iter()).any(|(a, b)| a.len() != b.len()) {
+        let rows = Self::alpha_rows(&self.config, iso, altgr);
+        if rows != self.alpha {
             // Cancel before dropping modifiers that the new layout lacks.
             self.touch_cancel();
             self.alpha = rows;
@@ -1168,13 +1228,24 @@ impl App {
         self.typing.drop_mods(|code| rows.iter().flatten().any(|k| k.code == code));
     }
 
-    /// The surface the keyboard is drawn on: the floating layer surface, or
-    /// the lock-screen panel while the screen is locked.
+    /// The surface the keyboard is drawn on: the floating layer surface,
+    /// the docked panel, or the lock-screen panel while the screen is locked.
     fn surface(&self) -> Option<wl_surface::WlSurface> {
         match &self.lock_panel {
             Some((surface, _)) => Some(surface.clone()),
-            None => self.layer.as_ref().map(|l| l.wl_surface().clone()),
+            None => self.dock.as_ref().map(|(surface, _)| surface.clone()).or_else(|| self.layer.as_ref().map(|l| l.wl_surface().clone())),
         }
+    }
+
+    /// `mode = docked` and KWin offers the input-panel protocol — the
+    /// keyboard docks at the bottom like the lock-screen one.
+    fn docked(&self) -> bool {
+        self.config.mode == "docked" && self.input_panel.is_some()
+    }
+
+    /// The keyboard is up — floating or docked.
+    fn shown(&self) -> bool {
+        self.layer.is_some() || self.dock.is_some()
     }
 
     fn locked(&self) -> bool {
@@ -1286,7 +1357,7 @@ impl App {
         // opens as auto-shown after this.
         self.auto_shown = false;
         self.cancel_auto_hide();
-        if self.layer.is_some() {
+        if self.shown() {
             if !self.config.start_visible {
                 self.config.start_visible = true;
                 self.config_dirty = true;
@@ -1294,6 +1365,44 @@ impl App {
             return;
         }
         self.fit_to_output();
+        if self.docked() {
+            // Same machinery as the lock-screen panel: KWin docks it at
+            // the bottom and slides windows up for it.
+            let Some(output) = self.panel_output.clone().or_else(|| self.output_state.outputs().next()) else { return };
+            self.create_dock_panel(output);
+        } else {
+            let surface = self.compositor.create_surface(&self.qh);
+            if let (Some(manager), Some(viewporter)) = (&self.fractional_manager, &self.viewporter) {
+                self.fractional = Some((
+                    manager.get_fractional_scale(&surface, &self.qh, ProtocolData),
+                    viewporter.get_viewport(&surface, &self.qh, ProtocolData),
+                ));
+            }
+            let layer = self.layer_shell.create_layer_surface(&self.qh, surface, Layer::Overlay, Some("nebulakeys"), None);
+            layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+            layer.set_exclusive_zone(-1);
+            layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+            layer.set_margin(self.config.y, 0, 0, self.config.x);
+            layer.set_size(self.config.width, self.config.height);
+            layer.commit();
+            self.layer = Some(layer);
+            self.configured = false;
+        }
+        self.region_split = false;
+        self.below_menu = false;
+        self.frame_pending = false;
+        // Saved right after this event: at logout KWin terminates the process,
+        // and a hide followed by a show would leave the saved config saying hidden.
+        self.config.start_visible = true;
+        self.config_dirty = true;
+        self.update_tray();
+    }
+
+    /// The docked keyboard: an input-method panel at the bottom — KWin
+    /// centres it there and treats its size as occupied space, like the
+    /// lock-screen panel. No configure event arrives: the size is ours.
+    fn create_dock_panel(&mut self, output: wl_output::WlOutput) {
+        let Some(input_panel) = self.input_panel.clone() else { return };
         let surface = self.compositor.create_surface(&self.qh);
         if let (Some(manager), Some(viewporter)) = (&self.fractional_manager, &self.viewporter) {
             self.fractional = Some((
@@ -1301,22 +1410,12 @@ impl App {
                 viewporter.get_viewport(&surface, &self.qh, ProtocolData),
             ));
         }
-        let layer = self.layer_shell.create_layer_surface(&self.qh, surface, Layer::Overlay, Some("nebulakeys"), None);
-        layer.set_anchor(Anchor::TOP | Anchor::LEFT);
-        layer.set_exclusive_zone(-1);
-        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-        layer.set_margin(self.config.y, 0, 0, self.config.x);
-        layer.set_size(self.config.width, self.config.height);
-        layer.commit();
-        self.layer = Some(layer);
-        self.below_menu = false;
-        self.configured = false;
+        let panel = input_panel.get_input_panel_surface(&surface, &self.qh, ProtocolData);
+        panel.set_toplevel(&output, zwp_input_panel_surface_v1::Position::CenterBottom as u32);
+        self.dock = Some((surface, panel));
+        self.configured = true;
         self.frame_pending = false;
-        // Saved right after this event: at logout KWin terminates the process,
-        // and a hide followed by a show would leave the saved config saying hidden.
-        self.config.start_visible = true;
-        self.config_dirty = true;
-        self.update_tray();
+        self.dirty = true;
     }
 
     /// Back on the overlay layer after the tray menu (see `Msg::TrayMenuOpened`).
@@ -1342,13 +1441,24 @@ impl App {
         self.vkb_shown = false;
         self.cancel_auto_hide();
         self.cancel_auto_show();
+        // A closed keyboard reopens fresh: letters, no armed, held or
+        // locked modifiers left on.
+        self.typing.clear_mods();
+        for code in self.typing.mods().active() {
+            self.typing.mods_mut().release(code);
+        }
+        self.typing.set_symbols(false);
+        self.emoji_scroll = 0.0;
+        self.rail_scroll = 0.0;
+        self.popup = None;
+        self.sync_layout();
         if self.locked() {
             // Stays hidden once the screen unlocks.
             self.config.start_visible = false;
             self.config_dirty = true;
             return;
         }
-        if self.layer.is_none() {
+        if !self.shown() {
             return;
         }
         self.touch_cancel();
@@ -1358,6 +1468,11 @@ impl App {
         self.hover = None;
         self.drop_fractional();
         self.layer = None;
+        // input_panel_surface has no destructor; destroying the surface ends it.
+        if let Some((surface, _panel)) = self.dock.take() {
+            surface.destroy();
+        }
+        self.region_split = false;
         self.panel_output = None;
         self.pool = None;
         self.configured = false;
@@ -1393,7 +1508,7 @@ impl App {
         }
         self.cancel_auto_hide();
         self.cancel_auto_show();
-        if self.layer.is_some() {
+        if self.shown() {
             return;
         }
         self.activate_serial += 1;
@@ -1439,7 +1554,7 @@ impl App {
                 app.auto_show_pending = None;
                 let requested = app.will_show_answer == Some(true);
                 if !app.locked()
-                    && app.layer.is_none()
+                    && !app.shown()
                     && app.sink.in_field()
                     && app.will_show == Some(true)
                     && app.tablet_gate()
@@ -1495,7 +1610,7 @@ impl App {
     fn update_tray(&self) {
         if let Some(tray) = &self.tray {
             let (visible, suggestions, learning, function_row, auto_show, auto_show_tablet_only, theme) = (
-                self.layer.is_some(),
+                self.shown(),
                 self.config.suggestions,
                 self.config.learning,
                 self.config.function_row,
@@ -1705,6 +1820,25 @@ impl App {
         }
     }
 
+    /// The pane a field's content purpose calls for (zwp_text_input_v3):
+    /// digits/number/phone/PIN get a numpad, terminals the cmd symbols
+    /// pane, email and URL fields get their shortcut keys.
+    fn adaptive_pane(&self) -> Option<String> {
+        if self.adaptive_off {
+            return None;
+        }
+        Some(
+            match self.field_purpose {
+                2 | 3 | 4 | 9 => "numpad",
+                5 => "url",
+                6 => "email",
+                13 => "symbols-cmd",
+                _ => return None,
+            }
+            .to_string(),
+        )
+    }
+
     /// The emoji pane's scrollable grid: recents newest-first, then each
     /// category's file rows — a header row divides each section, and the
     /// last cell row is blank-padded so sections start on a boundary.
@@ -1766,9 +1900,10 @@ impl App {
             .unwrap_or("emoji-recent")
     }
 
-    /// The window's rect — the pad row `rows` mounts for it.
+    /// The window's rect — the pad row's second cell (`0` is the rail's
+    /// gap).
     fn emoji_window(&self) -> Option<Rect> {
-        self.hits.iter().find(|h| h.1 == Target::Key(usize::from(self.config.function_row), 0)).map(|h| h.0)
+        self.hits.iter().find(|h| h.1 == Target::Key(usize::from(self.config.function_row), 1)).map(|h| h.0)
     }
 
     /// Pixels per grid unit at the window's current height.
@@ -1776,16 +1911,43 @@ impl App {
         self.emoji_window().map(|r| r.h as f64 / EMOJI_VIS as f64).unwrap_or(40.0)
     }
 
+    /// The category rail's rect — its own scrolling surface beside the
+    /// window.
+    fn emoji_rail(&self) -> Option<Rect> {
+        self.hits.iter().find(|h| h.1 == Target::EmojiRail).map(|h| h.0)
+    }
+
+    /// Pixels per rail icon cell — `EMOJI_RAIL_CELL` row units of the
+    /// rail's `EMOJI_PAD`-unit height.
+    fn rail_cell_px(&self) -> f64 {
+        self.emoji_rail().map(|r| r.h as f64 * layout::EMOJI_RAIL_CELL as f64 / EMOJI_PAD as f64).unwrap_or(40.0)
+    }
+
+    /// How far the rail scrolls — the icons hidden past its end, in
+    /// cells.
+    fn rail_max_scroll(&self) -> f64 {
+        (layout::EMOJI_NAV.len() as f64 - EMOJI_PAD as f64 / layout::EMOJI_RAIL_CELL as f64).max(0.0)
+    }
+
+    /// The category under a rail position: `rail_scroll` cells up plus
+    /// however deep into the rail the point falls.
+    fn rail_cat_at(&self, py: f32) -> Option<Target> {
+        let rail = self.emoji_rail()?;
+        let idx = (self.rail_scroll + (py as f64 - rail.y as f64) / self.rail_cell_px()) as usize;
+        layout::EMOJI_NAV.get(idx).map(|&(name, _, _)| Target::EmojiCat(name))
+    }
+
     /// The furthest the window can scroll — its last edge on the grid's.
     fn emoji_max_scroll(&self) -> f64 {
         (self.emoji_total as f64 - EMOJI_VIS as f64).max(0.0)
     }
 
-    /// The emoji pane's mounted rows: a pad row claiming the window
-    /// region (hit-tested against the grid by position) minus the
-    /// category rail at its right edge, then the pinned nav row.
+    /// The emoji pane's mounted rows: a gap for the category rail at
+    /// the left edge, a pad claiming the window region (hit-tested
+    /// against the grid by position), then the pinned nav row.
     fn apply_emoji_window(&mut self) {
-        let pad = vec![Key { code: 0, width: layout::UNITS - layout::EMOJI_RAIL_W, kind: Kind::Blank }];
+        let blank = |width| Key { code: 0, width, kind: Kind::Blank };
+        let pad = vec![blank(layout::EMOJI_RAIL_W), blank(layout::UNITS - layout::EMOJI_RAIL_W)];
         let tail = layout::parse(layout::EMOJI_TAIL).expect("the emoji tail parses");
         let mut rows = vec![pad];
         rows.extend(tail.rows);
@@ -1816,9 +1978,16 @@ impl App {
             let rh = if header { EMOJI_HDR_H } else { EMOJI_ROW_H } * unit_h;
             match row.first().map(|k| &k.kind) {
                 Some(Kind::Header(title)) => {
-                    let px = (rh * 0.55).max(8.0);
+                    // The section's label, then a rule running it out to
+                    // the rail — a divider, not just dim text.
+                    let px = (rh * 0.7).max(9.0 * f);
                     let tw = self.renderer.text_width(title, px);
-                    self.renderer.text_centered(&mut sub, title, 8.0 * f + tw / 2.0, y + rh / 2.0, pw as f32, px, p.text_dim);
+                    let tx = 10.0 * f;
+                    self.renderer.text_centered(&mut sub, title, tx + tw / 2.0, y + rh / 2.0, tw + 2.0 * f, px, p.text_dim);
+                    let lx = tx + tw + 10.0 * f;
+                    if lx < pw as f32 - 10.0 * f {
+                        self.renderer.line(&mut sub, (lx, y + rh / 2.0), (pw as f32 - 8.0 * f, y + rh / 2.0), f, p.text_dim);
+                    }
                 }
                 _ => {
                     for (i, key) in row.iter().enumerate() {
@@ -1843,7 +2012,42 @@ impl App {
         pixmap.draw_pixmap((win.x * f).round() as i32, (win.y * f).round() as i32, sub.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
     }
 
-    /// An emoji typed on an emoji page tops the recents the 🕘 section
+    /// The category rail: the section icons in a clipped column at their
+    /// own scroll offset — a pill only under the lit (or held) icon; the
+    /// lit one owns the section under the window's top edge.
+    fn paint_rail(&mut self, pixmap: &mut PixmapMut, rail: Rect, f: f32, p: &Palette) {
+        let (pw, ph) = ((rail.w * f).round().max(1.0) as u32, (rail.h * f).round().max(1.0) as u32);
+        let Some(mut sub) = Pixmap::new(pw, ph) else { return };
+        let mut sub = sub.as_mut();
+        let cell = rail.h * f * layout::EMOJI_RAIL_CELL / EMOJI_PAD;
+        let current = self.emoji_cat_at(self.emoji_scroll).to_string();
+        for (k, &(name, _, _)) in layout::EMOJI_NAV.iter().enumerate() {
+            let y = (k as f32 - self.rail_scroll as f32) * cell;
+            if y + cell < 0.0 || y > ph as f32 {
+                continue;
+            }
+            let target = Target::EmojiCat(name);
+            let fill = if name == current {
+                Some(p.accent)
+            } else if self.pressed == Some(target) {
+                Some(p.key_pressed)
+            } else if self.hover == Some(target) {
+                Some(p.key_hover)
+            } else {
+                None
+            };
+            if let Some(fill) = fill {
+                self.renderer.fill_round_rect(&mut sub, 2.0 * f, y + 2.0 * f, pw as f32 - 4.0 * f, cell - 4.0 * f, cell / 3.0, fill);
+            }
+            let label = layout::pane_label(name);
+            let ep = ((pw as f32).min(cell) * 0.72).max(1.0) as u32;
+            if let Some(img) = self.icons.emoji(label, ep) {
+                let (iw, ih) = (img.width() as f32, img.height() as f32);
+                self.renderer.blit(&mut sub, img, (pw as f32 - iw) / 2.0, y + (cell - ih) / 2.0);
+            }
+        }
+        pixmap.draw_pixmap((rail.x * f).round() as i32, (rail.y * f).round() as i32, sub.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+    }
     /// shows, deduped and capped.
     fn record_emoji(&mut self, emoji: &str) {
         self.emoji_recent.retain(|e| e != emoji);
@@ -1853,9 +2057,17 @@ impl App {
     }
 
     /// The symbols pane while the ?123 layer is up: its rows plus the
-    /// function row when that's on. The alpha layout returns otherwise.
+    /// function row when that's on. The alpha layout returns otherwise —
+    /// or the pane the focused field's kind asks for, when adaptive
+    /// layouts are on.
     fn sync_layout(&mut self) {
-        let want = if self.typing.symbols() { Some(self.pane_name.clone()) } else { None };
+        let want = if self.typing.symbols() {
+            Some(self.pane_name.clone())
+        } else if self.config.adaptive_layouts {
+            self.adaptive_pane()
+        } else {
+            None
+        };
         if want == self.pane_active {
             return;
         }
@@ -2043,9 +2255,9 @@ impl App {
         }
         let timer = Timer::from_duration(LONG_PRESS);
         let token = self.loop_handle.insert_source(timer, move |_, _, app: &mut App| {
-            // An emoji cell's hold never fires — and its row isn't in
-            // `rows` for the lookups below.
-            if matches!(app.hold.as_ref().map(|h| &h.kind), Some(HoldKind::Emoji(_))) {
+            // Emoji-cell and rail holds never fire — and their "row"
+            // isn't in `rows` for the lookups below anyway.
+            if matches!(app.hold.as_ref().map(|h| &h.kind), Some(HoldKind::Emoji(_) | HoldKind::Cat(_))) {
                 return TimeoutAction::Drop;
             }
             let code = app.rows[row][index].code;
@@ -2154,10 +2366,36 @@ impl App {
 
     // ------------------------------------------------------------ geometry
 
+    /// Split mode restricts the surface's input region to the keys, so
+    /// the thumb gap doesn't eat touches meant for what's behind it.
+    fn apply_input_region(&mut self) {
+        let split = self.config.split && self.pane_active.is_none();
+        if split == self.region_split {
+            return;
+        }
+        let Some(surface) = self.surface() else { return };
+        if split {
+            let region = self.compositor.wl_compositor().create_region(&self.qh, ProtocolData);
+            for (rect, _) in &self.hits {
+                let x0 = rect.x.floor() as i32;
+                let y0 = rect.y.floor() as i32;
+                region.add(x0, y0, (rect.x + rect.w).ceil() as i32 - x0, (rect.y + rect.h).ceil() as i32 - y0);
+            }
+            surface.set_input_region(Some(&region));
+            region.destroy();
+            self.region_split = true;
+        } else {
+            surface.set_input_region(None);
+            self.region_split = false;
+        }
+    }
+
     fn layout_hits(&mut self) {
         let (w, h) = self.size();
         let (w, h) = (w as f32, h as f32);
-        self.hits = layout::targets(w, h, self.config.function_row, self.pane_active.as_deref() == Some("emoji"), &self.rows);
+        let split = self.config.split && self.pane_active.is_none();
+        self.hits = layout::targets(w, h, self.config.function_row, self.pane_active.as_deref() == Some("emoji"), split, &self.rows);
+        self.apply_input_region();
         // On the lock screen KWin places the keyboard and shows or hides it,
         // so the grip, × and the resize corner aren't drawn.
         if self.locked() {
@@ -2171,11 +2409,16 @@ impl App {
         let target = self.hits.iter().find(|(r, _)| r.grown(layout::KEY_GAP / 2.0).contains(px as f32, py as f32)).map(|hit| hit.1)?;
         // The emoji pane's window pad isn't a key — the point maps into
         // the scrolling grid at its own coordinates.
-        if self.pane_active.as_deref() == Some("emoji")
-            && let Target::Key(r, _) = target
-            && r == usize::from(self.config.function_row)
-        {
-            return self.emoji_cell_at(px as f32, py as f32);
+        if self.pane_active.as_deref() == Some("emoji") {
+            if target == Target::EmojiRail {
+                return self.rail_cat_at(py as f32);
+            }
+            if let Target::Key(r, i) = target
+                && r == usize::from(self.config.function_row)
+                && i == 1
+            {
+                return self.emoji_cell_at(px as f32, py as f32);
+            }
         }
         Some(target)
     }
@@ -2442,8 +2685,13 @@ impl App {
         // the loop and drawn after it so no other key covers the bubble.
         let mut preview: Option<(Rect, String)> = None;
 
-        // Size text from a main-row key, not the shorter function row.
-        let unit_h = self.hits.iter().find(|h| h.1 == Target::Key(1, 0)).map_or(40.0, |h| h.0.h);
+        // Size text from the panel's row unit — a normal key's height.
+        // Finding a row's rect instead picks up the emoji pane's tall
+        // pad row (or a missing first row), which is how shared keys
+        // ended up with a different font size there.
+        let skipped = usize::from(!self.config.function_row && self.pane_active.is_none());
+        let weight: f32 = self.rows.weights.iter().skip(skipped).sum::<f32>() + layout::STRIP_WEIGHT;
+        let unit_h = (ph as f32 / f - 2.0 * layout::PAD) / weight;
         let font_px = (unit_h * 0.42).clamp(9.0, 30.0) * f;
         // The session's launcher logo for the Super key, when the icon
         // theme has one — "Super" text is the fallback.
@@ -2614,19 +2862,10 @@ impl App {
                     small = true;
                     (p.key_special, "☺".to_string())
                 }
-                // The emoji strip's category bar: the lit one owns the
-                // row the window is scrolled to.
-                // Grid cells don't appear in `hits` — the window paints
-                // them itself, off the pad row's rect.
-                Target::EmojiCell(..) => continue,
-                Target::EmojiCat(name) => {
-                    small = true;
-                    let current = self.emoji_cat_at(self.emoji_scroll) == name;
-                    if current {
-                        text_color = p.on_accent;
-                    }
-                    (if current { p.accent } else { p.suggestion }, layout::pane_label(name).to_string())
-                }
+                // The emoji surfaces paint themselves, off their pad
+                // targets' rects — grid cells by `paint_emoji`, the
+                // rail's icons by `paint_rail`.
+                Target::EmojiCell(..) | Target::EmojiCat(..) | Target::EmojiRail => continue,
                 Target::Settings => (p.suggestion, "@gear".to_string()),
                 Target::Resize => (p.suggestion, "@resize".to_string()),
                 Target::Hide => {
@@ -2677,6 +2916,17 @@ impl App {
                 self.renderer.blit(pixmap, icon, ix, iy);
                 continue;
             }
+            // Media row keys prefer the theme's icon, label as fallback.
+            if let Target::Key(r, i) = target
+                && let Some(code) = self.rows.get(r).and_then(|row| row.get(i)).map(|k| k.code)
+                && let Some(names) = layout::media_icon(code)
+                && let Some(icon) = self.icons.any(names, (h * 0.62) as u32)
+            {
+                let ix = x + (w - icon.width() as f32) / 2.0;
+                let iy = y + (h - icon.height() as f32) / 2.0;
+                self.renderer.blit(pixmap, icon, ix, iy);
+                continue;
+            }
             let icon_drawn = self.draw_icon(pixmap, &label, x, y, w, h, f, fill, text_color);
             if !icon_drawn && !label.is_empty() {
                 // A shipped emoji SVG beats the font's missing glyph.
@@ -2696,11 +2946,15 @@ impl App {
         }
 
         // The emoji window: the grid painted flat into a clipped sheet at
-        // the (fractional) scroll offset, then the scrollbar over it.
+        // the (fractional) scroll offset, then the scrollbar over it —
+        // and the category rail beside it, its own scrollable surface.
         if self.pane_active.as_deref() == Some("emoji")
             && let Some(win) = self.emoji_window()
         {
             self.paint_emoji(pixmap, win, f, &p);
+            if let Some(rail) = self.emoji_rail() {
+                self.paint_rail(pixmap, rail, f, &p);
+            }
             let max = self.emoji_max_scroll();
             if max > 0.0 {
                 let span = win.h * f;
@@ -2961,7 +3215,23 @@ impl App {
                     if !right {
                         self.feedback.tick();
                         match &kind {
-                            Kind::Symbols => self.pane_name = self.preset_pane(),
+                            Kind::Symbols => {
+                                if self.pane_active.is_some() && !self.typing.symbols() {
+                                    // "abc" on an adaptive pane means
+                                    // letters — the pane returns when the
+                                    // field's kind asks for it again.
+                                    self.adaptive_off = true;
+                                    self.sync_layout();
+                                    return;
+                                }
+                                self.pane_name = self.preset_pane();
+                                // ABC off a pane on a field with an
+                                // adaptive layout means letters until the
+                                // field's kind changes.
+                                if self.typing.symbols() {
+                                    self.adaptive_off = self.adaptive_pane().is_some();
+                                }
+                            }
                             // "?123" means the symbols pane — the configured
                             // preset, not literally symbols.txt.
                             Kind::Pane(name) if name == "symbols" => self.pane_name = self.preset_pane(),
@@ -3050,9 +3320,10 @@ impl App {
                 self.send(out);
             }
             Target::EmojiCat(name) if button == BTN_LEFT => {
+                // The jump waits for the release: a drag off the icon
+                // scrolls the rail instead.
                 self.feedback.tick();
-                self.emoji_scroll = self.cat_start(name).min(self.emoji_max_scroll());
-                self.dirty = true;
+                self.start_hold(0, 0, HoldKind::Cat(name));
             }
             Target::Move if button == BTN_LEFT => self.start_move(),
             Target::Emoji if button == BTN_LEFT => {
@@ -3150,6 +3421,14 @@ impl App {
             self.loop_handle.remove(hold.token);
             let on_key = self.on_held_key(hold.row, hold.index);
             match hold.kind {
+                // A rail tap jumps the grid to its section — still on the
+                // icon it started on, that is.
+                HoldKind::Cat(name) => {
+                    if self.hit(self.pointer_pos) == Some(Target::EmojiCat(name)) {
+                        self.emoji_scroll = self.cat_start(name).min(self.emoji_max_scroll());
+                        self.dirty = true;
+                    }
+                }
                 HoldKind::Popup(pending) | HoldKind::Emoji(pending) if on_key => self.send_quiet(pending.outputs),
                 _ if on_key => {
                     self.perform_key(hold.row, hold.index, false);
@@ -3327,6 +3606,27 @@ impl App {
             self.dirty = true;
             return;
         }
+        // A vertical drag off a rail icon scrolls the rail — the icon's
+        // held jump is cancelled, so nothing fires on release.
+        if self.drag.is_none()
+            && matches!(self.pressed, Some(Target::EmojiCat(..)))
+            && (self.pointer_pos.1 - self.press_at.1).abs() > self.config.swipe_deadzone as f64
+        {
+            if let Some(hold) = self.hold.take() {
+                self.loop_handle.remove(hold.token);
+            }
+            self.pressed = None;
+            self.drag = Some(Drag::Rail { last_y: self.pointer_pos.1 });
+        }
+        if matches!(self.drag, Some(Drag::Rail { .. })) {
+            let cell = self.rail_cell_px();
+            let max = self.rail_max_scroll();
+            let Some(Drag::Rail { last_y }) = self.drag.as_mut() else { return };
+            self.rail_scroll = (self.rail_scroll + (*last_y - self.pointer_pos.1) / cell).clamp(0.0, max);
+            *last_y = self.pointer_pos.1;
+            self.dirty = true;
+            return;
+        }
         // The alternates popup tracks the pointer across its cells; off
         // the strip clears the pick, so releasing back on the key is an
         // escape back to the letter.
@@ -3417,12 +3717,20 @@ impl App {
         let room = |output: i32, at: i32| (output - at).min(MAX_SIDE as i32) as f32;
         let max = (room(ow, self.config.x), room(oh, self.config.y));
         let min = (MIN_W as f32, MIN_H as f32);
-        let (w, h) = layout::resize(target, free, self.config.function_row, min, max);
-        if (w, h) != (self.config.width, self.config.height)
-            && let Some(layer) = &self.layer
-        {
+        let (w, h) = layout::resize(target, free, self.config.function_row, self.config.split && self.pane_active.is_none(), min, max);
+        if (w, h) == (self.config.width, self.config.height) {
+            return;
+        }
+        if let Some(layer) = &self.layer {
             layer.set_size(w, h);
             layer.commit();
+        } else if self.dock.is_some() {
+            // No configure comes on an input panel — its size is the
+            // buffer's, so set it directly and redraw.
+            (self.config.width, self.config.height) = (w, h);
+            self.layout_hits();
+            self.config_dirty = true;
+            self.dirty = true;
         }
     }
 
@@ -3498,6 +3806,17 @@ impl OutputHandler for App {
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
         if self.panel_output.as_ref() == Some(&output) {
             self.panel_output = None;
+        }
+        // The docked panel's output went away (a dock unplugged): re-dock
+        // on an output that's left, like the lock panel does.
+        if !self.locked() && self.dock.is_some() && self.panel_output.is_none() {
+            if let Some((surface, _)) = self.dock.take() {
+                surface.destroy();
+            }
+            self.region_split = false;
+            if let Some(other) = self.output_state.outputs().next() {
+                self.create_dock_panel(other);
+            }
         }
         // The lock-screen panel's output went away (a dock unplugged while
         // locked): make it again on an output that's left.
@@ -3670,12 +3989,21 @@ impl PointerHandler for App {
                     self.on_press(button);
                 }
                 PointerEventKind::Release { .. } => self.on_release(),
-                // A wheel scrolls the emoji pane's grid — a couple of
-                // rows per click, or the touchpad's pixel stream.
+                // A wheel scrolls the emoji pane: the rail under the
+                // pointer, else the grid — a couple of rows per click,
+                // or the touchpad's pixel stream.
                 PointerEventKind::Axis { vertical, .. } => {
                     if self.pane_active.as_deref() == Some("emoji") {
-                        let rows = vertical.absolute / self.emoji_unit_h() + vertical.discrete as f64 * 2.0;
-                        self.emoji_scroll = (self.emoji_scroll + rows).clamp(0.0, self.emoji_max_scroll());
+                        let (px, py) = (self.pointer_pos.0 as f32, self.pointer_pos.1 as f32);
+                        if let Some(rail) = self.emoji_rail()
+                            && rail.contains(px, py)
+                        {
+                            let steps = vertical.absolute / self.rail_cell_px() + vertical.discrete as f64;
+                            self.rail_scroll = (self.rail_scroll + steps).clamp(0.0, self.rail_max_scroll());
+                        } else {
+                            let rows = vertical.absolute / self.emoji_unit_h() + vertical.discrete as f64 * 2.0;
+                            self.emoji_scroll = (self.emoji_scroll + rows).clamp(0.0, self.emoji_max_scroll());
+                        }
                         self.dirty = true;
                     }
                 }

@@ -40,6 +40,13 @@ QVariantMap defaultSettings()
         {QStringLiteral("suggestions"), true},
         {QStringLiteral("learning"), true},
         {QStringLiteral("function_row"), false},
+        {QStringLiteral("function_row_mode"), QStringLiteral("media")},
+        {QStringLiteral("function_row_keys"),
+         QStringLiteral("brightnessdown brightnessup kbdillumtoggle previoussong playpause nextsong "
+                        "mute volumedown volumeup sysrq insert delete rfkill sleep search")},
+        {QStringLiteral("adaptive_layouts"), true},
+        {QStringLiteral("split"), false},
+        {QStringLiteral("mode"), QStringLiteral("floating")},
         {QStringLiteral("auto_show"), false},
         {QStringLiteral("auto_show_tablet_only"), true},
         {QStringLiteral("modifier_tap"), QStringLiteral("toggle")},

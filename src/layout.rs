@@ -29,7 +29,7 @@ pub enum Kind {
     Header(String),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Key {
     /// Linux evdev key code (0 on keys that type text or do layout jobs).
     pub code: u16,
@@ -41,7 +41,7 @@ pub struct Key {
 /// A key grid and its row heights — the alpha layout from `rows()` or a
 /// pane loaded from a layout file. Derefs to the row list, so `layout[2][5]`
 /// and `layout.iter()` work like the old fixed array.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
     /// Rows top to bottom; index 0 is the function row.
     pub rows: Vec<Vec<Key>>,
@@ -73,8 +73,9 @@ fn rows_weight(function_row: bool) -> f32 {
 }
 
 /// Window height giving square keys at this width.
-pub fn proportional_height(width: f32, function_row: bool) -> f32 {
-    let unit = (width - 2.0 * PAD) / UNITS;
+pub fn proportional_height(width: f32, function_row: bool, split: bool) -> f32 {
+    let gap = if split { SPLIT_GAP } else { 0.0 };
+    let unit = (width - 2.0 * PAD) / (UNITS + gap);
     2.0 * PAD + rows_weight(function_row) * unit * KEY_ASPECT
 }
 
@@ -95,8 +96,11 @@ pub enum Target {
     Settings,
     /// The smiley: jumps to the emoji pane.
     Emoji,
-    /// An emoji-strip category icon: scrolls the grid to its section.
+    /// An emoji category icon: scrolls the grid to its section.
     EmojiCat(&'static str),
+    /// The category rail's hit area — `hit` maps positions in it to
+    /// `EmojiCat` through the rail's own scroll offset.
+    EmojiRail,
     /// A cell in the scrolling emoji grid (grid row, cell index).
     EmojiCell(usize, usize),
     Hide,
@@ -135,8 +139,13 @@ fn strip() -> Vec<(Target, f32)> {
 }
 
 /// Where everything is on a `width` x `height` panel, in logical pixels.
-pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, layout: &Layout) -> Vec<(Rect, Target)> {
-    let unit = (width - 2.0 * PAD) / UNITS;
+/// The gap between thumb clusters in split mode, in key units — the row's
+/// keys keep their relative widths, divided over `UNITS + SPLIT_GAP`.
+pub const SPLIT_GAP: f32 = 2.0;
+
+pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, split: bool, layout: &Layout) -> Vec<(Rect, Target)> {
+    let gap = if split && !emoji_pane { SPLIT_GAP } else { 0.0 };
+    let unit = (width - 2.0 * PAD) / (UNITS + gap);
     // The emoji pane's first row is its window pad, not the function
     // row — nothing is skipped there.
     let first_row = if function_row || emoji_pane { 0 } else { 1 };
@@ -151,30 +160,39 @@ pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, la
         x += unit * width;
     }
 
-    // The emoji category rail: a column of section icons at the window's
-    // right edge, each scrolling the grid to its section.
+    // The emoji category rail: one hit area at the panel's left edge,
+    // level with the pad row (a function row sits above it). `hit` maps
+    // points inside to the scrolled-to category icon.
     if emoji_pane {
         let pad_idx = usize::from(function_row);
-        let pad_row = layout.get(pad_idx);
-        let pad_w: f32 = pad_row.map(|row| row.iter().map(|k| k.width).sum()).unwrap_or(UNITS);
-        let rail_x = PAD + unit * pad_w;
+        let rail_y = PAD + strip_h + row_unit * layout.weights.iter().take(pad_idx).sum::<f32>();
         let rail_h = row_unit * layout.weights.get(pad_idx).copied().unwrap_or(1.0);
-        let cell = rail_h / EMOJI_NAV.len() as f32;
-        for (k, &(name, _, _)) in EMOJI_NAV.iter().enumerate() {
-            out.push((inset(rail_x, PAD + strip_h + k as f32 * cell, unit * EMOJI_RAIL_W, cell), Target::EmojiCat(name)));
-        }
+        out.push((inset(PAD, rail_y, unit * EMOJI_RAIL_W, rail_h), Target::EmojiRail));
     }
 
     let mut y = PAD + strip_h;
     for (r, row) in layout.iter().enumerate().skip(first_row) {
         let h = row_unit * layout.weights.get(r).copied().unwrap_or(1.0);
-        let mut x = PAD;
+        // The row's middle, snapped to a key edge: keys past it shift
+        // right by the cluster gap.
+        let half: f32 = row.iter().map(|k| k.width).sum::<f32>() / 2.0;
+        let mut acc = 0.0;
+        let mut split_at = f32::MAX;
+        for key in row {
+            if acc + key.width / 2.0 > half {
+                split_at = acc;
+                break;
+            }
+            acc += key.width;
+        }
+        let mut xu = 0.0;
         for (i, key) in row.iter().enumerate() {
+            let x = PAD + xu * unit + if xu >= split_at { gap * unit } else { 0.0 };
             match key.kind {
                 Kind::Resize => out.push((inset(x, y, unit * key.width, h), Target::Resize)),
                 _ => out.push((inset(x, y, unit * key.width, h), Target::Key(r, i))),
             }
-            x += unit * key.width;
+            xu += key.width;
         }
         y += h;
     }
@@ -185,13 +203,13 @@ pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, la
 /// (width, height), clamped to `min` and `max`. Unless `free`, height is
 /// further kept within `KEY_ASPECT_MIN..KEY_ASPECT_MAX` of square keys for
 /// that width — independent, but never a degenerate shape.
-pub fn resize(target: (f32, f32), free: bool, function_row: bool, min: (f32, f32), max: (f32, f32)) -> (u32, u32) {
+pub fn resize(target: (f32, f32), free: bool, function_row: bool, split: bool, min: (f32, f32), max: (f32, f32)) -> (u32, u32) {
     let max = (max.0.max(min.0), max.1.max(min.1));
     let (w, h) = if free {
         (target.0.clamp(min.0, max.0), target.1.clamp(min.1, max.1))
     } else {
         let w = target.0.clamp(min.0, max.0);
-        let rows_h = proportional_height(w, function_row) - 2.0 * PAD;
+        let rows_h = proportional_height(w, function_row, split) - 2.0 * PAD;
         let band = (2.0 * PAD + KEY_ASPECT_MIN * rows_h, 2.0 * PAD + KEY_ASPECT_MAX * rows_h);
         let h_lo = band.0.clamp(min.1, max.1);
         let h_hi = band.1.clamp(min.1, max.1).max(h_lo);
@@ -528,6 +546,111 @@ pub fn common_codes() -> Vec<u16> {
     rows(false, false, true).iter().skip(1).flatten().filter(|k| k.code != 0 && k.kind != Kind::Resize).map(|k| k.code).collect()
 }
 
+// ------------------------------------------------------------ media row
+
+/// The `media` function row's default list, in laptop order — screen and
+/// keyboard brightness, playback, volume — keeping PrtSc/Ins/Del from the
+/// `fn` row. Evdev names, comma or space separated, `KEY_` optional.
+pub const MEDIA_ROW_DEFAULT: &str =
+    "brightnessdown brightnessup kbdillumtoggle previoussong playpause nextsong mute volumedown volumeup sysrq insert delete rfkill sleep search";
+
+/// The function row for `media` mode: `list` names evdev keys which spread
+/// to fill the row. An unparseable or empty list gets the default.
+pub fn media_row(list: &str) -> Vec<Key> {
+    let mut codes: Vec<u16> = list
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+        .filter_map(|name| {
+            let name = name.to_ascii_uppercase();
+            let name = if name.starts_with("KEY_") { name } else { format!("KEY_{name}") };
+            evdev_code(&name)
+        })
+        .collect();
+    if codes.is_empty() {
+        return media_row(MEDIA_ROW_DEFAULT);
+    }
+    codes.truncate(UNITS as usize);
+    let width = UNITS / codes.len() as f32;
+    codes.iter().map(|&code| Key { code, width, kind: Kind::Special(media_label(code)) }).collect()
+}
+
+/// A media row key's label — the text drawn when no theme icon resolves.
+fn media_label(code: u16) -> &'static str {
+    match code {
+        59 => "F1", 60 => "F2", 61 => "F3", 62 => "F4", 63 => "F5",
+        64 => "F6", 65 => "F7", 66 => "F8", 67 => "F9", 68 => "F10",
+        87 => "F11", 88 => "F12",
+        KEY_SYSRQ => "PrtSc",
+        KEY_INSERT => "Ins",
+        KEY_DELETE => "⌦",
+        113 => "Mute",
+        114 => "Vol−",
+        115 => "Vol+",
+        140 => "Calc",
+        142 | 205 => "Sleep",
+        144 | 235 => "Files",
+        150 => "WWW",
+        152 => "Lock",
+        155 | 215 => "Mail",
+        163 => "⏭",
+        164 => "⏯",
+        165 => "⏮",
+        166 => "⏹",
+        171 => "Prefs",
+        172 => "Home",
+        210 => "Print",
+        212 => "Cam",
+        217 => "Search",
+        224 => "Bri−",
+        225 => "Bri+",
+        226 => "Media",
+        228 | 229 | 230 => "Kbd",
+        245 => "Disp",
+        247 => "RF",
+        158 => "Back",
+        159 => "Fwd",
+        116 => "Power",
+        _ => "Key",
+    }
+}
+
+/// Theme icon names for media row keys, tried in order — the row falls
+/// back to the key's label when none resolve.
+pub fn media_icon(code: u16) -> Option<&'static [&'static str]> {
+    Some(match code {
+        113 => &["audio-volume-muted-symbolic", "audio-volume-muted"],
+        114 => &["audio-volume-low-symbolic", "audio-volume-low"],
+        115 => &["audio-volume-high-symbolic", "audio-volume-high"],
+        163 => &["media-skip-forward-symbolic", "media-skip-forward"],
+        164 => &["media-playback-start-symbolic", "media-playback-start"],
+        165 => &["media-skip-backward-symbolic", "media-skip-backward"],
+        166 => &["media-playback-stop-symbolic", "media-playback-stop"],
+        172 => &["go-home-symbolic", "go-home"],
+        150 => &["internet-web-browser", "applications-internet"],
+        155 | 215 => &["internet-mail-symbolic", "internet-mail"],
+        140 => &["accessories-calculator-symbolic", "accessories-calculator"],
+        144 | 235 => &["system-file-manager-symbolic", "system-file-manager"],
+        217 => &["system-search-symbolic", "system-search", "edit-find"],
+        224 => &["display-brightness-low-symbolic", "display-brightness-symbolic", "brightness-low"],
+        225 => &["display-brightness-high-symbolic", "display-brightness-symbolic", "brightness-high"],
+        243 | 244 => &["display-brightness-symbolic", "brightness-high"],
+        228 | 229 | 230 => &["input-keyboard-symbolic", "input-keyboard"],
+        142 | 205 => &["system-suspend-symbolic", "system-suspend"],
+        152 => &["system-lock-screen-symbolic", "system-lock-screen"],
+        245 => &["video-display-symbolic", "video-display"],
+        247 | 238 | 246 => &["airplane-mode-symbolic", "airplane-mode", "network-wireless-disabled"],
+        237 => &["bluetooth-symbolic", "bluetooth-active", "bluetooth"],
+        248 => &["microphone-sensitivity-muted-symbolic", "microphone-sensitivity-muted"],
+        210 => &["printer-symbolic", "printer"],
+        212 => &["camera-photo-symbolic", "camera-photo"],
+        226 => &["applications-multimedia-symbolic", "applications-multimedia"],
+        171 => &["configure-symbolic", "configure", "preferences-system"],
+        KEY_SYSRQ => &["applets-screenshooter", "camera-photo-symbolic", "spectacle"],
+        116 => &["system-shutdown-symbolic", "system-shutdown"],
+        _ => return None,
+    })
+}
+
 // ------------------------------------------------------------ layout files
 
 /// Named keys in a layout file: `bksp`, `shift_r`, `abc`, `resize`, …
@@ -588,6 +711,9 @@ pub const EMOJI_CATS: &[&str] = &["smileys", "people", "animals", "food", "activ
 pub const EMOJI_COLS: usize = 18;
 /// The category rail's width in key units, at the window's right edge.
 pub const EMOJI_RAIL_W: f32 = 1.0;
+/// A rail icon's height in row units — squarer cells than a fill, so the
+/// ten of them scroll instead of squeezing.
+pub const EMOJI_RAIL_CELL: f32 = 0.9;
 
 /// The emoji strip's category icons: (section name, glyph, header title)
 /// — recents first, then the categories in `EMOJI_CATS` order.
@@ -696,6 +822,9 @@ pub fn load(name: &str) -> Option<Layout> {
         "symbols" => include_str!("../layouts/symbols.txt"),
         "symbols-programming" => include_str!("../layouts/symbols-programming.txt"),
         "symbols-cmd" => include_str!("../layouts/symbols-cmd.txt"),
+        "numpad" => include_str!("../layouts/numpad.txt"),
+        "email" => include_str!("../layouts/email.txt"),
+        "url" => include_str!("../layouts/url.txt"),
         "emoji-smileys" => include_str!("../layouts/emoji-smileys.txt"),
         "emoji-people" => include_str!("../layouts/emoji-people.txt"),
         "emoji-animals" => include_str!("../layouts/emoji-animals.txt"),
@@ -740,7 +869,7 @@ mod tests {
     #[test]
     fn proportional_size_gives_square_keys() {
         for function_row in [true, false] {
-            let h = super::proportional_height(1200.0, function_row);
+            let h = super::proportional_height(1200.0, function_row, false);
             // A main row is exactly one key unit tall.
             let unit = (1200.0 - 2.0 * super::PAD) / super::UNITS;
             let row_h = (h - 2.0 * super::PAD) / (super::rows_weight(function_row));
@@ -777,8 +906,8 @@ mod tests {
     fn targets_dont_overlap_and_grips_are_in_corners() {
         use super::Target;
         for function_row in [false, true] {
-            let (w, h) = (1000.0, super::proportional_height(1000.0, function_row));
-            let t = super::targets(w, h, function_row, false, &super::rows(true, true, true));
+            let (w, h) = (1000.0, super::proportional_height(1000.0, function_row, false));
+            let t = super::targets(w, h, function_row, false, false, &super::rows(true, true, true));
             for (i, (a, _)) in t.iter().enumerate() {
                 for (b, _) in &t[i + 1..] {
                     let overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -804,6 +933,9 @@ mod tests {
         for (name, text) in [
             ("symbols-programming", include_str!("../layouts/symbols-programming.txt")),
             ("symbols-cmd", include_str!("../layouts/symbols-cmd.txt")),
+            ("numpad", include_str!("../layouts/numpad.txt")),
+            ("email", include_str!("../layouts/email.txt")),
+            ("url", include_str!("../layouts/url.txt")),
         ] {
             let pane = super::parse(text).unwrap_or_else(|| panic!("{name} parses"));
             for row in &pane.rows {
@@ -850,18 +982,38 @@ mod tests {
         let fr = false;
         let (min, max) = ((420.0, 170.0), (3000.0, 600.0));
         // Inside the aspect band the corner follows the pointer freely.
-        assert_eq!(super::resize((1200.0, 600.0), false, fr, min, max), (1200, 600));
+        assert_eq!(super::resize((1200.0, 600.0), false, fr, false, min, max), (1200, 600));
         // Past the band, height clamps to its edge, not the pointer.
-        let rows_h = super::proportional_height(1200.0, fr) - 2.0 * super::PAD;
-        let (_, h) = super::resize((1200.0, 10.0), false, fr, min, max);
+        let rows_h = super::proportional_height(1200.0, fr, false) - 2.0 * super::PAD;
+        let (_, h) = super::resize((1200.0, 10.0), false, fr, false, min, max);
         assert!((h as f32 - (2.0 * super::PAD + super::KEY_ASPECT_MIN * rows_h)).abs() <= 1.0);
-        let rows_h = super::proportional_height(800.0, fr) - 2.0 * super::PAD;
-        let (_, h) = super::resize((800.0, 5000.0), false, fr, min, max);
+        let rows_h = super::proportional_height(800.0, fr, false) - 2.0 * super::PAD;
+        let (_, h) = super::resize((800.0, 5000.0), false, fr, false, min, max);
         assert!((h as f32 - (2.0 * super::PAD + super::KEY_ASPECT_MAX * rows_h)).abs() <= 1.0);
         // Taller than there is room above the bottom edge: capped.
-        let (_, h) = super::resize((3000.0, 2000.0), false, fr, min, max);
+        let (_, h) = super::resize((3000.0, 2000.0), false, fr, false, min, max);
         assert!(h as f32 <= 600.5);
         // Free: each side on its own, within limits.
-        assert_eq!(super::resize((100.0, 5000.0), true, fr, min, max), (420, 600));
+        assert_eq!(super::resize((100.0, 5000.0), true, fr, false, min, max), (420, 600));
+    }
+
+    #[test]
+    fn media_row_parses_names_and_fills() {
+        let row = super::media_row("mute volumedown, KEY_PLAYPAUSE not_a_key");
+        assert_eq!(row.len(), 3);
+        assert_eq!(row.iter().map(|k| k.code).collect::<Vec<_>>(), vec![113, 114, 164]);
+        // The keys spread to fill the row's fifteen units.
+        let total: f32 = row.iter().map(|k| k.width).sum();
+        assert!((total - super::UNITS).abs() < 1e-4);
+        // Labels carry real text; volume keys have theme icon candidates.
+        assert!(row.iter().all(|k| matches!(&k.kind, super::Kind::Special(l) if !l.is_empty())));
+        assert_eq!(super::media_icon(113).unwrap().len(), 2);
+        assert!(super::media_icon(59).is_none());
+        // An empty or all-bad list gets the default set.
+        assert_eq!(super::media_row(""), super::media_row(super::MEDIA_ROW_DEFAULT));
+        assert_eq!(super::media_row("bogus"), super::media_row(super::MEDIA_ROW_DEFAULT));
+        assert!(!super::media_row(super::MEDIA_ROW_DEFAULT).is_empty());
+        // Over-long lists trim to the row.
+        assert_eq!(super::media_row("f1 ".repeat(20).as_str()).len(), super::UNITS as usize);
     }
 }

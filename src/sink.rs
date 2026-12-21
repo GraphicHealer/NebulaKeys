@@ -785,6 +785,12 @@ impl Sink {
         self.context.is_some() && self.focus.content.is_some() && self.focus.shows_text
     }
 
+    /// The focused field's zwp_text_input_v3 content purpose (0 is normal),
+    /// for layouts that adapt to the field: numpad, email, URL.
+    pub fn content_purpose(&self) -> Option<u32> {
+        self.focus.content.map(|(_, purpose)| purpose)
+    }
+
     /// The editor may have reported a different line temporarily. Keep
     /// the word intact, but wait for a reliable position before using it.
     pub fn text_uncertain(&self) -> bool {
