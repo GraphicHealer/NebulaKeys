@@ -173,9 +173,40 @@ impl Rect {
 }
 
 pub const SUGGESTION_SLOTS: usize = 5;
+
+/// Which suggestion a physical strip `slot` shows, out of `slots`
+/// slots. The strip fills from the middle out — the first suggestion
+/// sits in the centre slot and the rest alternate to its sides — so the
+/// answer is the suggestion's index, not its position left to right.
+/// `centre_taken` (the paste chip or the altcode preview) takes the
+/// centre slot itself: nothing maps there, and the words slide past it.
+pub fn suggestion_index(slot: usize, slots: usize, centre_taken: bool) -> Option<usize> {
+    let mid = slots / 2;
+    if slot >= slots || (centre_taken && slot == mid) {
+        return None;
+    }
+    let taken = usize::from(centre_taken);
+    Some(if slot < mid { 2 * (mid - slot) - 1 - taken } else { 2 * (slot - mid) - taken })
+}
 /// Space between neighbouring keys, in logical pixels. Visual only —
 /// `hit` claims the middle of the gap for each side.
 pub const KEY_GAP: f32 = 4.0;
+
+/// An empty suggestion slot squashes to this much — a control button's
+/// width — so the ones with text get the room.
+const EMPTY_SLOT_W: f32 = 0.75;
+
+/// Suggestion slot widths for a `span` of key units, from each slot's
+/// wanted `width` (0 for empty): the empties hold `EMPTY_SLOT_W` and
+/// the rest split what's left proportionally to their content.
+fn slot_widths(span: f32, width: &[f32]) -> Vec<f32> {
+    let (filled, empty): (f32, usize) = width.iter().fold((0.0, 0), |(f, e), &w| if w > 0.0 { (f + w, e) } else { (f, e + 1) });
+    if filled <= 0.0 {
+        return vec![span / width.len().max(1) as f32; width.len()];
+    }
+    let free = (span - empty as f32 * EMPTY_SLOT_W).max(0.0);
+    width.iter().map(|&w| if w > 0.0 { free * w / filled } else { EMPTY_SLOT_W }).collect()
+}
 
 /// The top strip, left to right, in key units — the buttons keep their
 /// widths and the `slots` suggestion slots take what `units` leaves.
@@ -186,7 +217,7 @@ pub const KEY_GAP: f32 = 4.0;
 /// rows; unsplit the right side is empty and the suggestions take the
 /// whole span the controls don't.
 type StripItems = (Vec<(Target, f32)>, Vec<(Target, f32)>);
-fn strip_items(docked: bool, units: f32, slots: usize, split: bool) -> StripItems {
+fn strip_items(docked: bool, units: f32, sugg: &[f32], split: bool) -> StripItems {
     let tail: &[(Target, f32)] = if docked {
         &[(Target::Move, 1.0), (Target::Emoji, 0.75), (Target::Numpad, 0.75), (Target::Clipboard, 0.75), (Target::Settings, 0.75), (Target::Resize, 0.75), (Target::Hide, 0.75)]
     } else {
@@ -204,16 +235,22 @@ fn strip_items(docked: bool, units: f32, slots: usize, split: bool) -> StripItem
             &[(Target::Resize, 0.75), (Target::Move, 1.0), (Target::Emoji, 0.75), (Target::Numpad, 0.75), (Target::Clipboard, 0.75), (Target::Settings, 0.75), (Target::Hide, 0.75)];
         let left_sugg = (units / 2.0 - 1.25).max(0.0);
         let right_sugg = (units / 2.0 - right_tail.iter().map(|(_, w)| w).sum::<f32>()).max(0.0);
+        let slots = sugg.len();
         let n_left = ((slots as f32 * left_sugg / (left_sugg + right_sugg).max(1.0)).round() as usize).min(slots);
-        let n_right = slots - n_left;
-        left.extend((0..n_left).map(|i| (Target::Suggestion(i), left_sugg / n_left.max(1) as f32)));
+        for (i, w) in slot_widths(left_sugg, &sugg[..n_left]).into_iter().enumerate() {
+            left.push((Target::Suggestion(i), w));
+        }
         let mut right = vec![right_tail[0]];
-        right.extend((n_left..slots).map(|i| (Target::Suggestion(i), right_sugg / n_right.max(1) as f32)));
+        for (i, w) in slot_widths(right_sugg, &sugg[n_left..]).into_iter().enumerate() {
+            right.push((Target::Suggestion(n_left + i), w));
+        }
         right.extend_from_slice(&right_tail[1..]);
         (left, right)
     } else {
-        let sugg = (units - 1.25 - tail_w).max(0.0);
-        left.extend((0..slots).map(|i| (Target::Suggestion(i), sugg / slots as f32)));
+        let span = (units - 1.25 - tail_w).max(0.0);
+        for (i, w) in slot_widths(span, sugg).into_iter().enumerate() {
+            left.push((Target::Suggestion(i), w));
+        }
         left.extend_from_slice(tail);
         (left, Vec::new())
     }
@@ -244,12 +281,14 @@ pub fn split_tail(row: Vec<Key>) -> Vec<Key> {
 
 /// `split_gap` > 0 gives the thumb clusters a gap that many key units
 /// wide. `docked` moves the resize grip into the strip's top corner.
-/// `suggestion_slots` is SUGGESTION_SLOTS — the number pad gets one.
+/// `sugg_px` is each suggestion slot's wanted width in logical pixels
+/// (0 for empty — a collapsed slot); SUGGESTION_SLOTS of them, one on
+/// the number pad.
 /// `pinned` is the floating split: clusters sit at the surface's edges
 /// sized for `pinned` (the unsplit width — the shared key scale), and
 /// the middle gap is whatever width is left.
 #[allow(clippy::too_many_arguments)]
-pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, split_gap: f32, docked: bool, suggestion_slots: usize, layout: &Layout, pinned: Option<f32>) -> Vec<(Rect, Target)> {
+pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, split_gap: f32, docked: bool, sugg_px: &[f32], layout: &Layout, pinned: Option<f32>) -> Vec<(Rect, Target)> {
     let gap = if split_gap > 0.0 && !emoji_pane { split_gap } else { 0.0 };
     // A pane's own span drives the unit — a ten-unit pad at its surface
     // width gives letter-size keys instead of squished ones.
@@ -272,7 +311,8 @@ pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, sp
     let (mut x, strip_h) = (PAD, row_unit * STRIP_WEIGHT);
     // Split takes the docked strip: the resize grip belongs in the
     // strip's right corner there, not inside a thumb cluster.
-    let (left, right) = strip_items(docked || gap_px > 0.0, units, suggestion_slots, gap_px > 0.0);
+    let sugg: Vec<f32> = sugg_px.iter().map(|w| w / unit).collect();
+    let (left, right) = strip_items(docked || gap_px > 0.0, units, &sugg, gap_px > 0.0);
     for (target, width) in left {
         out.push((inset(x, PAD, unit * width, strip_h), target));
         x += unit * width;
@@ -1096,19 +1136,37 @@ mod tests {
     #[test]
     fn strip_is_fifteen_units() {
         for docked in [false, true] {
-            let (left, right) = super::strip_items(docked, super::UNITS, super::SUGGESTION_SLOTS, false);
+            let empty = [0.0; super::SUGGESTION_SLOTS];
+            let (left, right) = super::strip_items(docked, super::UNITS, &empty, false);
             let total: f32 = left.iter().chain(&right).map(|(_, w)| w).sum();
             assert!(right.is_empty() && (total - super::UNITS).abs() < 1e-4, "strip width {total}");
             // The pad's strip: the buttons keep their size, one slot takes
             // the rest of its ten units.
-            let (left, right) = super::strip_items(docked, 10.0, 1, false);
+            let (left, right) = super::strip_items(docked, 10.0, &[0.0], false);
             let pad: f32 = left.iter().chain(&right).map(|(_, w)| w).sum();
             assert!((pad - 10.0).abs() < 1e-4, "pad strip width {pad}");
             // Split: Esc and the suggestions fill the left half's strip,
             // the controls go to the right cluster.
-            let (left, right) = super::strip_items(docked, super::UNITS, super::SUGGESTION_SLOTS, true);
+            let (left, right) = super::strip_items(docked, super::UNITS, &empty, true);
             assert!(!right.is_empty() && (left.iter().map(|(_, w)| w).sum::<f32>() - super::UNITS / 2.0).abs() < 1e-4);
         }
+    }
+
+    #[test]
+    fn suggestion_slots_size_to_content() {
+        // Empty slots hold a control's width; the ones with text split
+        // the rest of the span proportionally to it.
+        let sugg = [0.0, 2.0, 5.0, 0.0, 1.0];
+        let span = 10.0;
+        let ws = super::slot_widths(span, &sugg);
+        assert_eq!(ws[0], super::EMPTY_SLOT_W);
+        assert_eq!(ws[3], super::EMPTY_SLOT_W);
+        let filled: f32 = [ws[1], ws[2], ws[4]].iter().sum();
+        assert!((filled - (span - 2.0 * super::EMPTY_SLOT_W)).abs() < 1e-4);
+        assert!((ws[1] * 2.5 - ws[2]).abs() < 1e-4, "proportional: {ws:?}");
+        // Nothing with text: equal shares, as before.
+        let ws = super::slot_widths(span, &[0.0; 5]);
+        assert!(ws.iter().all(|&w| (w - 2.0).abs() < 1e-4));
     }
 
     #[test]
@@ -1116,7 +1174,7 @@ mod tests {
         use super::Target;
         for function_row in [false, true] {
             let (w, h) = (1000.0, super::proportional_height(1000.0, function_row, false));
-            let t = super::targets(w, h, function_row, false, 0.0, false, super::SUGGESTION_SLOTS, &super::rows(true, true, true), None);
+            let t = super::targets(w, h, function_row, false, 0.0, false, &[0.0; super::SUGGESTION_SLOTS], &super::rows(true, true, true), None);
             for (i, (a, _)) in t.iter().enumerate() {
                 for (b, _) in &t[i + 1..] {
                     let overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -1267,5 +1325,20 @@ mod tests {
             _ => panic!(),
         };
         assert!(!action.label().is_empty() && !action.icon_names().is_empty());
+    }
+
+    #[test]
+    fn suggestions_fill_from_the_middle_out() {
+        // Free strip: best guess centre, the rest alternating out.
+        let order: Vec<usize> = (0..5).map(|s| super::suggestion_index(s, 5, false).unwrap()).collect();
+        assert_eq!(order, [3, 1, 0, 2, 4]);
+        // The chip takes the centre: the words slide past it.
+        let order: Vec<usize> = (0..5).filter_map(|s| super::suggestion_index(s, 5, true)).collect();
+        assert_eq!(order, [2, 0, 1, 3]);
+        assert_eq!(super::suggestion_index(2, 5, true), None);
+        // One slot is just slot 0 either way.
+        assert_eq!(super::suggestion_index(0, 1, false), Some(0));
+        assert_eq!(super::suggestion_index(0, 1, true), None);
+        assert_eq!(super::suggestion_index(1, 1, false), None);
     }
 }

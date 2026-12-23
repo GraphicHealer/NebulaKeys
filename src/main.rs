@@ -24,18 +24,10 @@ pub enum Msg {
     Show,
     Hide,
     Quit,
-    Suggestions(bool),
-    /// Record typed words and pairs to rank suggestions.
-    Learning(bool),
     /// Clear learned words and pairs, in memory and on disk.
     ForgetLearned,
-    FunctionRow(bool),
-    AutoShow(bool),
-    /// With auto-show: only while KDE is in tablet mode.
-    AutoShowTabletOnly(bool),
     /// The screen was locked (true) or unlocked (false).
     ScreenLocked(bool),
-    Theme(config::ThemeChoice),
     /// The desktop switched between dark (true) and light (false).
     SystemDark(bool),
     /// The desktop's KDE colour scheme changed (None: not available).
@@ -63,6 +55,9 @@ pub enum Msg {
     ClipboardMenu(Vec<String>),
     /// Re-read the config file and apply it (--reload, the settings page).
     Reload,
+    /// Run the first-run tour on demand (--tutorial, the settings
+    /// page's Replay button).
+    Tutorial,
     /// kglobalacceld's answer for `mask`+each key: the global shortcuts an
     /// armed modifier's corner hints name, as (key code, friendly name).
     Shortcuts {
@@ -84,8 +79,6 @@ fn main() {
         Some("--quit") => Some("quit"),
         Some("--reload") => Some("reload"),
         Some("--forget") => Some("forget"),
-        // Step 6's tour: sends the command; the listener ignores it
-        // until Msg::Tutorial exists — an inert placeholder for now.
         Some("--tutorial") => Some("tutorial"),
         Some("--render-png") => {
             // Hidden: draw the keyboard (default settings) to a PNG, e.g. for the README.

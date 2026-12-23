@@ -64,7 +64,7 @@ ColumnLayout {
             onToggled: kcm.set("adaptive_layouts", checked)
         }
         FormCard.FormCheckDelegate {
-            text: i18n("Show the keyboard when a text field is selected")
+            text: i18n("Show the keyboard when a text field is touched")
             checked: kcm.settings.auto_show === true
             onToggled: kcm.set("auto_show", checked)
         }

@@ -94,6 +94,110 @@ const CLIP_FONT: f32 = 0.72;
 /// Inset on each side of a picker row, in surface units.
 const CLIP_PAD: f32 = 10.0;
 
+/// Tour card text: the body matches the strip's small font, the title
+/// a step up; `TOUR_PAD` is the card's own inset.
+const TOUR_TITLE: f32 = 0.9;
+const TOUR_BODY: f32 = 0.72;
+const TOUR_PAD: f32 = 12.0;
+
+/// What a tour card rings. `Float` anchors nothing — the card sits
+/// mid-board; `Altcodes` resolves to the Alt key only while the
+/// setting is on (skipped otherwise, like any anchor not on the
+/// board).
+#[derive(Clone, Copy)]
+enum TutorialAnchor {
+    Float,
+    Target(Target),
+    /// A board key by its modifier name — Alt and Super live in the
+    /// key rows, not the strip.
+    Modifier(&'static str),
+    Altcodes,
+}
+
+/// One card in the first-run tour: what it says and what it points at.
+struct TutorialStep {
+    anchor: TutorialAnchor,
+    title: &'static str,
+    body: &'static str,
+}
+
+/// The card's two buttons; `Next` reads "Done" on the last card.
+#[derive(Clone, Copy, PartialEq)]
+enum TutorialBtn {
+    Skip,
+    Next,
+}
+
+/// The first-run tour, in order. Each anchored card points at a live
+/// hit rect; float cards bookend it.
+const TUTORIAL: &[TutorialStep] = &[
+    TutorialStep {
+        anchor: TutorialAnchor::Float,
+        title: "Welcome to NebulaKeys",
+        body: "A quick tour of the unusual bits — everything else works like any touch keyboard.",
+    },
+    TutorialStep {
+        anchor: TutorialAnchor::Target(Target::Move),
+        title: "The grip",
+        body: "Drag to move the keyboard. Hold it to switch modes — floating, split or docked.",
+    },
+    TutorialStep {
+        anchor: TutorialAnchor::Target(Target::Resize),
+        title: "Resize",
+        body: "Drag the corner to grow or shrink the keyboard. A right-drag sizes it freely.",
+    },
+    TutorialStep {
+        anchor: TutorialAnchor::Target(Target::Numpad),
+        title: "Number pad",
+        body: "Tap to pin the number pad on for any field; tap it — or abc — again to let go.",
+    },
+    TutorialStep {
+        anchor: TutorialAnchor::Target(Target::Emoji),
+        title: "Emoji",
+        body: "Opens the emoji picker: scroll or drag the grid — the categories are on the left, and your recently used come first.",
+    },
+    TutorialStep {
+        anchor: TutorialAnchor::Target(Target::Clipboard),
+        title: "Clipboard",
+        body: "Tap for your recent copies — tap one to paste it. Hold to open the System Clipboard.",
+    },
+    TutorialStep {
+        anchor: TutorialAnchor::Target(Target::Settings),
+        title: "Settings",
+        body: "Every option lives in System Settings — including a replay of this tour.",
+    },
+    TutorialStep {
+        anchor: TutorialAnchor::Modifier("Super"),
+        title: "Hold to lock",
+        body: "Hold Super — or another modifier — to keep it on; its corner hints name the shortcuts it fires. Tap it again to let go.",
+    },
+    TutorialStep {
+        anchor: TutorialAnchor::Altcodes,
+        title: "Altcodes",
+        body: "Alt + digits type altcodes the Windows way; Alt + “+” starts a hex code.",
+    },
+    TutorialStep {
+        anchor: TutorialAnchor::Float,
+        title: "That's the tour",
+        body: "All of this and more is in System Settings → NebulaKeys. Happy typing.",
+    },
+];
+
+/// A laid-out tour card: where it floats, the rect it rings, and its
+/// button rects — all logical px.
+struct TutorialLayout {
+    card: Rect,
+    anchor: Option<Rect>,
+    /// The card sits below its anchor (tail on its top edge).
+    below: bool,
+    body: Vec<String>,
+    title_y: f32,
+    body_y: f32,
+    body_lh: f32,
+    skip: Rect,
+    next: Rect,
+}
+
 /// KWin's VirtualKeyboard show policy: 0 never, 1 non-mouse input
 /// (touch, tablet, stylus), 2 any input.
 const VKB_MODE_NEVER: i32 = 0;
@@ -486,7 +590,8 @@ pub struct App {
     typing: Typing,
 
     predictor: Predictor,
-    /// One entry per strip slot; words keep their slot while you type.
+    /// The suggestions in rank order; `suggestion_index` lays them out
+    /// on the strip's slots from the middle out.
     suggestions: Vec<Option<String>>,
     /// The strip as it was before a key that Backspace can undo (a misclicked
     /// digit or symbol), so undoing it brings back the same order.
@@ -509,6 +614,16 @@ pub struct App {
     /// than the output: `Some((x, width))` — clicks in the margins pass
     /// through like the split gap's.
     region_area: Option<(f32, f32)>,
+    /// The first-run tour's current step — while `Some`, every press is
+    /// swallowed and only the card's Skip/Next buttons act.
+    tutorial: Option<usize>,
+    /// The tour card's armed button — a release on it commits.
+    tutorial_press: Option<TutorialBtn>,
+    /// A tour asked to start once live hit rects exist (set before the
+    /// surface configures, or while hidden).
+    tutorial_want: bool,
+    /// The tour already ran — `data_dir()/tutorial-seen` exists.
+    tutorial_seen: bool,
     /// Desktop prefers dark (from the portal); used when the theme follows the system.
     system_dark: bool,
     /// The desktop's KDE colour scheme, for the "Match system theme" option.
@@ -788,6 +903,29 @@ pub fn run(mode: Mode) -> bool {
         eprintln!("nebulakeys: key presses through {}", if fake_input.is_some() { "KWin fake input" } else { "/dev/uinput" });
     }
 
+    // A stray start — a menu click or a manual run, no WAYLAND_SOCKET —
+    // binds no input method, and without it no field ever reports focus:
+    // auto-show, adaptive panes and the lock screen would all be dead.
+    // If KWin's config names our desktop file, bounce the key so KWin
+    // spawns the real instance, and get out of its way.
+    if keyboard
+        && std::env::var_os("WAYLAND_SOCKET").is_none()
+        && input_method.is_none()
+        && kde::relaunch_input_method()
+    {
+        if matches!(mode, Mode::Keyboard { force_visible: true }) {
+            // A --show caller expects the keyboard; the incoming instance
+            // follows start_visible, so wait for its socket and ask.
+            for _ in 0..24 {
+                std::thread::sleep(Duration::from_millis(250));
+                if matches!(ipc::send("show"), Ok(true)) {
+                    break;
+                }
+            }
+        }
+        return true;
+    }
+
     let (tx, rx): (channel::Sender<Msg>, Channel<Msg>) = channel::channel();
     loop_handle
         .insert_source(rx, |event, _, app: &mut App| {
@@ -843,7 +981,7 @@ pub fn run(mode: Mode) -> bool {
         eprintln!("nebulakeys: no words.txt found; suggestions disabled");
     }
     predictor.set_use_learned(config.learning);
-    let tray = if keyboard { tray::spawn(tx.clone(), &config, input_method.is_some()) } else { None };
+    let tray = if keyboard { tray::spawn(tx.clone(), &config) } else { None };
     let feedback = if keyboard {
         Feedback::new(config.key_sound, config.key_sound_volume, config.key_vibrate, config.key_vibrate_ms)
     } else {
@@ -993,6 +1131,10 @@ pub fn run(mode: Mode) -> bool {
         region_split: false,
         region_overlay: false,
         region_area: None,
+        tutorial: None,
+        tutorial_press: None,
+        tutorial_want: false,
+        tutorial_seen: crate::config::data_dir().join("tutorial-seen").exists(),
         system_dark: true,
         system_colors: if matches!(mode, Mode::Render { theme: ThemeChoice::SystemColors, .. }) { kde::system_colors_now() } else { None },
         exit: false,
@@ -1050,6 +1192,12 @@ fn render_to_file(app: &mut App, event_loop: &mut EventLoop<App>, path: &str, wo
     app.config.height = layout::proportional_height(1000.0, app.config.function_row, app.config.split).round() as u32;
     app.typing.set_word(word);
     app.update_suggestions();
+    // NK_TOUR_STEP=N renders the tour's card N — for docs screenshots.
+    if let Ok(step) = std::env::var("NK_TOUR_STEP") {
+        app.tutorial = step.parse().ok();
+        app.layout_hits();
+        app.tutorial_skip_missing();
+    }
     let (pw, ph) = app.buffer_size(1.0);
     let Some(mut pixmap) = Pixmap::new(pw as u32, ph as u32) else { return false };
     app.paint(&mut pixmap.as_mut(), 1.0);
@@ -1079,24 +1227,18 @@ impl App {
             }
             Msg::Show => self.show(),
             Msg::Hide => self.hide(),
+            Msg::Tutorial => {
+                // The settings page's Replay button. Hidden: the show's
+                // layout picks the flag up once hits exist; locked: the
+                // flag waits out the lock screen.
+                if self.shown() && !self.locked() {
+                    self.start_tutorial();
+                } else {
+                    self.tutorial_want = true;
+                    self.show();
+                }
+            }
             Msg::Quit => self.exit = true,
-            Msg::Suggestions(on) => {
-                self.config.suggestions = on;
-                self.config_dirty = true;
-                // A word typed before the switch mustn't pair with one after it.
-                self.reset_field();
-                self.update_suggestions();
-                self.update_tray();
-            }
-            Msg::Learning(on) => {
-                self.config.learning = on;
-                self.config_dirty = true;
-                self.predictor.set_use_learned(on);
-                // A word typed before the switch mustn't pair with one after it.
-                self.reset_field();
-                self.update_suggestions();
-                self.update_tray();
-            }
             Msg::ForgetLearned => {
                 // A word typed before Forget must not return in a new pair.
                 self.reset_field();
@@ -1108,12 +1250,6 @@ impl App {
                 }
                 self.update_suggestions();
             }
-            Msg::Theme(theme) => {
-                self.config.theme = theme;
-                self.config_dirty = true;
-                self.dirty = true;
-                self.update_tray();
-            }
             Msg::SystemDark(dark) => {
                 self.system_dark = dark;
                 self.dirty = true;
@@ -1121,27 +1257,6 @@ impl App {
             Msg::SystemColors(palette) => {
                 self.system_colors = palette;
                 self.dirty = true;
-            }
-            Msg::AutoShow(on) => {
-                self.config.auto_show = on;
-                self.config_dirty = true;
-                if !on {
-                    // Keep the keyboard where it is; it's the user's now.
-                    self.auto_shown = false;
-                    self.cancel_auto_hide();
-                    self.cancel_auto_show();
-                }
-                self.update_tray();
-            }
-            Msg::AutoShowTabletOnly(on) => {
-                self.config.auto_show_tablet_only = on;
-                self.config_dirty = true;
-                if !self.auto_show_allowed() {
-                    self.auto_shown = false;
-                    self.cancel_auto_hide();
-                    self.cancel_auto_show();
-                }
-                self.update_tray();
             }
             Msg::Shortcuts { mask, hints } => {
                 if mask == self.shortcut_mask {
@@ -1200,10 +1315,12 @@ impl App {
                     // purpose itself decided the show (Notice::Sensitive),
                     // so the answer can't take it back.
                     self.will_show = Some(if matches!(self.field_purpose, 9..=11) { true } else { show.unwrap_or(true) });
-                    if show == Some(false) && self.shown() && !self.locked() {
+                    if show == Some(false) && self.shown() && !self.locked() && self.auto_shown {
                         // KWin doesn't want the keyboard for the last input —
                         // a mouse or a physical keyboard was used, like typing
-                        // on a real keyboard: close it.
+                        // on a real keyboard: close it — but only a keyboard
+                        // auto-show opened; one opened on purpose stays until
+                        // the user closes it.
                         let start_visible = self.config.start_visible;
                         self.hide();
                         self.config.start_visible = start_visible;
@@ -1298,15 +1415,6 @@ impl App {
             }
             Msg::ScreenLocked(true) => self.show_on_lock_screen(),
             Msg::ScreenLocked(false) => self.leave_lock_screen(),
-            Msg::FunctionRow(on) => {
-                self.config.function_row = on;
-                self.config_dirty = true;
-                self.hover = None;
-                self.pressed = None;
-                self.stop_repeat();
-                self.dirty = true;
-                self.update_tray();
-            }
             // The overlay layer keeps the keyboard above Kickoff and
             // fullscreen windows, but also above the tray menu. Drop it to
             // the top layer while the menu is open; ksni doesn't say when the
@@ -1591,6 +1699,11 @@ impl App {
         // and a hide followed by a show would leave the saved config saying hidden.
         self.config.start_visible = true;
         self.config_dirty = true;
+        // First open ever: queue the tour — it starts once the new
+        // surface's hits exist (layout_hits picks the flag up).
+        if !self.tutorial_seen {
+            self.tutorial_want = true;
+        }
         self.update_tray();
     }
 
@@ -1650,6 +1763,11 @@ impl App {
         self.emoji_scroll = 0.0;
         self.rail_scroll = 0.0;
         self.popup = None;
+        // A hidden keyboard drops the tour; hiding counts as having
+        // seen it rather than restarting it on the next show.
+        if self.tutorial.is_some() {
+            self.tutorial_finish();
+        }
         self.sync_layout();
         if self.locked() {
             // Stays hidden once the screen unlocks.
@@ -1711,8 +1829,8 @@ impl App {
         self.cancel_auto_show();
         // Ask even while open: a focus that KWin wouldn't show the
         // keyboard for — a mouse click, or typing on a real keyboard —
-        // is answered `false`, which closes it (and the dock releases
-        // the space it pushed windows up for).
+        // is answered `false`, which closes it if auto-show opened it
+        // (and the dock releases the space it pushed windows up for).
         self.activate_serial += 1;
         self.will_show_pending = Some(self.activate_serial);
         self.will_show_answer = None;
@@ -1787,10 +1905,14 @@ impl App {
         self.cancel_auto_show();
         self.will_show_answer = None;
         self.will_show = None;
-        // A tap off the keyboard moved focus: the switcher goes too.
+        // A tap off the keyboard moved focus: the switcher goes too,
+        // and the tour counts as seen rather than resuming mid-card.
         self.clip_down = None;
         if self.mode_menu.take().is_some() || self.clip_menu.take().is_some() {
             self.dirty = true;
+        }
+        if self.tutorial.is_some() {
+            self.tutorial_finish();
         }
         if !self.auto_shown || self.auto_hide.is_some() {
             return;
@@ -1836,9 +1958,10 @@ impl App {
         }
     }
 
-    /// The strip's paste chip, while the copy is fresh. Slot 0's tap
-    /// pastes it; the altcode preview keeps the spot during a run. Not
-    /// on the lock screen — the copied text would show to anyone there.
+    /// The strip's paste chip, while the copy is fresh. The centre
+    /// slot's tap pastes it; the altcode preview keeps the spot during
+    /// a run. Not on the lock screen — the copied text would show to
+    /// anyone there.
     fn clipboard_chip(&self) -> Option<&str> {
         let (text, at) = self.clipboard.as_ref()?;
         (at.elapsed() < CLIPBOARD_TTL && !self.locked()).then_some(text.as_str())
@@ -1852,27 +1975,13 @@ impl App {
 
     fn update_tray(&self) {
         if let Some(tray) = &self.tray {
-            let (visible, suggestions, learning, function_row, auto_show, auto_show_tablet_only, theme) = (
-                self.shown(),
-                self.config.suggestions,
-                self.config.learning,
-                self.config.function_row,
-                self.config.auto_show,
-                self.config.auto_show_tablet_only,
-                self.config.theme,
-            );
+            let visible = self.shown();
             // ksni's blocking update() waits for the D-Bus round-trip; don't
             // stall the Wayland event loop on it.
             let tray = tray.clone();
             std::thread::spawn(move || {
                 tray.update(move |t| {
                     t.visible = visible;
-                    t.suggestions = suggestions;
-                    t.learning = learning;
-                    t.function_row = function_row;
-                    t.auto_show = auto_show;
-                    t.auto_show_tablet_only = auto_show_tablet_only;
-                    t.theme = theme;
                 });
             });
         }
@@ -2016,12 +2125,28 @@ impl App {
         self.dirty = true;
     }
 
+    /// The strip's suggestion slots for the current pane — the number
+    /// pad family's strip gets one, the rest get SUGGESTION_SLOTS.
+    fn suggestion_slots(&self) -> usize {
+        if self.pane_active.as_deref().is_some_and(|p| p.starts_with("numpad")) { 1 } else { layout::SUGGESTION_SLOTS }
+    }
+
+    /// The strip's centre slot: the paste chip's (and the altcode
+    /// preview's) spot while they're up.
+    fn chip_slot(&self) -> usize {
+        self.suggestion_slots() / 2
+    }
+
     /// Paint and accept the same slots. Keep the ordering while waiting
-    /// for the next report to confirm which line has the cursor.
-    fn visible_suggestion(&self, index: usize) -> Option<&String> {
+    /// for the next report to confirm which line has the cursor. The
+    /// strip fills from the middle out; a live chip or altcode preview
+    /// takes the centre slot and the words slide past it.
+    fn visible_suggestion(&self, slot: usize) -> Option<&String> {
         if self.sink.text_uncertain() {
             return None;
         }
+        let centre_taken = self.typing.alt_code().is_some() || self.clipboard_chip().is_some();
+        let index = layout::suggestion_index(slot, self.suggestion_slots(), centre_taken)?;
         self.suggestions.get(index)?.as_ref()
     }
 
@@ -2785,8 +2910,16 @@ impl App {
                     region.add(right_start.floor() as i32, 0, (self.size().0 as i32 - right_start.floor() as i32).max(0), sh as i32);
                 }
                 // Overlays reach past the panels — the mode menu by the
-                // grip, an alternates popup above its key.
-                for rect in [self.mode_menu_rect().map(|m| m.0), self.popup_strip().map(|p| p.0), self.clip_menu_layout().map(|m| m.0)].into_iter().flatten() {
+                // grip, an alternates popup above its key, the tour card.
+                for rect in [
+                    self.mode_menu_rect().map(|m| m.0),
+                    self.popup_strip().map(|p| p.0),
+                    self.clip_menu_layout().map(|m| m.0),
+                    self.tutorial_layout().map(|t| t.card),
+                ]
+                .into_iter()
+                .flatten()
+                {
                     let x0 = rect.x.floor() as i32;
                     let y0 = rect.y.floor() as i32;
                     region.add(x0, y0, (rect.x + rect.w).ceil() as i32 - x0, (rect.y + rect.h).ceil() as i32 - y0);
@@ -2843,9 +2976,29 @@ impl App {
         } else {
             None
         };
-        // The number pad family's strip gets one suggestion slot, not five.
-        let slots = if self.pane_active.as_deref().is_some_and(|p| p.starts_with("numpad")) { 1 } else { layout::SUGGESTION_SLOTS };
-        self.hits = layout::targets(kw, h, self.config.function_row, emoji_pane, split_gap, docked || pinned.is_some(), slots, &self.rows, pinned);
+        // Suggestion tiles size to their content: each slot's wanted
+        // width in logical px, 0 for empty (which the layout squashes).
+        let px = self.font_px(1.0) * 0.72;
+        let chip = self.chip_slot();
+        let mut sugg_px = Vec::with_capacity(self.suggestion_slots());
+        for i in 0..self.suggestion_slots() {
+            let text = if i == chip && let Some((code, kind, c)) = self.typing.alt_code() {
+                match kind {
+                    crate::typing::AltKind::Hex => format!("U+{code:04X} → {c}"),
+                    _ => format!("{code} → {c}"),
+                }
+            } else if i == chip && let Some(text) = self.clipboard_chip() {
+                // Icon + the copy's first line; the icon runs ~1.75× the
+                // strip text size.
+                let preview: String = text.lines().next().unwrap_or_default().trim().chars().take(48).collect();
+                sugg_px.push(px * 1.75 + self.renderer.text_width(&preview, px) + 8.0);
+                continue;
+            } else {
+                self.visible_suggestion(i).cloned().unwrap_or_default()
+            };
+            sugg_px.push(self.renderer.text_width(&text, px) + 8.0);
+        }
+        self.hits = layout::targets(kw, h, self.config.function_row, emoji_pane, split_gap, docked || pinned.is_some(), &sugg_px, &self.rows, pinned);
         if kx != 0.0 {
             for (rect, _) in &mut self.hits {
                 rect.x += kx;
@@ -2856,6 +3009,12 @@ impl App {
         // so the grip, × and the resize corner aren't drawn.
         if self.locked() {
             self.hits.retain(|&(_, target)| !matches!(target, Target::Move | Target::Hide | Target::Resize | Target::Settings | Target::Numpad | Target::Clipboard));
+        }
+        // A queued tour starts once live hit rects exist — never on the
+        // lock screen, whose hits are stripped anyway.
+        if self.tutorial_want && self.shown() && !self.locked() {
+            self.tutorial_want = false;
+            self.start_tutorial();
         }
     }
 
@@ -3371,15 +3530,26 @@ impl App {
                 Target::Suggestion(i) => {
                     small = true;
                     // A running altcode previews its char in the strip.
-                    let label = if i == 0 && let Some((code, kind, c)) = self.typing.alt_code() {
+                    let label = if i == self.chip_slot() && let Some((code, kind, c)) = self.typing.alt_code() {
                         match kind {
                             crate::typing::AltKind::Hex => format!("U+{code:04X} → {c}"),
                             _ => format!("{code} → {c}"),
                         }
-                    } else if i == 0 && let Some(text) = self.clipboard_chip() {
-                        // The paste chip: icon + the copy's first line.
+                    } else if i == self.chip_slot() && let Some(text) = self.clipboard_chip() {
+                        // The paste chip: icon + the copy's first line,
+                        // ellipsized to the tile at the suggestions'
+                        // size — text_centered would shrink it instead.
                         chip = true;
-                        let preview: String = text.lines().next().unwrap_or_default().trim().chars().take(24).collect();
+                        let line = text.lines().next().unwrap_or_default().trim().to_string();
+                        let px = font_px * 0.72;
+                        let avail = (w - h * 0.66 - 8.0 * f).max(0.0);
+                        let ellip = self.renderer.text_width("…", px);
+                        let mut preview: String = line.chars().take(48).collect();
+                        let cut = preview.len() < line.len() || self.renderer.text_width(&preview, px) + ellip > avail;
+                        while preview.len() > 1 && self.renderer.text_width(&preview, px) + ellip > avail {
+                            preview.pop();
+                        }
+                        if cut { preview.push('…'); }
                         if preview.is_empty() { "…".to_string() } else { preview }
                     } else {
                         self.visible_suggestion(i).cloned().unwrap_or_default()
@@ -3626,6 +3796,41 @@ impl App {
                 self.renderer.fill_round_rect(pixmap, x + w - 5.0 * f, by, 3.0 * f, bar_h, 1.5 * f, p.text_dim);
             }
         }
+        // The tour card draws last, over everything: a ring around its
+        // anchor with a tail down to the card, then the card itself.
+        if let Some(step) = self.tutorial
+            && let Some(t) = self.tutorial_layout()
+        {
+            let (x, y, w, h) = (t.card.x * f, t.card.y * f, t.card.w * f, t.card.h * f);
+            if let Some(a) = t.anchor {
+                let g = 3.0 * f;
+                self.renderer.stroke_round_rect(pixmap, a.x * f - g, a.y * f - g, a.w * f + 2.0 * g, a.h * f + 2.0 * g, 6.0 * f, 1.5 * f, p.accent);
+                // The tail: a wedge from the card's near edge to the ring.
+                let ax = (a.x + a.w / 2.0).clamp(t.card.x + 16.0, t.card.x + t.card.w - 16.0) * f;
+                let points = if t.below {
+                    [(ax - 7.0 * f, y), (ax + 7.0 * f, y), (ax, (a.y + a.h) * f + g)]
+                } else {
+                    [(ax - 7.0 * f, y + h), (ax + 7.0 * f, y + h), (ax, a.y * f - g)]
+                };
+                self.renderer.fill_polygon(pixmap, &points, p.suggestion);
+            }
+            self.renderer.fill_round_rect(pixmap, x, y, w, h, 8.0 * f, p.suggestion);
+            self.renderer.stroke_round_rect(pixmap, x + 0.5, y + 0.5, w - 1.0, h - 1.0, 8.0 * f, 1.0 * f, p.text_dim);
+            let inner = (t.card.w - TOUR_PAD * 2.0) * f;
+            self.renderer.text(pixmap, TUTORIAL[step].title, (t.card.x + TOUR_PAD) * f, t.title_y * f, inner, font_px * TOUR_TITLE, p.text);
+            for (i, line) in t.body.iter().enumerate() {
+                self.renderer.text(pixmap, line, (t.card.x + TOUR_PAD) * f, (t.body_y + i as f32 * t.body_lh) * f, inner, font_px * TOUR_BODY, p.text);
+            }
+            let last = step == TUTORIAL.len() - 1;
+            for (rect, label, armed) in [
+                (t.skip, "Skip", self.tutorial_press == Some(TutorialBtn::Skip)),
+                (t.next, if last { "Done" } else { "Next" }, self.tutorial_press == Some(TutorialBtn::Next)),
+            ] {
+                let (bx, by, bw, bh) = (rect.x * f, rect.y * f, rect.w * f, rect.h * f);
+                self.renderer.fill_round_rect(pixmap, bx, by, bw, bh, 6.0 * f, if armed { p.key_hover } else { p.key_special });
+                self.renderer.text_centered(pixmap, label, bx + bw / 2.0, by + bh / 2.0, bw - 8.0 * f, font_px * TOUR_BODY, p.text);
+            }
+        }
     }
 
     /// Vector icons for labels the UI font may not have. True if drawn.
@@ -3795,6 +4000,20 @@ impl App {
                 }
             }
             "@gear" => {
+                // The theme's own settings gear first — symbolic tinted
+                // to the strip's ink, then full-colour — the drawn gear
+                // is the no-theme fallback (same chain as @clipboard).
+                let ep = (w.min(h) * 0.8).max(1.0) as u32;
+                if let Some(icon) = self.icons.any(&["configure-symbolic", "preferences-system-symbolic"], ep) {
+                    let (iw, ih) = (icon.width() as f32, icon.height() as f32);
+                    self.renderer.blit_tinted(pixmap, icon, x + (w - iw) / 2.0, y + (h - ih) / 2.0, ink);
+                    return true;
+                }
+                if let Some(icon) = self.icons.any(&["configure", "systemsettings", "preferences-system"], ep) {
+                    let (iw, ih) = (icon.width() as f32, icon.height() as f32);
+                    self.renderer.blit(pixmap, icon, x + (w - iw) / 2.0, y + (h - ih) / 2.0);
+                    return true;
+                }
                 // Eight trapezoid teeth, an octagon body, a hole.
                 let octagon = |r: f32, rot: f32| -> Vec<(f32, f32)> {
                     (0..8)
@@ -3863,6 +4082,14 @@ impl App {
         // Only the grip moves the keyboard — a finger that lands between
         // keys or on the border is just a miss.
         if button == BTN_MIDDLE {
+            return;
+        }
+        // The tour is modal: every press is swallowed; only the card's
+        // buttons arm, to commit on release.
+        if self.tutorial.is_some() {
+            self.press_at = self.pointer_pos;
+            self.tutorial_press = self.tutorial_button(self.pointer_pos);
+            self.dirty = true;
             return;
         }
         // The clipboard picker consumes its presses: a row arms and the
@@ -4037,7 +4264,7 @@ impl App {
                 }
             }
             Target::Suggestion(i) if button == BTN_LEFT => {
-                if i == 0 && self.typing.alt_code().is_none() && self.clipboard_chip().is_some() {
+                if i == self.chip_slot() && self.typing.alt_code().is_none() && self.clipboard_chip().is_some() {
                     // The chip pastes, then goes away — GBoard's cue.
                     let text = self.clipboard.take().map(|(text, _)| text).unwrap_or_default();
                     self.cancel_clipboard_timer();
@@ -4356,6 +4583,130 @@ impl App {
         Some(((px - rect.x) / cell).clamp(0.0, MODE_MENU.len() as f32 - 1.0) as usize)
     }
 
+    /// A board key's rect by its modifier label — the Super/Alt cards
+    /// point there (those keys live in the rows, not the strip).
+    fn modifier_hit(&self, name: &str) -> Option<Rect> {
+        self.hits.iter().find_map(|&(r, t)| match t {
+            Target::Key(row, i) if matches!(&self.rows[row][i].kind, Kind::Modifier(n) if *n == name) => Some(r),
+            _ => None,
+        })
+    }
+
+    /// The rect a tour card rings — `None` floats the card (the step
+    /// has no anchor, or its anchor isn't on this board).
+    fn tutorial_anchor(&self, step: &TutorialStep) -> Option<Rect> {
+        match step.anchor {
+            TutorialAnchor::Float => None,
+            TutorialAnchor::Target(target) => self.hits.iter().find(|&(_, t)| *t == target).map(|&(r, _)| r),
+            TutorialAnchor::Modifier(name) => self.modifier_hit(name),
+            TutorialAnchor::Altcodes if self.config.altcodes => self.modifier_hit("Alt"),
+            TutorialAnchor::Altcodes => None,
+        }
+    }
+
+    /// Skip steps whose anchor isn't on the board (altcodes off, a
+    /// pinned pane without modifiers) — running past the end is the
+    /// tour finished.
+    fn tutorial_skip_missing(&mut self) {
+        while let Some(step) = self.tutorial {
+            match TUTORIAL.get(step) {
+                None => self.tutorial = None,
+                Some(s) if matches!(s.anchor, TutorialAnchor::Float) || self.tutorial_anchor(s).is_some() => break,
+                Some(_) => self.tutorial = Some(step + 1),
+            }
+        }
+    }
+
+    /// Step 0, skipping cards with no anchor on this board. No other
+    /// overlay shares the screen with a tour.
+    fn start_tutorial(&mut self) {
+        self.clip_menu = None;
+        self.mode_menu = None;
+        self.popup = None;
+        self.tutorial = Some(0);
+        self.tutorial_press = None;
+        self.tutorial_skip_missing();
+        if self.tutorial.is_none() {
+            self.tutorial_finish();
+        }
+        self.dirty = true;
+    }
+
+    /// Next on release commits a card; running out of steps ends it.
+    fn tutorial_next(&mut self) {
+        let Some(step) = self.tutorial else { return };
+        self.tutorial = Some(step + 1);
+        self.tutorial_skip_missing();
+        if self.tutorial.is_none() {
+            self.tutorial_finish();
+        }
+    }
+
+    /// The tour ends — ran out, skipped, or dismissed — and won't start
+    /// itself again: the `tutorial-seen` marker goes down. Replay lives
+    /// on the settings page.
+    fn tutorial_finish(&mut self) {
+        self.tutorial = None;
+        self.tutorial_press = None;
+        if !self.tutorial_seen {
+            self.tutorial_seen = true;
+            let _ = crate::config::write_atomic(&crate::config::data_dir().join("tutorial-seen"), "");
+        }
+        self.dirty = true;
+    }
+
+    /// Which of the card's buttons a point is on.
+    fn tutorial_button(&mut self, pos: (f64, f64)) -> Option<TutorialBtn> {
+        let t = self.tutorial_layout()?;
+        let (px, py) = (pos.0 as f32, pos.1 as f32);
+        if t.skip.contains(px, py) {
+            return Some(TutorialBtn::Skip);
+        }
+        t.next.contains(px, py).then_some(TutorialBtn::Next)
+    }
+
+    /// The tour card's geometry and wrapped text for the current step.
+    fn tutorial_layout(&mut self) -> Option<TutorialLayout> {
+        let step = TUTORIAL.get(self.tutorial?)?;
+        let anchor = self.tutorial_anchor(step);
+        let (sw, sh) = self.size();
+        let (sw, sh) = (sw as f32, sh as f32);
+        let f = self.draw_scale();
+        let font_px = self.font_px(f);
+        let w = (sw * 0.55).clamp(200.0, (sw - layout::PAD * 2.0).max(60.0));
+        let inner = w - TOUR_PAD * 2.0;
+        let body = self.wrap_lines(step.body, inner * f, font_px * TOUR_BODY, 6);
+        let title_lh = font_px * TOUR_TITLE / f * 1.3;
+        let body_lh = font_px * TOUR_BODY / f * 1.35;
+        let btn_h = font_px / f * 1.6;
+        let h = TOUR_PAD + title_lh + TOUR_PAD * 0.4 + body.len() as f32 * body_lh + TOUR_PAD * 0.7 + btn_h + TOUR_PAD;
+        // Below an anchor in the top half (the strip), above a low one
+        // (the modifier row); centred when nothing's ringed.
+        let below = anchor.is_none_or(|a| a.y + a.h / 2.0 < sh / 2.0);
+        let gap = layout::PAD;
+        let (x, y) = match anchor {
+            Some(a) => {
+                let x = (a.x + a.w / 2.0 - w / 2.0).clamp(layout::PAD, (sw - w - layout::PAD).max(layout::PAD));
+                let y = if below { (a.y + a.h + gap).min(sh - h - layout::PAD) } else { (a.y - h - gap).max(layout::PAD) };
+                (x, y)
+            }
+            None => ((sw - w) / 2.0, sh * 0.32),
+        };
+        let btn_w = (inner - TOUR_PAD) / 2.0;
+        let btn_y = y + h - TOUR_PAD - btn_h;
+        Some(TutorialLayout {
+            card: Rect { x, y, w, h },
+            anchor,
+            below,
+            body,
+            title_y: y + TOUR_PAD + title_lh / 2.0,
+            body_y: y + TOUR_PAD + title_lh + TOUR_PAD * 0.4 + body_lh / 2.0,
+            body_lh,
+            skip: Rect { x: x + TOUR_PAD, y: btn_y, w: btn_w, h: btn_h },
+            next: Rect { x: x + w - TOUR_PAD - btn_w, y: btn_y, w: btn_w, h: btn_h },
+        })
+    }
+
     /// The switcher's pick: `mode` `floating`|`docked`, `split` the thumb
     /// clusters — a no-op on the mode already up.
     fn apply_layout(&mut self, mode: &str, split: bool) {
@@ -4405,6 +4756,20 @@ impl App {
     fn on_release(&mut self) {
         // An actual release or handoff commits this finger's action.
         self.touch_cycle = None;
+        // A release on the tour card's armed button commits it; any
+        // other release just disarms — the press stays swallowed.
+        if self.tutorial.is_some() {
+            if let Some(btn) = self.tutorial_press.take()
+                && self.tutorial_button(self.pointer_pos) == Some(btn)
+            {
+                match btn {
+                    TutorialBtn::Skip => self.tutorial_finish(),
+                    TutorialBtn::Next => self.tutorial_next(),
+                }
+            }
+            self.dirty = true;
+            return;
+        }
         // Let go before the long press fired: a modifier's tap; a held
         // spacebar's tap (it types on release); a character whose output
         // was held back for a popup that never opened — the tap commits it.
@@ -4591,6 +4956,10 @@ impl App {
     }
 
     fn on_motion(&mut self) {
+        // The tour swallows drags — nothing slides under it.
+        if self.tutorial.is_some() {
+            return;
+        }
         // The move grip's deadzone: crossing it cancels the switcher hold
         // and starts the drag — moving the surface floating, sliding the
         // centred key area along the dock (nothing to slide when it's
@@ -5188,9 +5557,10 @@ impl PointerHandler for App {
                 // pointer, else the grid — a couple of rows per click,
                 // or the touchpad's pixel stream.
                 PointerEventKind::Axis { vertical, .. } => {
+                    // The tour swallows input — nothing scrolls under it.
                     // A wheel scrolls the clipboard picker while it's
                     // up — pixel deltas direct, a click about a row.
-                    if self.clip_menu.is_some() {
+                    if self.tutorial.is_none() && self.clip_menu.is_some() {
                         if let Some((_, line_h, max_scroll, _)) = self.clip_menu_layout() {
                             let step = vertical.absolute as f32 + vertical.discrete as f32 * (line_h + layout::PAD * 1.5);
                             self.clip_scroll = (self.clip_scroll + step).clamp(0.0, max_scroll);

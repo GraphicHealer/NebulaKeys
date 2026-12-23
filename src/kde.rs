@@ -541,6 +541,54 @@ pub fn spawn_command(command: &str) {
     spawn_detached("sh", &["-c", command]);
 }
 
+/// KWin grants the input-method protocol only to the process it launches
+/// (`WAYLAND_SOCKET`); a manual start can never see a text field's focus,
+/// which kills auto-show, adaptive panes and the lock-screen keyboard.
+/// When kwinrc's `InputMethod` names our own desktop file, rewriting the
+/// key — empty, then back — makes KWin kill and respawn the configured
+/// input method (install.sh's reload trick), so the real instance shows
+/// up on its own. False when the setting isn't ours or the virtual
+/// keyboard isn't on: there's nothing to hand off to.
+pub fn relaunch_input_method() -> bool {
+    let kwinrc = |key: &str| -> String {
+        std::process::Command::new("kreadconfig6")
+            .args(["--file", "kwinrc", "--group", "Wayland", "--key", key])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .unwrap_or_default()
+    };
+    let im = kwinrc("InputMethod");
+    // "ibft"/false: KWin spawns nothing for the handoff to arrive.
+    if kwinrc("VirtualKeyboardEnabled") != "true" {
+        return false;
+    }
+    // The `ours()` test install.sh makes: the file's name, and an Exec
+    // that runs this binary (matching inside a env-prefixed line too).
+    let Some(exe) = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())) else {
+        return false;
+    };
+    let owned = std::path::Path::new(&im).file_name().is_some_and(|name| name == "nebulakeys.desktop")
+        && std::fs::read_to_string(&im).is_ok_and(|text| {
+            text.contains("X-KDE-Wayland-VirtualKeyboard=true")
+                && text.lines().any(|line| line.starts_with("Exec=") && line.contains(&exe))
+        });
+    if !owned {
+        return false;
+    }
+    for value in ["", im.as_str()] {
+        let ok = std::process::Command::new("kwriteconfig6")
+            .args(["--notify", "--file", "kwinrc", "--group", "Wayland", "--key", "InputMethod", value])
+            .status()
+            .is_ok_and(|status| status.success());
+        if !ok {
+            return false;
+        }
+        // KWin needs to see the key empty before the restore arrives.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    true
+}
+
 /// A media row `url:` entry, through the desktop's open handler.
 pub fn spawn_open(target: &str) {
     spawn_detached("xdg-open", &[target]);
