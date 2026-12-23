@@ -86,6 +86,13 @@ const AUTO_SHOW_DELAY: Duration = Duration::from_millis(150);
 const COMMIT_ASK_INTERVAL: Duration = Duration::from_millis(300);
 /// A commit this soon after our own output is its echo, not a request.
 const OWN_ECHO_WINDOW: Duration = Duration::from_millis(1000);
+/// The paste chip's stay in the strip after a copy — GBoard's pace.
+const CLIPBOARD_TTL: Duration = Duration::from_secs(60);
+/// The picker's text size as a fraction of the key font — list text
+/// reads smaller than key labels, like Klipper's popup.
+const CLIP_FONT: f32 = 0.72;
+/// Inset on each side of a picker row, in surface units.
+const CLIP_PAD: f32 = 10.0;
 
 /// KWin's VirtualKeyboard show policy: 0 never, 1 non-mouse input
 /// (touch, tablet, stylus), 2 any input.
@@ -134,17 +141,23 @@ enum Drag {
     MoveAbsolute { grab: (f64, f64) },
     /// Moves the bottom-right corner, where the grip is. The top-left corner
     /// stays put, so surface-local positions stay valid. Keeps square keys
-    /// unless `free`.
-    Resize { start_local: (f64, f64), start_size: (u32, u32), free: bool },
+    /// unless `free`. On the floating split sideways scales the clusters
+    /// (`start_w`, the config width) and vertical moves the top edge.
+    Resize { start_local: (f64, f64), start_size: (u32, u32), start_w: f32, free: bool },
     /// Scrolls the emoji pane's grid; `last_y` is the pointer's previous
     /// position, deltas moving the window's offset row by row.
     Emoji { last_y: f64 },
+    /// Scrolls the clipboard picker's list the same direct-follow way.
+    Clip { last_y: f64 },
     /// Scrolls the category rail; the same direct-follow model as the
     /// main grid's drag, on the rail's own offset.
     Rail { last_y: f64 },
-    /// The docked grip: sideways sizes the key area (or the split gap),
-    /// up/down the dock's height.
-    Dock { start_local: (f64, f64), start_size: (u32, u32), start_gap: f32, split: bool },
+    /// The docked grip: sideways sizes the key area (the split's
+    /// clusters), up/down the dock's height.
+    Dock { start_local: (f64, f64), start_size: (u32, u32), split: bool },
+    /// The docked move grip: sideways slides the centred key area along
+    /// the dock, to a remembered `dock_x`.
+    DockMove { start_local: (f64, f64), start_x: i32 },
 }
 
 /// A held key: a long press if it stays down, a tap if released first.
@@ -174,7 +187,7 @@ enum HoldKind {
     /// a tap, so the key types on release like a modifier's.
     Cursor,
     /// The move grip: staying inside the deadzone until the timer fires
-    /// cycles the layout; a drag out of it becomes the move.
+    /// opens the layout switcher; a drag out of it becomes the move.
     Layout,
 }
 
@@ -226,6 +239,28 @@ struct Popup {
     /// `hold_alternates`: a hold-and-release types the hinted item.
     selected: Option<usize>,
 }
+
+/// The layout switcher the move grip's hold opens: sliding picks a mode,
+/// releasing applies it.
+struct ModeMenu {
+    /// The cell under the pointer — release applies it.
+    selected: Option<usize>,
+}
+
+/// A clipboard-picker row laid out: its wrapped lines, its height.
+type ClipRow = (Vec<String>, f32);
+/// The picker laid out: its rect, a text line's height, the rows.
+/// The picker's layout: box rect, line height, how far the content
+/// scrolls past the box, and each row's wrapped lines + height.
+type ClipLayout = (Rect, f32, f32, Vec<ClipRow>);
+
+/// The menu's modes: `(mode, split)` and the glyph drawn in its cell.
+const MODE_MENU: [(&str, bool, &str); 4] = [
+    ("floating", false, "@float"),
+    ("floating", true, "@fsplit"),
+    ("docked", false, "@dock"),
+    ("docked", true, "@split"),
+];
 
 pub struct App {
     conn: Connection,
@@ -327,6 +362,15 @@ pub struct App {
     hold: Option<Hold>,
     /// The alternates popup a character's long press opened.
     popup: Option<Popup>,
+    /// The layout switcher the move grip's hold opened.
+    mode_menu: Option<ModeMenu>,
+    /// Fn is armed and row 0 currently shows F1–F12 (see `layout_hits`).
+    fn_armed: bool,
+    /// The tail row currently carries the split's two spacebars.
+    split_tail: bool,
+    /// The resize grip's last tap: a second inside the double-tap window
+    /// resets the size instead of starting a drag.
+    resize_tap_at: Option<Instant>,
     /// A held spacebar's cursor slide (`spacebar_cursor`).
     cursor_slide: Option<CursorSlide>,
     /// A held Backspace sliding left (`backspace_swipe`): the x the last
@@ -340,6 +384,21 @@ pub struct App {
     auto_hide: Option<RegistrationToken>,
     /// A pending auto-show, after a text field got focus.
     auto_show_pending: Option<RegistrationToken>,
+    /// The strip's paste chip: what was just copied and when — a tap
+    /// pastes it, and the timer takes the chip down (GBoard's cue).
+    clipboard: Option<(String, Instant)>,
+    clipboard_timer: Option<RegistrationToken>,
+    /// The clipboard picker's items while it's up — a row tap pastes.
+    clip_menu: Option<Vec<String>>,
+    /// The picker's scroll offset, in surface units — the list lives in
+    /// a fixed box and wheels through.
+    clip_scroll: f32,
+    /// The picker row a press armed: the release pastes it, a drag
+    /// converts to a scroll instead.
+    clip_down: Option<usize>,
+    /// The strip clipboard key's tap-vs-hold: the hold opens Klipper.
+    clipboard_hold: Option<RegistrationToken>,
+    clipboard_held: bool,
 
     tx: Sender<Msg>,
     /// KDE's tablet mode, last reported (no TabletModeManager → false).
@@ -389,6 +448,14 @@ pub struct App {
     /// `ABC` on an adaptive pane mutes it until the field's kind changes —
     /// the user asked for letters.
     adaptive_off: bool,
+    /// The strip's `123` key pins the numpad on for fields that don't
+    /// report a number kind (a spreadsheet, a plain text field). A
+    /// manual lock: it survives hide/show and field changes — only this
+    /// key's tap, or `abc` on the pad, lets go.
+    pane_lock: bool,
+    /// Which of the pad family's pages a lock shows — `numpad` or its
+    /// `sym` page, `numpad-symbols`.
+    lock_pane: String,
     /// A pane narrower than the alpha layout (the number field's numpad)
     /// shrinks the floating keyboard to fit; `None` draws it at the
     /// configured size.
@@ -435,6 +502,9 @@ pub struct App {
     /// Whether the surface's input region is the split keys' union —
     /// set by `apply_input_region`, reset when the surface is remade.
     region_split: bool,
+    /// Whether an overlay (popup, mode menu) was folded into the input
+    /// region the last time it was applied — a state change recomputes.
+    region_overlay: bool,
     /// The docked surface's input region when the key area is narrower
     /// than the output: `Some((x, width))` — clicks in the margins pass
     /// through like the split gap's.
@@ -637,8 +707,9 @@ impl Dispatch2<ZwpInputMethodContextV1, App> for ImContextData {
                 // Date, time and datetime fields type digits but KWin never
                 // asks for a keyboard for them, so willShowOnActive's answer
                 // can't open the keyboard — treat the purpose itself as the
-                // request and let auto-show's gates decide.
-                if matches!(purpose, 10..=12) && !app.locked() && !app.shown() && app.sink.in_field() && app.auto_show_allowed() {
+                // request and let auto-show's gates decide. (v1 purpose
+                // numbering: 9/10/11 are date, time, datetime.)
+                if matches!(purpose, 9..=11) && !app.locked() && !app.shown() && app.sink.in_field() && app.auto_show_allowed() {
                     app.will_show_pending = None;
                     app.will_show = Some(true);
                     app.queue_auto_show();
@@ -730,6 +801,7 @@ pub fn run(mode: Mode) -> bool {
             ipc::listen(tx.clone());
             kde::watch_layout(tx.clone());
             kde::watch_color_scheme(tx.clone());
+            kde::watch_clipboard(tx.clone());
             if input_panel.is_some() {
                 kde::watch_screen_lock(tx.clone());
                 kde::watch_tablet_mode(tx.clone());
@@ -836,12 +908,23 @@ pub fn run(mode: Mode) -> bool {
         repeat: None,
         hold: None,
         popup: None,
+        mode_menu: None,
+        fn_armed: false,
+        split_tail: false,
+        resize_tap_at: None,
         cursor_slide: None,
         backspace_slide: None,
         auto_shown: false,
         below_menu: false,
         auto_hide: None,
         auto_show_pending: None,
+        clipboard: None,
+        clipboard_timer: None,
+        clip_menu: None,
+        clip_scroll: 0.0,
+        clip_down: None,
+        clipboard_hold: None,
+        clipboard_held: false,
         tx: tx.clone(),
         tablet_mode: false,
         vkb_visible: false,
@@ -862,6 +945,8 @@ pub fn run(mode: Mode) -> bool {
         pane_name: "symbols".to_string(),
         field_purpose: 0,
         adaptive_off: false,
+        pane_lock: false,
+        lock_pane: "numpad".to_string(),
         adaptive_size: None,
         emoji_recent: {
             let mut recents: Vec<String> = std::fs::read_to_string(crate::config::data_dir().join("emoji-recent.txt"))
@@ -894,6 +979,7 @@ pub fn run(mode: Mode) -> bool {
             typing.set_caps_window(config.caps_double_tap_ms);
             typing.set_auto_caps(config.auto_caps);
             typing.set_double_space(config.double_space_period);
+            typing.set_altcodes(config.altcodes);
             typing
         },
         predictor,
@@ -905,6 +991,7 @@ pub fn run(mode: Mode) -> bool {
         renderer: Renderer::new(),
         hits: Vec::new(),
         region_split: false,
+        region_overlay: false,
         region_area: None,
         system_dark: true,
         system_colors: if matches!(mode, Mode::Render { theme: ThemeChoice::SystemColors, .. }) { kde::system_colors_now() } else { None },
@@ -1063,6 +1150,20 @@ impl App {
                     self.dirty = true;
                 }
             }
+            Msg::Clipboard(text) => {
+                self.clipboard = (!text.trim().is_empty()).then(|| (text, Instant::now()));
+                self.arm_clipboard_timer();
+                self.dirty = true;
+            }
+            Msg::ClipboardMenu(items) => {
+                // Empty history still opens the box — a "Clipboard is
+                // empty" note row in place of the items (see the
+                // layout), with nothing pasteable in it.
+                self.clip_menu = Some(items);
+                self.clip_scroll = 0.0;
+                self.clip_down = None;
+                self.dirty = true;
+            }
             Msg::TabletMode(on) => {
                 self.tablet_mode = on;
                 if !self.auto_show_allowed() {
@@ -1093,8 +1194,12 @@ impl App {
                     self.will_show_pending = None;
                     self.will_show_answer = show;
                     // Unanswered (no KWin, an old version): a normal focus,
-                    // which auto-show's own policy still decides.
-                    self.will_show = Some(show.unwrap_or(true));
+                    // which auto-show's own policy still decides. KWin
+                    // answers `false` for date/time fields — it has no
+                    // keyboard for them — but our pad handles them: the
+                    // purpose itself decided the show (Notice::Sensitive),
+                    // so the answer can't take it back.
+                    self.will_show = Some(if matches!(self.field_purpose, 9..=11) { true } else { show.unwrap_or(true) });
                     if show == Some(false) && self.shown() && !self.locked() {
                         // KWin doesn't want the keyboard for the last input —
                         // a mouse or a physical keyboard was used, like typing
@@ -1110,7 +1215,10 @@ impl App {
             Msg::Reload => {
                 let saved = Config::load();
                 let pairing_changed = self.config.suggestions != saved.suggestions || self.config.learning != saved.learning;
-                let mode_changed = self.config.mode != saved.mode;
+                // The floating split needs a different surface shape —
+                // output-wide, bottom-anchored — so a split-only flip is a
+                // "mode change" for the surface too.
+                let mode_changed = self.config.mode != saved.mode || self.config.split != saved.split;
                 // What a settings page can change; the app keeps owning
                 // position, size and start_visible while it runs.
                 self.config.theme = saved.theme;
@@ -1130,6 +1238,7 @@ impl App {
                 self.config.auto_caps = saved.auto_caps;
                 self.config.double_space_period = saved.double_space_period;
                 self.config.punct_hold = saved.punct_hold;
+                self.config.altcodes = saved.altcodes;
                 self.config.spacebar_cursor = saved.spacebar_cursor;
                 self.config.key_repeat_delay = saved.key_repeat_delay;
                 self.config.key_repeat_interval = saved.key_repeat_interval;
@@ -1150,6 +1259,7 @@ impl App {
                 self.config.split = saved.split;
                 self.config.split_gap = saved.split_gap;
                 self.config.mode = saved.mode;
+                self.config.dock_layout = saved.dock_layout;
                 // Rebuilt: it holds open devices and the click's volume.
                 self.feedback = Feedback::new(saved.key_sound, saved.key_sound_volume, saved.key_vibrate, saved.key_vibrate_ms);
                 self.typing.set_tap_mode(saved.modifier_tap == ModifierTap::Toggle);
@@ -1157,6 +1267,7 @@ impl App {
                 self.typing.set_caps_window(saved.caps_double_tap_ms);
                 self.typing.set_auto_caps(saved.auto_caps);
                 self.typing.set_double_space(saved.double_space_period);
+                self.typing.set_altcodes(saved.altcodes);
                 self.predictor.set_use_learned(saved.learning);
                 if pairing_changed {
                     // A word typed before the switch mustn't pair with one after it.
@@ -1176,7 +1287,7 @@ impl App {
                 self.pane_name = self.preset_pane();
                 self.refresh_rows();
                 self.sync_layout();
-                // A mode switch remakes the surface in the new shape.
+                // A mode/split switch remakes the surface in the new shape.
                 if mode_changed && self.shown() && !self.locked() {
                     self.hide();
                     self.show();
@@ -1242,6 +1353,10 @@ impl App {
             self.alpha = rows;
             if self.pane_active.is_none() {
                 self.rows = self.alpha.clone();
+                // The rebuild put the mode row at index 0; `layout_hits`
+                // re-arms the F-row swap if Fn is still on.
+                self.fn_armed = false;
+                self.split_tail = false;
             }
             self.hover = None;
             self.pressed = None;
@@ -1284,9 +1399,10 @@ impl App {
             self.lock_size
         } else if let Some(size) = self.adaptive_size {
             size
-        } else if self.docked() {
-            // The dock spans its output edge to edge; the key area centres
-            // inside it at the configured width.
+        } else if self.docked() || self.floating_split() {
+            // The dock (and the floating split, same shape) spans its
+            // output edge to edge; the key area centres inside it at the
+            // configured width.
             (self.output_size().map(|(w, _)| w.max(MIN_W as i32) as u32).unwrap_or(self.config.width), self.config.height)
         } else {
             (self.config.width, self.config.height)
@@ -1294,22 +1410,36 @@ impl App {
     }
 
     /// Where the key layout sits inside the surface, as `(x, width)`:
-    /// centred at the configured width on an unsplit dock, the whole
-    /// surface floating and on a split dock.
+    /// on an unsplit `centered` dock, a `dock_width`-wide column nudged
+    /// by `dock_x`; the whole surface floating, on a split dock and on
+    /// a `full` dock.
     fn key_area(&self) -> (f32, f32) {
         let (w, _) = self.size();
-        if self.docked() && !self.locked() && !self.config.split {
-            let kw = (self.config.dock_width as f32).clamp(MIN_W as f32, (w as f32 - 2.0 * layout::PAD).max(MIN_W as f32));
-            (((w as f32 - kw) / 2.0).max(layout::PAD), kw)
+        if self.docked() && !self.locked() && !self.config.split && self.config.dock_layout != "full" {
+            // A pane narrower than the letter layout takes its share of
+            // the key area — the pad keeps letter-size keys, centred.
+            let pane_units: f32 = self.rows.iter().map(|row| row.iter().map(|k| k.width).sum::<f32>()).fold(0.0f32, f32::max);
+            let kw = (self.config.dock_width as f32 * (pane_units / layout::UNITS).clamp(0.0, 1.0)).clamp(MIN_W as f32, (w as f32 - 2.0 * layout::PAD).max(MIN_W as f32));
+            let center = ((w as f32 - kw) / 2.0).max(layout::PAD);
+            let kx = (center + self.config.dock_x as f32).clamp(layout::PAD, (w as f32 - kw - layout::PAD).max(layout::PAD));
+            (kx, kw)
         } else {
             (0.0, w as f32)
         }
     }
 
-    /// Thumb clusters at the surface edges — only as a docked shape now;
-    /// the lock screen's panel docks the same way. Panes stay whole.
+    /// Thumb clusters at the surface edges — a docked shape (opaque, the
+    /// space pushed up), a floating shape (transparent middle, an
+    /// overlay) or the lock screen's panel. Panes stay whole.
     fn split_active(&self) -> bool {
-        self.config.split && (self.docked() || self.locked()) && self.pane_active.is_none()
+        self.config.split && self.pane_active.is_none()
+    }
+
+    /// The floating split: the output-wide bottom band's left and right
+    /// thumb clusters, transparent between — docked's shape without the
+    /// dock.
+    fn floating_split(&self) -> bool {
+        self.split_active() && !self.docked() && !self.locked()
     }
 
     /// The lock screen's password field sits a little below the middle, and
@@ -1434,16 +1564,26 @@ impl App {
                 ));
             }
             let layer = self.layer_shell.create_layer_surface(&self.qh, surface, Layer::Overlay, Some("nebulakeys"), None);
-            layer.set_anchor(Anchor::TOP | Anchor::LEFT);
             layer.set_exclusive_zone(-1);
             layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-            layer.set_margin(self.config.y, 0, 0, self.config.x);
-            layer.set_size(self.config.width, self.config.height);
+            let (w, h) = self.size();
+            if self.floating_split() {
+                // Pinned to the output's bottom edge, edge to edge — the
+                // anchor holds the bottom down on any height, no margin
+                // math; config.x/y keep the floating position.
+                layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT);
+                layer.set_margin(0, 0, 0, 0);
+            } else {
+                layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+                layer.set_margin(self.config.y, 0, 0, self.config.x);
+            }
+            layer.set_size(w, h);
             layer.commit();
             self.layer = Some(layer);
             self.configured = false;
         }
         self.region_split = false;
+        self.region_overlay = false;
         self.region_area = None;
         self.below_menu = false;
         self.frame_pending = false;
@@ -1499,12 +1639,14 @@ impl App {
         self.cancel_auto_hide();
         self.cancel_auto_show();
         // A closed keyboard reopens fresh: letters, no armed, held or
-        // locked modifiers left on.
+        // locked modifiers left on — unless the numpad's manual lock is
+        // on; that pane is the point of the lock, so it comes back too.
         self.typing.clear_mods();
         for code in self.typing.mods().active() {
             self.typing.mods_mut().release(code);
         }
-        self.typing.set_symbols(false);
+        self.typing.set_symbols(self.pane_lock);
+        self.typing.alt_reset();
         self.emoji_scroll = 0.0;
         self.rail_scroll = 0.0;
         self.popup = None;
@@ -1530,6 +1672,7 @@ impl App {
             surface.destroy();
         }
         self.region_split = false;
+        self.region_overlay = false;
         self.region_area = None;
         self.panel_output = None;
         self.pool = None;
@@ -1566,13 +1709,16 @@ impl App {
         }
         self.cancel_auto_hide();
         self.cancel_auto_show();
-        if self.shown() {
-            return;
-        }
+        // Ask even while open: a focus that KWin wouldn't show the
+        // keyboard for — a mouse click, or typing on a real keyboard —
+        // is answered `false`, which closes it (and the dock releases
+        // the space it pushed windows up for).
         self.activate_serial += 1;
         self.will_show_pending = Some(self.activate_serial);
         self.will_show_answer = None;
-        self.will_show = None;
+        if !self.shown() {
+            self.will_show = None;
+        }
         kde::ask_will_show_on_active(self.tx.clone(), self.activate_serial);
     }
 
@@ -1641,6 +1787,11 @@ impl App {
         self.cancel_auto_show();
         self.will_show_answer = None;
         self.will_show = None;
+        // A tap off the keyboard moved focus: the switcher goes too.
+        self.clip_down = None;
+        if self.mode_menu.take().is_some() || self.clip_menu.take().is_some() {
+            self.dirty = true;
+        }
         if !self.auto_shown || self.auto_hide.is_some() {
             return;
         }
@@ -1657,6 +1808,40 @@ impl App {
                 TimeoutAction::Drop
             })
             .ok();
+    }
+
+    /// The paste chip's stay starts over on every copy: re-arm the
+    /// timer that takes it down.
+    fn arm_clipboard_timer(&mut self) {
+        self.cancel_clipboard_timer();
+        if self.clipboard.is_none() {
+            return;
+        }
+        self.clipboard_timer = self
+            .loop_handle
+            .insert_source(Timer::from_duration(CLIPBOARD_TTL), |_, _, app: &mut App| {
+                app.clipboard_timer = None;
+                if app.clipboard.as_ref().is_some_and(|(_, at)| at.elapsed() >= CLIPBOARD_TTL) {
+                    app.clipboard = None;
+                    app.dirty = true;
+                }
+                TimeoutAction::Drop
+            })
+            .ok();
+    }
+
+    fn cancel_clipboard_timer(&mut self) {
+        if let Some(token) = self.clipboard_timer.take() {
+            self.loop_handle.remove(token);
+        }
+    }
+
+    /// The strip's paste chip, while the copy is fresh. Slot 0's tap
+    /// pastes it; the altcode preview keeps the spot during a run. Not
+    /// on the lock screen — the copied text would show to anyone there.
+    fn clipboard_chip(&self) -> Option<&str> {
+        let (text, at) = self.clipboard.as_ref()?;
+        (at.elapsed() < CLIPBOARD_TTL && !self.locked()).then_some(text.as_str())
     }
 
     fn cancel_auto_hide(&mut self) {
@@ -1894,21 +2079,23 @@ impl App {
         }
     }
 
-    /// The pane a field's content purpose calls for (zwp_text_input_v3):
-    /// digits/number/phone/PIN get a numpad, terminals the cmd symbols
-    /// pane, email and URL fields get their shortcut keys.
+    /// The pane a field's content purpose calls for. The input-method
+    /// context carries zwp_text_input_v1 numbering — no PIN, so date is
+    /// 9 and terminal 12 (v3 numbering is one higher from `pin` on).
+    /// Digits/number/phone get a numpad, terminals the cmd symbols pane,
+    /// email and URL fields their shortcut keys.
     fn adaptive_pane(&self) -> Option<String> {
         if self.adaptive_off {
             return None;
         }
         Some(
             match self.field_purpose {
-                // Digits/number/phone/PIN — and date, time and datetime:
-                // those fields take digits and separators, which is the pad.
-                2 | 3 | 4 | 9..=12 => "numpad",
+                // Digits/number/phone — and date, time and datetime: those
+                // fields take digits and separators, which is the pad.
+                2 | 3 | 4 | 9..=11 => "numpad",
                 5 => "url",
                 6 => "email",
-                13 => "symbols-cmd",
+                12 => "symbols-cmd",
                 _ => return None,
             }
             .to_string(),
@@ -2137,7 +2324,11 @@ impl App {
     /// or the pane the focused field's kind asks for, when adaptive
     /// layouts are on.
     fn sync_layout(&mut self) {
-        let want = if self.typing.symbols() {
+        let want = if self.pane_lock {
+            // The manual lock outranks both the symbols layer and the
+            // field's kind — it ends only on the key's own tap.
+            Some(self.lock_pane.clone())
+        } else if self.typing.symbols() {
             Some(self.pane_name.clone())
         } else if self.config.adaptive_layouts {
             self.adaptive_pane()
@@ -2161,9 +2352,16 @@ impl App {
                         .entry(name.clone())
                         .or_insert_with(|| layout::load(name).unwrap_or_else(|| layout::load("symbols").expect("embedded symbols pane")))
                         .clone();
-                    if self.config.function_row {
+                    // Row 0 is always the function-row slot — empty when
+                    // it's off, since `targets` skips index 0 either way.
+                    // The numpad family ignores the media/F row
+                    // ("number intent").
+                    if self.config.function_row && !name.starts_with("numpad") {
                         rows.rows.insert(0, self.alpha.rows[0].clone());
                         rows.weights.insert(0, layout::ROW_WEIGHTS[0]);
+                    } else {
+                        rows.rows.insert(0, Vec::new());
+                        rows.weights.insert(0, 0.0);
                     }
                     rows
                 }
@@ -2172,42 +2370,100 @@ impl App {
         }
         self.hover = None;
         self.pressed = None;
+        // The rebuild put the mode row at index 0; `layout_hits` re-arms
+        // the F-row swap if Fn is still on.
+        self.fn_armed = false;
+        self.split_tail = false;
         self.apply_adaptive_size();
         self.layout_hits();
         self.dirty = true;
     }
 
     /// A pane narrower than the alpha layout (the number field's numpad)
-    /// resizes the floating keyboard down to fit; leaving it restores the
-    /// configured size. Docked and locked stay put — their size is a
-    /// shell-arranged band, not a floating box.
+    /// resizes the floating keyboard down to fit: the pane spans the
+    /// keyboard's height and its unit is its own row height — square
+    /// keys, so the pad comes out narrow (about half the board) rather
+    /// than wide. Leaving it restores the configured size. Docked and
+    /// locked stay put — their size is a shell-arranged band, not a
+    /// floating box.
     fn apply_adaptive_size(&mut self) {
         let want = if self.pane_active.is_none() || self.docked() || self.locked() {
             None
         } else {
+            let first_row = usize::from(self.config.function_row);
             // The pane's own width — the function row rides on top but
             // doesn't count.
             let units = self
                 .rows
                 .iter()
-                .skip(usize::from(self.config.function_row))
+                .skip(first_row)
                 .map(|row| row.iter().map(|k| k.width).sum::<f32>())
                 .fold(0.0f32, f32::max);
-            (units > 0.0 && units < layout::UNITS * 0.85).then(|| {
-                let ratio = units / layout::UNITS;
-                (
-                    (self.config.width as f32 * ratio).round().max(MIN_W as f32) as u32,
-                    (self.config.height as f32 * ratio).round().max(MIN_H as f32) as u32,
-                )
-            })
+            if units <= 0.0 || units >= layout::UNITS * 0.85 {
+                None
+            } else {
+                let pane_weights: f32 = self.rows.weights.iter().skip(first_row).sum::<f32>() + layout::STRIP_WEIGHT;
+                let alpha_weights = layout::ROW_WEIGHTS[first_row..].iter().sum::<f32>() + layout::STRIP_WEIGHT;
+                // The pane spans the keyboard's height; its unit keeps the
+                // letter keys' aspect (unit·pane_rows = unit·alpha_rows ·
+                // letter aspect), so pad keys look like letter keys — and
+                // its width falls out at about half the board.
+                let row_unit = (self.config.height as f32 - 2.0 * layout::PAD) / pane_weights;
+                let unit = row_unit * (self.config.width as f32 - 2.0 * layout::PAD) / layout::UNITS * alpha_weights / (self.config.height as f32 - 2.0 * layout::PAD).max(1.0);
+                let min_unit = (MIN_W as f32 - 2.0 * layout::PAD) / layout::UNITS * alpha_weights / pane_weights;
+                Some((
+                    (units * unit + 2.0 * layout::PAD).round().max(units * min_unit + 2.0 * layout::PAD) as u32,
+                    self.config.height.max(MIN_H),
+                ))
+            }
         };
         if want == self.adaptive_size {
             return;
         }
+        let prev = self.adaptive_size;
         self.adaptive_size = want;
+        let (w, h) = self.size();
+        if !self.docked() && !self.locked() {
+            // Pop/drop only — mid-pane size changes stay put, else the
+            // shift feeds the surface-local drag math back on itself.
+            if prev.is_none() != self.adaptive_size.is_none() {
+                // The pad pops centered on the board's spot and the
+                // board re-centers on the pad on the way back.
+                let (pw, ph) = prev.unwrap_or((self.config.width, self.config.height));
+                self.config.x += (pw as i32 - w as i32) / 2;
+                self.config.y += (ph as i32 - h as i32) / 2;
+            }
+            if let Some((ow, oh)) = self.output_size() {
+                // Whichever edge the new surface can't fit stays flush.
+                self.config.x = self.config.x.clamp(0, (ow - w as i32).max(0));
+                self.config.y = self.config.y.clamp(0, (oh - h as i32).max(0));
+            }
+        }
         if let Some(layer) = &self.layer {
-            let (w, h) = self.size();
             layer.set_size(w, h);
+            if self.config.split && !self.docked() && !self.locked() {
+                // The band's spot is the output's bottom edge; a pane
+                // pops out to the bottom-right — where the pad sits on
+                // a numeric keyboard — the margin's meaning flips with
+                // the anchor.
+                if self.adaptive_size.is_some() {
+                    layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+                    if prev.is_none()
+                        && let Some((ow, oh)) = self.output_size()
+                    {
+                        self.config.x = (ow - w as i32).max(0);
+                        self.config.y = (oh - h as i32).max(0);
+                    }
+                    layer.set_margin(self.config.y, 0, 0, self.config.x);
+                } else {
+                    layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT);
+                    layer.set_margin(0, 0, 0, 0);
+                }
+            } else if !self.docked() && !self.locked() {
+                // Regular floating keeps the top anchor — the pane pops
+                // at the shared spot, the board slides back on-screen.
+                layer.set_margin(self.config.y, 0, 0, self.config.x);
+            }
             layer.commit();
         }
         self.dirty = true;
@@ -2373,10 +2629,10 @@ impl App {
             if matches!(app.hold.as_ref().map(|h| &h.kind), Some(HoldKind::Emoji(_) | HoldKind::Cat(_))) {
                 return TimeoutAction::Drop;
             }
-            // The move grip held past the deadzone's span: switch layouts.
+            // The move grip held without a slide: the layout switcher.
             if matches!(app.hold.as_ref().map(|h| &h.kind), Some(HoldKind::Layout)) {
                 app.hold.take();
-                app.cycle_layout();
+                app.open_mode_menu();
                 return TimeoutAction::Drop;
             }
             let code = app.rows[row][index].code;
@@ -2488,24 +2744,49 @@ impl App {
     /// Split mode restricts the surface's input region to the keys, so
     /// the thumb gap doesn't eat touches meant for what's behind it.
     /// The surface's input region: the whole surface normally; on a split
-    /// layout the union of key rects (the middle gap passes clicks); on an
-    /// unsplit dock narrower than the output, the centred key area (the
-    /// margins pass clicks the same way).
+    /// layout the union of key rects (the middle gap passes clicks). The
+    /// dock is a solid band — its margins are painted, so they keep the
+    /// clicks rather than passing them to what's behind.
+    /// The floating split's two panels, `(left_end, right_start)` in
+    /// surface units: the widest left-cluster rect's right edge and the
+    /// leftmost right-cluster rect — the true spans, since per-row key
+    /// edges vary. The transparent middle between them is click-through.
+    fn split_panels(&self) -> Option<(f32, f32)> {
+        if !self.floating_split() {
+            return None;
+        }
+        let (w, _) = self.size();
+        let mid = w as f32 / 2.0;
+        let left_end = self.hits.iter().filter(|(r, _)| r.x + r.w <= mid).map(|(r, _)| r.x + r.w + layout::KEY_GAP).fold(0.0, f32::max);
+        let right_start = self.hits.iter().filter(|(r, _)| r.x >= mid).map(|(r, _)| r.x - layout::KEY_GAP).fold(f32::MAX, f32::min).min(w as f32).max(left_end);
+        Some((left_end, right_start))
+    }
+
     fn apply_input_region(&mut self) {
         let split = self.split_active();
-        let (kx, kw) = self.key_area();
-        let area = (!split && kx > 0.5).then_some((kx, kw));
-        if split == self.region_split && area == self.region_area {
+        // Overlays paint between (and off) key rects — the mode menu by
+        // the grip, an alternates popup above its key. On the split's
+        // hole-y region their cells would fall through to the window
+        // behind; fold them in while one is up.
+        let overlay = self.mode_menu.is_some() || self.popup.is_some() || self.clip_menu.is_some();
+        if split == self.region_split && overlay == self.region_overlay && self.region_area.is_none() {
             return;
         }
         let Some(surface) = self.surface() else { return };
-        if split || area.is_some() {
+        if split && !self.docked() {
             let region = self.compositor.wl_compositor().create_region(&self.qh, ProtocolData);
-            if let Some((ax, aw)) = area {
+            {
+                // The floating split: the two painted panels are the
+                // region — the transparent middle stays click-through,
+                // but a tap anywhere on a panel lands here.
                 let (_, sh) = self.size();
-                region.add(ax.floor() as i32, 0, aw.ceil() as i32, sh as i32);
-            } else {
-                for (rect, _) in &self.hits {
+                if let Some((left_end, right_start)) = self.split_panels() {
+                    region.add(0, 0, left_end.ceil() as i32, sh as i32);
+                    region.add(right_start.floor() as i32, 0, (self.size().0 as i32 - right_start.floor() as i32).max(0), sh as i32);
+                }
+                // Overlays reach past the panels — the mode menu by the
+                // grip, an alternates popup above its key.
+                for rect in [self.mode_menu_rect().map(|m| m.0), self.popup_strip().map(|p| p.0), self.clip_menu_layout().map(|m| m.0)].into_iter().flatten() {
                     let x0 = rect.x.floor() as i32;
                     let y0 = rect.y.floor() as i32;
                     region.add(x0, y0, (rect.x + rect.w).ceil() as i32 - x0, (rect.y + rect.h).ceil() as i32 - y0);
@@ -2517,17 +2798,54 @@ impl App {
             surface.set_input_region(None);
         }
         self.region_split = split;
-        self.region_area = area;
+        self.region_overlay = overlay;
+        self.region_area = None;
     }
 
     fn layout_hits(&mut self) {
+        // Fn armed: row 0 shows F1–F12 whatever the mode (a laptop's Fn);
+        // disarm restores the configured row. `sync_layout` rebuilds the
+        // row on a pane switch, so it clears `fn_armed` to re-derive.
+        let armed = self.typing.mods().is_active(layout::KEY_FN);
+        if armed != self.fn_armed {
+            self.fn_armed = armed;
+            if self.rows.weights.first().is_some_and(|w| *w > 0.0) {
+                self.rows.rows[0] = if armed { layout::rows(false, false, true).rows.remove(0) } else { self.alpha.rows[0].clone() };
+            }
+        }
+        // Split's tail row carries a spacebar per thumb cluster; the
+        // single bar comes back when the clusters merge — rebuilds
+        // re-derive it like the F-row swap.
+        let split = self.split_active();
+        if split != self.split_tail {
+            self.split_tail = split;
+            if self.pane_active.is_none() && let Some(tail) = self.rows.rows.last_mut() {
+                *tail = if split {
+                    layout::split_tail(self.alpha.rows.last().cloned().unwrap_or_default())
+                } else {
+                    self.alpha.rows.last().cloned().unwrap_or_default()
+                };
+            }
+        }
         let (_, h) = self.size();
         let (kx, kw) = self.key_area();
         let h = h as f32;
         let emoji_pane = self.pane_active.as_deref() == Some("emoji");
         let split_gap = if self.split_active() { self.config.split_gap } else { 0.0 };
         let docked = self.docked() && !self.locked();
-        self.hits = layout::targets(kw, h, self.config.function_row, emoji_pane, split_gap, docked, &self.rows);
+        // Split pins its clusters to the surface's edges at the unsplit
+        // board's key scale — floating's `config.width`, the dock's
+        // `dock_width` — and the middle gap is whatever width is left.
+        let pinned = if self.floating_split() {
+            Some(self.config.width as f32)
+        } else if self.docked() && self.split_active() && !self.locked() {
+            Some(self.config.dock_width as f32)
+        } else {
+            None
+        };
+        // The number pad family's strip gets one suggestion slot, not five.
+        let slots = if self.pane_active.as_deref().is_some_and(|p| p.starts_with("numpad")) { 1 } else { layout::SUGGESTION_SLOTS };
+        self.hits = layout::targets(kw, h, self.config.function_row, emoji_pane, split_gap, docked || pinned.is_some(), slots, &self.rows, pinned);
         if kx != 0.0 {
             for (rect, _) in &mut self.hits {
                 rect.x += kx;
@@ -2537,7 +2855,7 @@ impl App {
         // On the lock screen KWin places the keyboard and shows or hides it,
         // so the grip, × and the resize corner aren't drawn.
         if self.locked() {
-            self.hits.retain(|&(_, target)| !matches!(target, Target::Move | Target::Hide | Target::Resize | Target::Settings));
+            self.hits.retain(|&(_, target)| !matches!(target, Target::Move | Target::Hide | Target::Resize | Target::Settings | Target::Numpad | Target::Clipboard));
         }
     }
 
@@ -2625,14 +2943,26 @@ impl App {
         }
         let x = self.config.x.clamp(0, (ow - w as i32).max(0));
         let y = self.config.y.clamp(0, (oh - h as i32).max(0));
-        if (w, h, x, y) == (self.config.width, self.config.height, self.config.x, self.config.y) {
+        // An equal config normally means nothing to do — but the floating
+        // split's surface is the *output's* size, which `size()` may only
+        // have learned after the surface's creation (it starts at the
+        // config width). Don't skip it: the branch below still applies
+        // the output-wide size.
+        if (w, h, x, y) == (self.config.width, self.config.height, self.config.x, self.config.y) && !self.floating_split() {
             return;
         }
         self.record_position(x, y);
         (self.config.width, self.config.height) = (w, h);
         if let Some(layer) = &self.layer {
-            layer.set_size(w, h);
-            layer.set_margin(y, 0, 0, x);
+            if self.floating_split() {
+                // The split's surface is the output's width and anchored
+                // to its bottom edge — the config size doesn't move it.
+                let (sw, sh) = self.size();
+                layer.set_size(sw, sh);
+            } else {
+                layer.set_size(w, h);
+                layer.set_margin(y, 0, 0, x);
+            }
             layer.commit();
         }
         self.config_dirty = true;
@@ -2701,13 +3031,31 @@ impl App {
         }
     }
 
+    /// The buffer's pixels per logical unit (fractional when offered).
+    fn draw_scale(&self) -> f32 {
+        if self.fractional.is_some() && self.scale120 > 0 {
+            self.scale120 as f32 / 120.0
+        } else {
+            self.scale.max(1) as f32
+        }
+    }
+
+    /// Text size from the panel's row unit — a normal key's height (see
+    /// `paint`; the surface height is the logical one, pre-scale).
+    fn font_px(&self, f: f32) -> f32 {
+        let skipped = usize::from(!self.config.function_row && self.pane_active.is_none());
+        let weight: f32 = self.rows.weights.iter().skip(skipped).sum::<f32>() + layout::STRIP_WEIGHT;
+        let unit_h = (self.size().1 as f32 - 2.0 * layout::PAD) / weight;
+        (unit_h * 0.42).clamp(9.0, 30.0) * f
+    }
+
     fn draw(&mut self) {
         let Some(surface) = self.surface() else { return };
         if !self.configured {
             return;
         }
+        let f = self.draw_scale();
         let fractional = self.fractional.is_some() && self.scale120 > 0;
-        let f = if fractional { self.scale120 as f32 / 120.0 } else { self.scale.max(1) as f32 };
         let (pw, ph) = self.buffer_size(f);
         if pw <= 0 || ph <= 0 {
             return;
@@ -2820,13 +3168,21 @@ impl App {
         let p = self.palette();
         let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
 
-        let alpha = (self.config.opacity * 255.0) as u8;
-        let bg = Rgba(p.bg.0, p.bg.1, p.bg.2, alpha);
-        // The dock's surface spans the output but only its key area is
-        // painted — the margins stay transparent, matching the clicks
-        // that pass through them.
-        let (kx, kw) = self.key_area();
-        self.renderer.fill_round_rect(pixmap, kx * f, 0.0, kw * f, ph as f32, 12.0 * f, bg);
+        // The dock is a solid panel: fully opaque, square at the edges,
+        // side margins filled — it occludes, so it also owns the clicks.
+        if self.docked() {
+            self.renderer.fill_round_rect(pixmap, 0.0, 0.0, pw as f32, ph as f32, 0.0, Rgba(p.bg.0, p.bg.1, p.bg.2, 255));
+        } else {
+            let alpha = (self.config.opacity * 255.0) as u8;
+            let bg = Rgba(p.bg.0, p.bg.1, p.bg.2, alpha);
+            if let Some((left_end, right_start)) = self.split_panels() {
+                self.renderer.fill_round_rect(pixmap, 0.0, 0.0, left_end * f, ph as f32, 12.0 * f, bg);
+                self.renderer.fill_round_rect(pixmap, right_start * f, 0.0, (pw as f32 / f - right_start) * f, ph as f32, 12.0 * f, bg);
+            } else {
+                let (kx, kw) = self.key_area();
+                self.renderer.fill_round_rect(pixmap, kx * f, 0.0, kw * f, ph as f32, 12.0 * f, bg);
+            }
+        }
         // key_preview: the pressed key's glyph floats above it, captured in
         // the loop and drawn after it so no other key covers the bubble.
         let mut preview: Option<(Rect, String)> = None;
@@ -2838,7 +3194,7 @@ impl App {
         let skipped = usize::from(!self.config.function_row && self.pane_active.is_none());
         let weight: f32 = self.rows.weights.iter().skip(skipped).sum::<f32>() + layout::STRIP_WEIGHT;
         let unit_h = (ph as f32 / f - 2.0 * layout::PAD) / weight;
-        let font_px = (unit_h * 0.42).clamp(9.0, 30.0) * f;
+        let font_px = self.font_px(f);
         // The session's launcher logo for the Super key, when the icon
         // theme has one — "Super" text is the fallback.
         let super_icon = self.icons.super_logo((unit_h * 0.62 * f).max(8.0) as u32);
@@ -2859,6 +3215,8 @@ impl App {
             // An armed or locked modifier keeps its colour while held or
             // hovered, so a long press shows its result at once.
             let mut keep_fill = false;
+            // The strip's paste chip draws an icon next to its text.
+            let mut chip = false;
             let (mut fill, label): (Rgba, String) = match target {
                 Target::Key(r, i) => {
                     let key = self.rows[r][i].clone();
@@ -2913,13 +3271,13 @@ impl App {
                         Kind::Special(label) => {
                             // An arrow's nav key is a hold away — the hint
                             // is always on, and uncoloured: it isn't a
-                            // modifier pairing. While Alt is armed the key
+                            // modifier pairing. While Fn is armed the key
                             // wears the nav name itself.
-                            let alt = self.typing.mods().is_active(layout::MOD_ALT_L) || self.typing.mods().is_active(layout::MOD_ALT_R);
+                            let func = self.typing.mods().is_active(layout::KEY_FN);
                             let nav = layout::nav_key(key.code);
                             if nav.is_some() {
-                                if alt {
-                                    // Alt+arrow fires nav whether or not
+                                if func {
+                                    // Fn+arrow fires nav whether or not
                                     // arrow_nav holds it: the label tells.
                                     small = true;
                                     (p.key_special, layout::nav_label(key.code).to_string())
@@ -2932,9 +3290,10 @@ impl App {
                             } else {
                                 small = label.chars().count() > 1;
                                 corner = self.shortcut_corner(key.code);
-                                // A URL or search field's Enter is "go":
-                                // the spyglass stands for ⏎.
-                                let label: &str = if key.code == layout::KEY_ENTER && self.field_purpose == 5 { "@search" } else { label };
+                                // A URL field's Enter navigates — "go"
+                                // stands for ⏎. (Search fields report
+                                // `normal` on the wire; indistinguishable.)
+                                let label: &str = if key.code == layout::KEY_ENTER && self.field_purpose == 5 { "→" } else { label };
                                 (p.key_special, label.to_string())
                             }
                         }
@@ -2957,6 +3316,8 @@ impl App {
                                 p.command
                             } else if layout::is_super(key.code) {
                                 p.positive
+                            } else if key.code == layout::KEY_FN {
+                                p.layer
                             } else {
                                 p.notice
                             };
@@ -2974,8 +3335,11 @@ impl App {
                         Kind::Symbols => {
                             small = true;
                             if self.typing.symbols() {
-                                text_color = p.on_accent;
-                                (p.accent, "ABC".to_string())
+                                (p.key_special, "ABC".to_string())
+                            } else if self.pane_active.is_some() {
+                                // An adaptive pane carries no symbols
+                                // layer — here it's the letters key.
+                                (p.key_special, "abc".to_string())
                             } else {
                                 (p.key_special, "?123".to_string())
                             }
@@ -3006,7 +3370,21 @@ impl App {
                 }
                 Target::Suggestion(i) => {
                     small = true;
-                    (p.suggestion, self.visible_suggestion(i).cloned().unwrap_or_default())
+                    // A running altcode previews its char in the strip.
+                    let label = if i == 0 && let Some((code, kind, c)) = self.typing.alt_code() {
+                        match kind {
+                            crate::typing::AltKind::Hex => format!("U+{code:04X} → {c}"),
+                            _ => format!("{code} → {c}"),
+                        }
+                    } else if i == 0 && let Some(text) = self.clipboard_chip() {
+                        // The paste chip: icon + the copy's first line.
+                        chip = true;
+                        let preview: String = text.lines().next().unwrap_or_default().trim().chars().take(24).collect();
+                        if preview.is_empty() { "…".to_string() } else { preview }
+                    } else {
+                        self.visible_suggestion(i).cloned().unwrap_or_default()
+                    };
+                    (p.suggestion, label)
                 }
                 Target::Esc => {
                     small = true;
@@ -3022,6 +3400,13 @@ impl App {
                 // rail's icons by `paint_rail`.
                 Target::EmojiCell(..) | Target::EmojiCat(..) | Target::EmojiRail => continue,
                 Target::Settings => (p.suggestion, "@gear".to_string()),
+                Target::Clipboard => (p.suggestion, "@clipboard".to_string()),
+                Target::Numpad => {
+                    small = true;
+                    // Lit while the pad family is up — locked or
+                    // adaptive: the key says what the board's showing.
+                    (if self.pane_active.as_deref().is_some_and(|p| p.starts_with("numpad")) { p.accent } else { p.suggestion }, "123".to_string())
+                }
                 Target::Resize => (p.suggestion, "@resize".to_string()),
                 Target::Hide => {
                     text_color = p.text_dim;
@@ -3072,11 +3457,14 @@ impl App {
                 continue;
             }
             // Media row keys prefer the theme's icon, label as fallback —
-            // an action's names, or the code's table for a plain key.
+            // an action's names, or the code's table for a plain key. The
+            // `fn` row (and any armed-Fn swap of it) is all text.
+            let media_shown = self.config.function_row_mode == "media" && !self.fn_armed;
             if let Target::Key(r, i) = target {
                 let names: Vec<String> = match &self.rows[r][i].kind {
                     Kind::Action(action) => action.icon_names().into_iter().map(str::to_string).collect(),
-                    _ => layout::media_icon(self.rows[r][i].code).map(|names| names.iter().map(|s| s.to_string()).collect()).unwrap_or_default(),
+                    _ if r == 0 && media_shown => layout::media_icon(self.rows[r][i].code).map(|names| names.iter().map(|s| s.to_string()).collect()).unwrap_or_default(),
+                    _ => Vec::new(),
                 };
                 let refs: Vec<&str> = names.iter().map(String::as_str).collect();
                 if let Some(icon) = self.icons.any(&refs, (h * 0.62) as u32) {
@@ -3085,6 +3473,15 @@ impl App {
                     self.renderer.blit(pixmap, icon, ix, iy);
                     continue;
                 }
+            }
+            if chip {
+                // The paste chip: the clipboard icon at the left edge,
+                // the copied text's first line beside it.
+                let iw = h * 0.66;
+                self.draw_icon(pixmap, "@clipboard", x + 2.0 * f, y, iw, h, f, fill, text_color);
+                let px = font_px * 0.72;
+                self.renderer.text_centered(pixmap, &label, x + iw + (w - iw) / 2.0, y + h / 2.0, w - iw - 4.0 * f, px, text_color);
+                continue;
             }
             let icon_drawn = self.draw_icon(pixmap, &label, x, y, w, h, f, fill, text_color);
             if !icon_drawn && !label.is_empty() {
@@ -3162,13 +3559,80 @@ impl App {
                 self.renderer.text_centered(pixmap, &item.label, cx, y + h / 2.0, cell * f - 4.0 * f, font_px * 0.9, color);
             }
         }
+
+        // The layout switcher: a strip of mode glyphs by the move grip —
+        // the active one stays lit.
+        if let Some((rect, cell)) = self.mode_menu_rect() {
+            let selected = self.mode_menu.as_ref().unwrap().selected;
+            let (x, y, w, h) = (rect.x * f, rect.y * f, rect.w * f, rect.h * f);
+            self.renderer.fill_round_rect(pixmap, x, y, w, h, 8.0 * f, p.suggestion);
+            self.renderer.stroke_round_rect(pixmap, x + 0.5, y + 0.5, w - 1.0, h - 1.0, 8.0 * f, 1.0 * f, p.text_dim);
+            for (i, (mode, split, glyph)) in MODE_MENU.iter().enumerate() {
+                // The mode already on keeps its cell lit.
+                let lit = (*mode, *split) == (self.config.mode.as_str(), self.config.split) || selected == Some(i);
+                let color = if lit { p.on_accent } else { p.text };
+                if lit {
+                    self.renderer.fill_round_rect(
+                        pixmap,
+                        x + cell * f * i as f32 + 1.5 * f,
+                        y + 2.0 * f,
+                        cell * f - 3.0 * f,
+                        h - 4.0 * f,
+                        6.0 * f,
+                        p.accent,
+                    );
+                }
+                self.draw_icon(pixmap, glyph, x + cell * f * i as f32, y, cell * f, h, f, p.suggestion, color);
+            }
+        }
+
+        // The clipboard picker: a column of recent copies under the
+        // strip key — a row tap pastes the whole item. Text wraps to
+        // three lines so the copy reads whole, not just its start.
+        if let Some((rect, line_h, max_scroll, rows)) = self.clip_menu_layout() {
+            let (x, y, w, h) = (rect.x * f, rect.y * f, rect.w * f, rect.h * f);
+            self.renderer.fill_round_rect(pixmap, x, y, w, h, 8.0 * f, p.suggestion);
+            // Rows draw into a sub-pixmap the box's size, shifted by the
+            // scroll — a row straddling an edge clips against it, like
+            // the emoji window's grid does.
+            if let Some(mut sub) = Pixmap::new(w.round().max(1.0) as u32, h.round().max(1.0) as u32) {
+                let mut sub = sub.as_mut();
+                let mut ry = layout::PAD * 0.75 * f - self.clip_scroll * f;
+                for (i, (lines, rh)) in rows.iter().enumerate() {
+                    if i > 0 {
+                        let dy = ry - layout::PAD * 0.5 * f;
+                        self.renderer.line(&mut sub, (6.0 * f, dy), (w - 6.0 * f, dy), 1.5 * f, p.text_dim);
+                    }
+                    if self.clip_down == Some(i) {
+                        self.renderer.fill_round_rect(&mut sub, 2.0 * f, ry - layout::PAD * 0.4 * f, w - 4.0 * f, rh * f - layout::PAD * 0.7 * f, 4.0 * f, p.key_hover);
+                    }
+                    let ink = if self.clip_menu.as_ref().is_some_and(|v| v.is_empty()) { p.text_dim } else { p.text };
+                    for line in lines {
+                        self.renderer.text(&mut sub, line, CLIP_PAD * f, ry + line_h * f / 2.0, w - CLIP_PAD * 2.0 * f, font_px * CLIP_FONT, ink);
+                        ry += line_h * f;
+                    }
+                    ry += (rh - lines.len() as f32 * line_h) * f;
+                }
+                pixmap.draw_pixmap(x.round() as i32, y.round() as i32, sub.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+            }
+            self.renderer.stroke_round_rect(pixmap, x + 0.5, y + 0.5, w - 1.0, h - 1.0, 8.0 * f, 1.0 * f, p.text_dim);
+            // The scrollbar: thumb sized to the visible share, on the
+            // right edge — only while the list runs past the box.
+            if max_scroll > 0.0 {
+                let content = h + max_scroll * f;
+                let track = h - 12.0 * f;
+                let bar_h = (track * h / content).clamp(10.0 * f, track);
+                let by = y + 6.0 * f + self.clip_scroll * f / (max_scroll * f) * (track - bar_h);
+                self.renderer.fill_round_rect(pixmap, x + w - 5.0 * f, by, 3.0 * f, bar_h, 1.5 * f, p.text_dim);
+            }
+        }
     }
 
     /// Vector icons for labels the UI font may not have. True if drawn.
     /// `bg` is what the button was painted with — the gear's hole needs it;
     /// `ink` is the label's colour, so an armed Shift's arrow matches.
     #[allow(clippy::too_many_arguments)]
-    fn draw_icon(&self, pixmap: &mut PixmapMut, label: &str, x: f32, y: f32, w: f32, h: f32, f: f32, bg: Rgba, ink: Rgba) -> bool {
+    fn draw_icon(&mut self, pixmap: &mut PixmapMut, label: &str, x: f32, y: f32, w: f32, h: f32, f: f32, bg: Rgba, ink: Rgba) -> bool {
         let (cx, cy) = (x + w / 2.0, y + h / 2.0);
         let r = (w.min(h) * 0.18).max(4.0 * f);
         let p = self.palette();
@@ -3261,6 +3725,36 @@ impl App {
                 let (hx, hy) = (lx + d / 2.0 + s * d * 0.42, ly + d / 2.0 + s * d * 0.42);
                 self.renderer.line(pixmap, (hx, hy), (hx + r * 0.42, hy + r * 0.42), 2.1 * f, dim);
             }
+            "@float" => {
+                // A floating window: outlined box with a title line.
+                let (bw, bh) = (r * 1.5, r * 1.1);
+                self.renderer.stroke_round_rect(pixmap, cx - bw / 2.0, cy - bh / 2.0, bw, bh, r * 0.18, 1.6 * f, ink);
+                self.renderer.line(pixmap, (cx - bw / 2.0, cy - bh / 2.0 + bh * 0.3), (cx + bw / 2.0, cy - bh / 2.0 + bh * 0.3), 1.2 * f, ink);
+            }
+            "@dock" => {
+                // A bar at the screen's bottom edge.
+                let (bw, bh) = (r * 1.5, r * 1.1);
+                self.renderer.stroke_round_rect(pixmap, cx - bw / 2.0, cy - bh / 2.0, bw, bh, r * 0.18, 1.6 * f, ink);
+                self.renderer.fill_round_rect(pixmap, cx - bw / 2.0 + bw * 0.08, cy + bh * 0.12, bw * 0.84, bh * 0.3, bh * 0.08, ink);
+            }
+            "@split" => {
+                // Two thumb clusters at the screen's bottom corners.
+                let (bw, bh) = (r * 1.5, r * 1.1);
+                self.renderer.stroke_round_rect(pixmap, cx - bw / 2.0, cy - bh / 2.0, bw, bh, r * 0.18, 1.6 * f, ink);
+                for side in [-1.0f32, 1.0] {
+                    let bx = cx + side * bw * 0.08 + if side < 0.0 { -bw * 0.36 } else { 0.0 };
+                    self.renderer.fill_round_rect(pixmap, bx, cy + bh * 0.12, bw * 0.32, bh * 0.3, bh * 0.08, ink);
+                }
+            }
+            "@fsplit" => {
+                // The floating split: two thumb clusters off the dock,
+                // a see-through middle between them.
+                let (bw, bh) = (r * 1.5, r * 1.1);
+                for side in [-1.0f32, 1.0] {
+                    let bx = cx + side * bw * 0.08 + if side < 0.0 { -bw * 0.36 } else { 0.0 };
+                    self.renderer.stroke_round_rect(pixmap, bx, cy - bh * 0.35, bw * 0.32, bh * 0.7, bh * 0.1, 1.6 * f, ink);
+                }
+            }
             "@resize" => {
                 // Two-headed diagonal arrow (top-left to bottom-right), matching
                 // the resize cursor and the corner the grip moves.
@@ -3279,6 +3773,26 @@ impl App {
                 }
                 let inset = head_len * s * 0.9;
                 self.renderer.line(pixmap, (cx - r + inset, cy - r + inset), (cx + r - inset, cy + r - inset), 1.6 * f, dim);
+            }
+            "@clipboard" => {
+                // Plasma's symbolic icon first — the statusbar's own —
+                // tinted to the strip's ink (it rasterizes `currentColor`
+                // black); the full-color app icon, then a drawn one.
+                let ep = (w.min(h) * 0.8).max(1.0) as u32;
+                if let Some(icon) = self.icons.any(&["klipper-symbolic", "edit-paste-symbolic"], ep) {
+                    let (iw, ih) = (icon.width() as f32, icon.height() as f32);
+                    self.renderer.blit_tinted(pixmap, icon, x + (w - iw) / 2.0, y + (h - ih) / 2.0, ink);
+                } else if let Some(icon) = self.icons.any(&["klipper", "edit-paste"], ep) {
+                    let (iw, ih) = (icon.width() as f32, icon.height() as f32);
+                    self.renderer.blit(pixmap, icon, x + (w - iw) / 2.0, y + (h - ih) / 2.0);
+                } else {
+                    let (bw, bh) = (r * 1.15, r * 1.55);
+                    let (bx, by) = (cx - bw / 2.0, cy - bh / 2.0 + r * 0.12);
+                    self.renderer.stroke_round_rect(pixmap, bx, by, bw, bh, r * 0.18, 1.5 * f, ink);
+                    self.renderer.fill_round_rect(pixmap, cx - r * 0.3, by - r * 0.22, r * 0.6, r * 0.3, r * 0.12, ink);
+                    self.renderer.line(pixmap, (bx + bw * 0.24, cy), (bx + bw * 0.76, cy), 1.4 * f, ink);
+                    self.renderer.line(pixmap, (bx + bw * 0.24, cy + bh * 0.28), (bx + bw * 0.76, cy + bh * 0.28), 1.4 * f, ink);
+                }
             }
             "@gear" => {
                 // Eight trapezoid teeth, an octagon body, a hole.
@@ -3351,12 +3865,34 @@ impl App {
         if button == BTN_MIDDLE {
             return;
         }
+        // The clipboard picker consumes its presses: a row arms and the
+        // release pastes it (a drag converts to a scroll); a press
+        // outside the box dismisses — consumed either way.
+        if self.clip_menu.is_some() {
+            self.press_at = self.pointer_pos;
+            self.clip_down = self.clip_cell(self.pointer_pos);
+            let (px, py) = (self.pointer_pos.0 as f32, self.pointer_pos.1 as f32);
+            if self.clip_menu_layout().is_some_and(|(r, ..)| !r.contains(px, py)) {
+                self.clip_menu = None;
+                self.clip_down = None;
+            }
+            self.dirty = true;
+            return;
+        }
+        // The layout switcher is a persistent popup: pressing a cell
+        // arms it (its only highlight), releasing applies; pressing
+        // anywhere else dismisses — the press is consumed either way.
+        if self.mode_menu.is_some() {
+            self.mode_menu = self.mode_cell(self.pointer_pos).map(|i| ModeMenu { selected: Some(i) });
+            self.dirty = true;
+            return;
+        }
         let Some(target) = self.hit(self.pointer_pos) else {
             return;
         };
         // On the lock screen KWin places the keyboard and shows or hides it:
         // the grip, the resize corner and × do nothing there.
-        if self.locked() && matches!(target, Target::Move | Target::Resize | Target::Hide | Target::Settings) {
+        if self.locked() && matches!(target, Target::Move | Target::Resize | Target::Hide | Target::Settings | Target::Numpad | Target::Clipboard) {
             return;
         }
         self.pressed = Some(target);
@@ -3389,6 +3925,16 @@ impl App {
                         self.feedback.tick();
                         match &kind {
                             Kind::Symbols => {
+                                if self.pane_lock {
+                                    // `abc` lets go of the pinned pad —
+                                    // the field's own kind may still
+                                    // want it, like any adaptive `abc`.
+                                    self.pane_lock = false;
+                                    self.adaptive_off = self.adaptive_pane().is_some();
+                                    self.typing.set_symbols(false);
+                                    self.sync_layout();
+                                    return;
+                                }
                                 if self.pane_active.is_some() && !self.typing.symbols() {
                                     // "abc" on an adaptive pane means
                                     // letters — the pane returns when the
@@ -3418,6 +3964,10 @@ impl App {
                                 self.pane_name = "emoji".to_string();
                                 self.emoji_scroll = self.cat_start(name).min(self.emoji_max_scroll());
                             }
+                            // Under the pad's lock a pane jump stays
+                            // inside the family — `sym` and `pad` flip
+                            // between the digits and their symbols page.
+                            Kind::Pane(name) if self.pane_lock => self.lock_pane = name.clone(),
                             Kind::Pane(name) => self.pane_name = name.clone(),
                             _ => {}
                         }
@@ -3436,15 +3986,14 @@ impl App {
                     self.start_hold(r, i, HoldKind::Cursor);
                     return;
                 }
-                // Alt + an arrow is its nav key directly — Alt+← is Home,
-                // Alt+→ is End, ↑/↓ are PgUp/PgDn. A one-shot arm is
+                // Fn + an arrow is its nav key directly — Fn+← is Home,
+                // Fn+→ is End, ↑/↓ are PgUp/PgDn. A one-shot arm is
                 // consumed so the nav arrives clean; it repeats if held.
                 if !right
                     && let Some(nav) = layout::nav_key(self.rows[r][i].code)
-                    && (self.typing.mods().is_active(layout::MOD_ALT_L) || self.typing.mods().is_active(layout::MOD_ALT_R))
+                    && self.typing.mods().is_active(layout::KEY_FN)
                 {
-                    self.typing.mods_mut().consume(layout::MOD_ALT_L);
-                    self.typing.mods_mut().consume(layout::MOD_ALT_R);
+                    self.typing.mods_mut().consume(layout::KEY_FN);
                     self.send(vec![Output::Key { code: nav, held: vec![] }]);
                     self.start_repeat_code(nav);
                     return;
@@ -3487,7 +4036,17 @@ impl App {
                     self.start_hold(gr, i, HoldKind::Emoji(PendingPress { typed: t.clone(), outputs: vec![Output::Text(t)] }));
                 }
             }
-            Target::Suggestion(i) if button == BTN_LEFT => self.accept_suggestion(i),
+            Target::Suggestion(i) if button == BTN_LEFT => {
+                if i == 0 && self.typing.alt_code().is_none() && self.clipboard_chip().is_some() {
+                    // The chip pastes, then goes away — GBoard's cue.
+                    let text = self.clipboard.take().map(|(text, _)| text).unwrap_or_default();
+                    self.cancel_clipboard_timer();
+                    self.dirty = true;
+                    self.send(vec![Output::Text(text)]);
+                } else {
+                    self.accept_suggestion(i);
+                }
+            }
             Target::Esc if button == BTN_LEFT => {
                 let out = self.typing.key(&layout::ESC, false, self.keymap.as_mut());
                 self.send(out);
@@ -3517,16 +4076,50 @@ impl App {
                 }
                 self.sync_layout();
             }
+            Target::Numpad if button == BTN_LEFT => {
+                self.feedback.tick();
+                if self.pane_lock {
+                    // Off — on a field that itself wants the pad,
+                    // `adaptive_off` does what `abc` does: letters until
+                    // the field's kind changes.
+                    self.pane_lock = false;
+                    self.typing.set_symbols(false);
+                    self.typing.clear_mods();
+                    self.adaptive_off = self.adaptive_pane().is_some();
+                } else {
+                    // On — a manual lock that survives hides, reopens
+                    // and field kinds: only this key (or `abc`) lets go.
+                    self.pane_lock = true;
+                    self.lock_pane = "numpad".to_string();
+                    self.pane_name = "numpad".to_string();
+                    self.adaptive_off = false;
+                    let key = Key { code: 0, width: 1.0, kind: Kind::Pane("numpad".to_string()) };
+                    let out = self.typing.key(&key, false, self.keymap.as_mut());
+                    self.send(out);
+                }
+                self.sync_layout();
+            }
             Target::Resize => {
                 // On the dock the grip sizes the key area sideways and the
                 // band's height; floating, the bottom-right corner resizes.
-                // Free resize with a right-drag. On-screen modifiers are for
-                // typing and don't change what the grip does.
-                self.drag = Some(if self.docked() && !self.locked() {
-                    Drag::Dock { start_local: self.pointer_pos, start_size: (self.config.dock_width, self.config.height), start_gap: self.config.split_gap, split: self.split_active() }
+                // Free resize with a right-drag; a second tap inside the
+                // window resets to the default size instead. On-screen
+                // modifiers are for typing and don't change what it does.
+                let double = button == BTN_LEFT && self.resize_tap_at.is_some_and(|at| at.elapsed() < Duration::from_millis(self.config.caps_double_tap_ms));
+                self.resize_tap_at = Some(Instant::now());
+                if double {
+                    self.pressed = None;
+                    self.reset_size();
                 } else {
-                    Drag::Resize { start_local: self.pointer_pos, start_size: (self.config.width, self.config.height), free: button == BTN_RIGHT }
-                });
+                    self.drag = Some(if self.docked() && !self.locked() {
+                        Drag::Dock { start_local: self.pointer_pos, start_size: (self.config.dock_width, self.config.height), split: self.split_active() }
+                    } else {
+                        // The drag measures from the drawn surface — on
+                        // an adaptive pane that's the pane size, not the
+                        // base config's.
+                        Drag::Resize { start_local: self.pointer_pos, start_size: self.size(), start_w: self.config.width as f32, free: button == BTN_RIGHT }
+                    });
+                }
             }
             Target::Hide if button == BTN_LEFT => {
                 self.pressed = None;
@@ -3535,6 +4128,25 @@ impl App {
             Target::Settings if button == BTN_LEFT => {
                 self.pressed = None;
                 self.open_settings();
+            }
+            Target::Clipboard if button == BTN_LEFT => {
+                // A tap opens the recent-items picker on release; a hold
+                // opens Klipper's own popup for editing when the timer
+                // fires while still pressed.
+                self.clipboard_held = false;
+                self.clipboard_hold = self
+                    .loop_handle
+                    .insert_source(Timer::from_duration(LONG_PRESS), |_, _, app: &mut App| {
+                        app.clipboard_hold = None;
+                        if app.pressed == Some(Target::Clipboard) {
+                            app.clipboard_held = true;
+                            app.pressed = None;
+                            app.dirty = true;
+                            kde::open_clipboard_menu();
+                        }
+                        TimeoutAction::Drop
+                    })
+                    .ok();
             }
             _ => {}
         }
@@ -3575,37 +4187,206 @@ impl App {
             .ok();
     }
 
-    /// The move grip press: hold it (no slide past the deadzone) to cycle
-    /// the layout — floating, docked, docked-split — or slide to move.
-    /// The drag only begins once the deadzone is crossed, in `on_motion`.
+    /// The move grip press: hold it (no slide past the deadzone) for the
+    /// layout switcher — or slide to move (floating) / slide the centred
+    /// key area along the dock (docked). The drag only begins once the
+    /// deadzone is crossed, in `on_motion`.
     fn press_move(&mut self) {
         self.start_hold(0, 0, HoldKind::Layout);
     }
 
-    /// The move grip's hold cycles the shape: floating → docked → docked
-    /// with thumb clusters → floating. `hold → cycle` is the switcher.
-    fn cycle_layout(&mut self) {
-        if self.locked() || self.input_panel.is_none() {
+    /// The move grip's hold opens the layout switcher: floating, docked,
+    /// docked-split — slide to a cell and release to apply.
+    fn open_mode_menu(&mut self) {
+        self.feedback.tick();
+        self.mode_menu = Some(ModeMenu { selected: None });
+        self.dirty = true;
+    }
+
+    /// The switcher's strip by the move grip: three cells, one per mode —
+    /// above the grip floating (it's in the tail row), below it docked
+    /// (it's in the top strip). Returns it and the cell width.
+    fn mode_menu_rect(&self) -> Option<(Rect, f32)> {
+        self.mode_menu.as_ref()?;
+        let grip = self.hits.iter().find(|(_, t)| *t == Target::Move)?.0;
+        let (w, _) = self.size();
+        let cell = (grip.w * 1.4).max(38.0);
+        let h = cell;
+        let strip_w = cell * MODE_MENU.len() as f32;
+        let x = (grip.x + grip.w / 2.0 - strip_w / 2.0).clamp(layout::PAD, w as f32 - strip_w - layout::PAD);
+        // Above the grip unless that's off the surface — then below.
+        let y = if grip.y - h - layout::PAD * 0.5 >= layout::PAD {
+            grip.y - h - layout::PAD * 0.5
+        } else {
+            grip.y + grip.h + layout::PAD * 0.5
+        };
+        Some((Rect { x, y, w: strip_w, h }, cell))
+    }
+
+    /// `text` wrapped to `max_w` at `px`, at most `max_lines`. Words wrap
+    /// whole where they fit; a word wider than a row breaks mid-word,
+    /// like Klipper's popup (a URL is all one "word"). A cut-off last
+    /// line ends with an ellipsis.
+    fn wrap_lines(&mut self, text: &str, max_w: f32, px: f32, max_lines: usize) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        let mut line = String::new();
+        let mut truncated = false;
+        let push = |line: &mut String, lines: &mut Vec<String>| {
+            lines.push(std::mem::take(line));
+            lines.len() == max_lines
+        };
+        'outer: for word in text.split_whitespace() {
+            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if self.renderer.text_width(&candidate, px) <= max_w {
+                line = candidate;
+                continue;
+            }
+            if !line.is_empty() && push(&mut line, &mut lines) {
+                truncated = true;
+                break;
+            }
+            let mut rest = word;
+            while self.renderer.text_width(rest, px) > max_w {
+                // The longest prefix of `rest` that fits a fresh line —
+                // always at least one char so the loop can't stall.
+                let mut cut = 0;
+                for (i, _) in rest.char_indices().skip(1) {
+                    if self.renderer.text_width(&rest[..i], px) > max_w {
+                        break;
+                    }
+                    cut = i;
+                }
+                let cut = if cut > 0 { cut } else { rest.char_indices().nth(1).map(|(i, _)| i).unwrap_or(rest.len()) };
+                line.push_str(&rest[..cut]);
+                if push(&mut line, &mut lines) {
+                    truncated = true;
+                    break 'outer;
+                }
+                rest = &rest[cut..];
+            }
+            line = rest.to_string();
+        }
+        if !line.is_empty() {
+            if lines.len() < max_lines {
+                lines.push(line);
+            } else {
+                truncated = true;
+            }
+        }
+        if truncated && let Some(last) = lines.last_mut() {
+            // Swap the last char for the ellipsis — the line keeps its width.
+            last.pop();
+            last.push('…');
+        }
+        lines
+    }
+
+    /// The clipboard picker: a column of recent copies below the strip's
+    /// clipboard key (above it if that runs off the surface), each row
+    /// wrapped to three lines. Returns the rect, a text line's height,
+    /// and each row's `(lines, height)`.
+    fn clip_menu_layout(&mut self) -> Option<ClipLayout> {
+        let items = self.clip_menu.clone()?;
+        let button = self.hits.iter().find(|(_, t)| *t == Target::Clipboard)?.0;
+        let (sw, sh) = self.size();
+        let f = self.draw_scale();
+        let px = self.font_px(f) * CLIP_FONT;
+        let line_h = px / f * 1.3;
+        let w = (button.w * 9.0).clamp(220.0, (sw as f32 - 2.0 * layout::PAD).max(60.0));
+        let mut rows = Vec::with_capacity(items.len());
+        for text in &items {
+            let lines = self.wrap_lines(text, (w - CLIP_PAD * 2.0) * f, px, 3);
+            let rh = lines.len() as f32 * line_h + layout::PAD * 1.5;
+            rows.push((lines, rh));
+        }
+        if items.is_empty() {
+            // The empty state: one note row `clip_cell` never returns,
+            // so it can't arm or paste.
+            rows.push((vec!["Clipboard is empty".to_string()], line_h + layout::PAD * 1.5));
+        }
+        // A set box: about eight compact rows visible, the rest scrolls.
+        // `content_h` counts the top inset so the box ends after the
+        // last row's own padding.
+        let content_h = layout::PAD * 0.75 + rows.iter().map(|(_, rh)| rh).sum::<f32>();
+        let max_h = ((line_h + layout::PAD * 1.5) * 8.0).min((sh as f32 - layout::PAD * 4.0).max(60.0));
+        let h = content_h.min(max_h);
+        let max_scroll = (content_h - h).max(0.0);
+        let x = (button.x + button.w / 2.0 - w / 2.0).clamp(layout::PAD, (sw as f32 - w - layout::PAD).max(layout::PAD));
+        let y = if button.y + button.h + layout::PAD * 0.5 + h <= sh as f32 - layout::PAD {
+            button.y + button.h + layout::PAD * 0.5
+        } else {
+            (button.y - h - layout::PAD * 0.5).max(layout::PAD)
+        };
+        Some((Rect { x, y, w, h }, line_h, max_scroll, rows))
+    }
+
+    /// The picker row under `pos`, like `mode_cell`.
+    fn clip_cell(&mut self, pos: (f64, f64)) -> Option<usize> {
+        let count = self.clip_menu.as_ref()?.len();
+        if count == 0 {
+            // The "Clipboard is empty" note isn't a paste target.
+            return None;
+        }
+        let (rect, _, _, rows) = self.clip_menu_layout()?;
+        if !rect.contains(pos.0 as f32, pos.1 as f32) {
+            return None;
+        }
+        // Rows start a little below the box's top and shift with scroll.
+        let mut y = rect.y + layout::PAD * 0.75 - self.clip_scroll;
+        if (pos.1 as f32) < y {
+            return None;
+        }
+        for (i, (_, rh)) in rows.iter().enumerate() {
+            if (pos.1 as f32) >= y && (pos.1 as f32) < y + rh {
+                return Some(i.min(count - 1));
+            }
+            y += rh;
+        }
+        Some(count - 1)
+    }
+
+    /// The switcher cell under `pos`, like `popup_cell`.
+    fn mode_cell(&self, pos: (f64, f64)) -> Option<usize> {
+        self.mode_menu.as_ref()?;
+        let (rect, cell) = self.mode_menu_rect()?;
+        let (px, py) = (pos.0 as f32, pos.1 as f32);
+        if py < rect.y - rect.h * 0.6 || py > rect.y + rect.h || px < rect.x - cell * 0.5 || px > rect.x + rect.w + cell * 0.5 {
+            return None;
+        }
+        Some(((px - rect.x) / cell).clamp(0.0, MODE_MENU.len() as f32 - 1.0) as usize)
+    }
+
+    /// The switcher's pick: `mode` `floating`|`docked`, `split` the thumb
+    /// clusters — a no-op on the mode already up.
+    fn apply_layout(&mut self, mode: &str, split: bool) {
+        if (mode, split) == (self.config.mode.as_str(), self.config.split) || self.locked() || self.input_panel.is_none() {
             return;
         }
-        self.feedback.tick();
-        if self.docked() && !self.config.split {
-            self.config.split = true;
-        } else if self.docked() {
-            self.config.split = false;
-            self.config.mode = "floating".to_string();
-        } else {
-            self.config.mode = "docked".to_string();
-        }
+        self.config.mode = mode.to_string();
+        self.config.split = split;
         self.config_dirty = true;
         if !self.shown() {
             return;
         }
-        if self.dock.is_some() != (self.config.mode == "docked") {
+        if self.dock.is_some() != self.docked() {
             self.hide();
             self.show();
         } else {
-            // A split flip on the dock is a relayout, not a new surface.
+            // A split flip on the dock is a relayout; on the floating
+            // split the surface also reshapes — output-wide and pinned
+            // to the bottom edge, or back to the floating box.
+            if let Some(layer) = &self.layer {
+                let (w, h) = self.size();
+                layer.set_size(w, h);
+                if self.floating_split() {
+                    layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT);
+                    layer.set_margin(0, 0, 0, 0);
+                } else {
+                    layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+                    layer.set_margin(self.config.y, 0, 0, self.config.x);
+                }
+                layer.commit();
+            }
             self.layout_hits();
             self.dirty = true;
         }
@@ -3641,11 +4422,21 @@ impl App {
                     }
                 }
                 HoldKind::Popup(pending) | HoldKind::Emoji(pending) if on_key => self.send_quiet(pending.outputs),
+                // The move grip's hold opened the switcher — its tap does
+                // nothing (it isn't `rows[0][0]`'s key).
+                HoldKind::Layout => {}
                 _ if on_key => {
                     self.perform_key(hold.row, hold.index, false);
                 }
                 _ => {}
             }
+        }
+        // The layout switcher stays up past the hold's own release — a
+        // later tap arms a cell on press and applies it here on release.
+        if let Some(i) = self.mode_menu.as_ref().and_then(|m| m.selected) {
+            self.mode_menu = None;
+            let (mode, split, _) = MODE_MENU[i];
+            self.apply_layout(mode, split);
         }
         // A pick goes out instead of the held-back press; back on the key
         // commits the press as a tap; off both is an escape — nothing.
@@ -3668,13 +4459,33 @@ impl App {
                 None => {}
             }
         }
+        // The picker's armed row pastes if the release is still on it —
+        // a scroll-drag already cleared `clip_down`, so it types nothing.
+        if let Some(i) = self.clip_down.take()
+            && self.clip_cell(self.pointer_pos) == Some(i)
+            && let Some(text) = self.clip_menu.as_ref().and_then(|items| items.get(i)).cloned()
+        {
+            self.send(vec![Output::Text(text)]);
+            self.clip_menu = None;
+        }
         self.cursor_slide = None;
         self.backspace_slide = None;
         self.stop_repeat();
         if let Some(drag) = self.drag.take() {
             // Only position/size drags write the config back; an emoji
             // scroll changes nothing about where the surface sits.
-            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. });
+            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. } | Drag::DockMove { .. });
+        }
+        // The clipboard key's tap: the hold already opened Klipper — a
+        // release still on the key fetches the recent-items picker.
+        if self.pressed == Some(Target::Clipboard) {
+            if let Some(token) = self.clipboard_hold.take() {
+                self.loop_handle.remove(token);
+            }
+            if !self.clipboard_held && self.hit(self.pointer_pos) == Some(Target::Clipboard) {
+                kde::fetch_clipboard_items(self.tx.clone());
+            }
+            self.clipboard_held = false;
         }
         self.pressed = None;
         self.dirty = true;
@@ -3691,13 +4502,16 @@ impl App {
             self.loop_handle.remove(hold.token);
         }
         self.popup = None;
+        self.mode_menu = None;
+        self.clip_menu = None;
+        self.clip_down = None;
         self.cursor_slide = None;
         self.backspace_slide = None;
         self.stop_repeat();
         if let Some(drag) = self.drag.take() {
             // Only position/size drags write the config back; an emoji
             // scroll changes nothing about where the surface sits.
-            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. });
+            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. } | Drag::DockMove { .. });
         }
         self.pressed = None;
         self.hover = None;
@@ -3761,21 +4575,26 @@ impl App {
             self.loop_handle.remove(hold.token);
         }
         self.popup = None;
+        self.mode_menu = None;
+        self.clip_menu = None;
+        self.clip_down = None;
         self.cursor_slide = None;
         self.backspace_slide = None;
         self.stop_repeat();
         if let Some(drag) = self.drag.take() {
             // Only position/size drags write the config back; an emoji
             // scroll changes nothing about where the surface sits.
-            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. });
+            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. } | Drag::DockMove { .. });
         }
         self.pressed = None;
         self.dirty = true;
     }
 
     fn on_motion(&mut self) {
-        // The move grip's deadzone: crossing it cancels the layout-cycle
-        // hold and starts the drag. On the dock there's no move to start.
+        // The move grip's deadzone: crossing it cancels the switcher hold
+        // and starts the drag — moving the surface floating, sliding the
+        // centred key area along the dock (nothing to slide when it's
+        // full-width or split).
         if self.drag.is_none()
             && matches!(self.pressed, Some(Target::Move))
             && (self.pointer_pos.0 - self.press_at.0).hypot(self.pointer_pos.1 - self.press_at.1) > self.config.swipe_deadzone as f64
@@ -3783,19 +4602,41 @@ impl App {
             if let Some(hold) = self.hold.take() {
                 self.loop_handle.remove(hold.token);
             }
-            if !self.docked() {
+            if self.docked() {
+                if !self.config.split && self.config.dock_layout != "full" {
+                    self.drag = Some(Drag::DockMove { start_local: self.pointer_pos, start_x: self.config.dock_x });
+                }
+            } else if !self.floating_split() {
+                // The floating split is pinned to the output's edges —
+                // nothing to slide; hold still opens the switcher.
                 self.start_move();
             }
         }
-        if let Some(&Drag::Dock { start_local, start_size, start_gap, split }) = self.drag.as_ref() {
+        if let Some(&Drag::DockMove { start_local, start_x }) = self.drag.as_ref() {
+            // The offset counts from centre in both directions.
+            let (w, _) = self.size();
+            let kw = (self.config.dock_width as f32).clamp(MIN_W as f32, (w as f32 - 2.0 * layout::PAD).max(MIN_W as f32));
+            let room = ((w as f32 - kw) / 2.0 - layout::PAD).max(0.0) as i32;
+            let x = start_x + (self.pointer_pos.0 - start_local.0) as i32;
+            let x = x.clamp(-room, room);
+            if x != self.config.dock_x {
+                self.config.dock_x = x;
+                self.layout_hits();
+                self.config_dirty = true;
+                self.dirty = true;
+            }
+            return;
+        }
+        if let Some(&Drag::Dock { start_local, start_size, split }) = self.drag.as_ref() {
             let dx = (self.pointer_pos.0 - start_local.0) as f32;
             let dy = (self.pointer_pos.1 - start_local.1) as f32;
             let (ow, oh) = self.output_size().unwrap_or((MAX_SIDE as i32, MAX_SIDE as i32));
             if split {
-                // Sideways widens the thumb gap in key units; up grows the dock.
-                let unit = (self.size().0 as f32 - 2.0 * layout::PAD) / layout::UNITS;
-                self.config.split_gap = (start_gap + dx / unit.max(1.0)).clamp(0.0, 8.0);
-            } else {
+                // The grip is the right cluster's inner edge: toward the
+                // middle grows the clusters — `dock_width`, the key scale
+                // the whole dock shares. The middle gap is what's left.
+                self.config.dock_width = (start_size.0 as f32 - dx).round().clamp(MIN_W as f32, (ow as f32 - layout::KEY_GAP).max(MIN_W as f32)) as u32;
+            } else if self.config.dock_layout != "full" {
                 // Centred: a pixel sideways grows the key area on both sides.
                 self.config.dock_width = (start_size.0 as f32 + 2.0 * dx).round().clamp(MIN_W as f32, (ow as f32 - 2.0 * layout::PAD).max(MIN_W as f32)) as u32;
             }
@@ -3805,12 +4646,12 @@ impl App {
             self.dirty = true;
             return;
         }
-        if let Some(&Drag::Resize { start_local, start_size, free }) = self.drag.as_ref() {
+        if let Some(&Drag::Resize { start_local, start_size, start_w, free }) = self.drag.as_ref() {
             let target = (
                 start_size.0 as f32 + (self.pointer_pos.0 - start_local.0) as f32,
                 start_size.1 as f32 + (self.pointer_pos.1 - start_local.1) as f32,
             );
-            self.resize_to(target, free);
+            self.resize_to(target, free, start_size, start_w);
             return;
         }
         if let Some(&Drag::MoveAbsolute { grab }) = self.drag.as_ref() {
@@ -3824,6 +4665,24 @@ impl App {
                     self.move_sync_pending = true;
                 }
             }
+            return;
+        }
+        // A vertical drag inside the clipboard picker scrolls it — the
+        // armed row's paste is cancelled, so nothing fires when the
+        // finger lifts.
+        if self.drag.is_none()
+            && self.clip_down.is_some()
+            && (self.pointer_pos.1 - self.press_at.1).abs() > self.config.swipe_deadzone as f64
+        {
+            self.clip_down = None;
+            self.drag = Some(Drag::Clip { last_y: self.pointer_pos.1 });
+        }
+        if matches!(self.drag, Some(Drag::Clip { .. })) {
+            let max = self.clip_menu_layout().map(|(_, _, m, _)| m).unwrap_or(0.0);
+            let Some(Drag::Clip { last_y }) = self.drag.as_mut() else { return };
+            self.clip_scroll = (self.clip_scroll + (*last_y - self.pointer_pos.1) as f32).clamp(0.0, max);
+            *last_y = self.pointer_pos.1;
+            self.dirty = true;
             return;
         }
         // On the emoji pane a vertical drag from the window scrolls the
@@ -3952,13 +4811,91 @@ impl App {
         self.last_relative.is_some_and(|t| t.elapsed() < Duration::from_millis(500))
     }
 
+    /// A double tap on the resize grip: back to the default size — the
+    /// floating box, or the docked band's key area, height, and gap.
+    fn reset_size(&mut self) {
+        let d = Config::default();
+        if self.docked() && !self.locked() {
+            (self.config.dock_width, self.config.height) = (d.dock_width, d.height);
+            if self.split_active() {
+                self.config.split_gap = d.split_gap;
+            }
+            self.region_area = None;
+        } else {
+            (self.config.width, self.config.height) = (d.width, d.height);
+            if self.config.split {
+                self.config.split_gap = d.split_gap;
+            }
+            if self.adaptive_size.is_some() {
+                // On a pane the surface is the adaptive size — re-derive
+                // it from the reset config rather than sizing to base.
+                self.apply_adaptive_size();
+            } else if let Some(layer) = &self.layer {
+                let (w, h) = self.size();
+                layer.set_size(w, h);
+                layer.commit();
+            }
+        }
+        self.layout_hits();
+        self.config_dirty = true;
+        self.dirty = true;
+    }
+
     /// During a resize drag: ask for the size that puts the bottom-right
     /// corner at `target` (width, height), kept on the output.
-    fn resize_to(&mut self, target: (f32, f32), free: bool) {
+    fn resize_to(&mut self, target: (f32, f32), free: bool, start_size: (u32, u32), start_w: f32) {
         let (ow, oh) = self.output_size().unwrap_or((MAX_SIDE as i32, MAX_SIDE as i32));
         let room = |output: i32, at: i32| (output - at).min(MAX_SIDE as i32) as f32;
         let max = (room(ow, self.config.x), room(oh, self.config.y));
-        let min = (MIN_W as f32, MIN_H as f32);
+        if self.floating_split() {
+            // The band is bottom-anchored and output-wide: the grip is
+            // the right cluster's inner edge — toward the middle grows
+            // the clusters (`config.width`, the scale the whole board
+            // shares), the gap is what's left; up/down moves the top
+            // edge, hard-capped at the screen's top.
+            self.config.width = (start_w - (target.0 - start_size.0 as f32)).clamp(MIN_W as f32, (ow as f32 - layout::KEY_GAP).max(MIN_W as f32)).round() as u32;
+            // Pointer coords are surface-local and the band grows from the
+            // top edge: a realized growth shifts every local y down by the
+            // same amount. Compensating with the current height keeps the
+            // delta in output space — `2·start − target` would read the
+            // surface's own move as drag and oscillate.
+            self.config.height = (self.size().1 as f32 + start_size.1 as f32 - target.1).clamp(MIN_H as f32, oh as f32).round() as u32;
+            if let Some(layer) = &self.layer {
+                let (w, h) = self.size();
+                layer.set_size(w, h);
+                layer.commit();
+            }
+            self.layout_hits();
+            self.config_dirty = true;
+            return;
+        }
+        // MIN_W/MIN_H are for the fifteen-unit board — on a narrow pane
+        // they sit above its adaptive size, so scale the bounds into the
+        // pane's surface space along the config axis each derives from.
+        let min = if let Some((aw, ah)) = self.adaptive_size {
+            let scale = |m: u32, a: u32, b: u32| (m as f32 - 2.0 * layout::PAD) * (a as f32 - 2.0 * layout::PAD) / (b as f32 - 2.0 * layout::PAD).max(1.0) + 2.0 * layout::PAD;
+            (scale(MIN_W, aw, self.config.width), scale(MIN_H, ah, self.config.height))
+        } else {
+            (MIN_W as f32, MIN_H as f32)
+        };
+        if let Some((aw, ah)) = self.adaptive_size {
+            // The pane's surface is its adaptive size, each axis derived
+            // from its config axis — so a drag scales each independently:
+            // the pad tracks the finger either direction (a pane has no
+            // aspect band — `layout::resize`'s is the letter layout's),
+            // and letters keep the new shape on return.
+            let w = target.0.clamp(min.0, max.0);
+            let h = target.1.clamp(min.1, max.1);
+            let grow = |base: u32, want: f32, have: f32, lo: u32, hi: f32| {
+                let ratio = (want - 2.0 * layout::PAD).max(1.0) / (have - 2.0 * layout::PAD).max(1.0);
+                ((base as f32 - 2.0 * layout::PAD).max(0.0) * ratio + 2.0 * layout::PAD).clamp(lo as f32, hi).round() as u32
+            };
+            self.config.width = grow(self.config.width, w, aw as f32, MIN_W, max.0);
+            self.config.height = grow(self.config.height, h, ah as f32, MIN_H, max.1);
+            self.apply_adaptive_size();
+            self.config_dirty = true;
+            return;
+        }
         // Split is a docked shape — a floating drag resizes whole rows.
         let (w, h) = layout::resize(target, free, self.config.function_row, false, min, max);
         if (w, h) == (self.config.width, self.config.height) {
@@ -3990,9 +4927,12 @@ impl App {
 
     /// Moves the panel (clamped to the output); returns whether it moved.
     fn set_position(&mut self, mut x: i32, mut y: i32) -> bool {
+        // A pane's surface is its adaptive size, not the board's — the
+        // pad must be able to reach the output's right edge.
         if let Some((ow, oh)) = self.output_size() {
-            x = x.clamp(0, (ow - self.config.width as i32).max(0));
-            y = y.clamp(0, (oh - self.config.height as i32).max(0));
+            let (sw, sh) = self.size();
+            x = x.clamp(0, (ow - sw as i32).max(0));
+            y = y.clamp(0, (oh - sh as i32).max(0));
         }
         if (x, y) == (self.config.x, self.config.y) {
             return false;
@@ -4058,6 +4998,7 @@ impl OutputHandler for App {
                 surface.destroy();
             }
             self.region_split = false;
+            self.region_overlay = false;
             self.region_area = None;
             if let Some(other) = self.output_state.outputs().next() {
                 self.create_dock_panel(other);
@@ -4092,11 +5033,16 @@ impl LayerShellHandler for App {
     }
 
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface, configure: LayerSurfaceConfigure, _: u32) {
-        if configure.new_size.0 > 0 && !self.docked() {
-            self.config.width = configure.new_size.0;
-        }
-        if configure.new_size.1 > 0 {
-            self.config.height = configure.new_size.1;
+        // An adaptive-resize echo is the pane's size, not the user's —
+        // writing it would shrink the size we restore on leaving.
+        if self.adaptive_size.is_none() {
+            // The split's echo is the output's width, not a size to save.
+            if configure.new_size.0 > 0 && !self.docked() && !self.split_active() {
+                self.config.width = configure.new_size.0;
+            }
+            if configure.new_size.1 > 0 {
+                self.config.height = configure.new_size.1;
+            }
         }
         if !self.configured {
             self.schedule_offscreen_check();
@@ -4222,6 +5168,10 @@ impl PointerHandler for App {
                     self.set_cursor(self.hover);
                 }
                 PointerEventKind::Leave { .. } => {
+                    self.clip_down = None;
+                    if self.mode_menu.take().is_some() || self.clip_menu.take().is_some() {
+                        self.dirty = true;
+                    }
                     if self.drag.is_none() {
                         self.hover = None;
                         self.dirty = true;
@@ -4238,7 +5188,15 @@ impl PointerHandler for App {
                 // pointer, else the grid — a couple of rows per click,
                 // or the touchpad's pixel stream.
                 PointerEventKind::Axis { vertical, .. } => {
-                    if self.pane_active.as_deref() == Some("emoji") {
+                    // A wheel scrolls the clipboard picker while it's
+                    // up — pixel deltas direct, a click about a row.
+                    if self.clip_menu.is_some() {
+                        if let Some((_, line_h, max_scroll, _)) = self.clip_menu_layout() {
+                            let step = vertical.absolute as f32 + vertical.discrete as f32 * (line_h + layout::PAD * 1.5);
+                            self.clip_scroll = (self.clip_scroll + step).clamp(0.0, max_scroll);
+                            self.dirty = true;
+                        }
+                    } else if self.pane_active.as_deref() == Some("emoji") {
                         let (px, py) = (self.pointer_pos.0 as f32, self.pointer_pos.1 as f32);
                         if let Some(rail) = self.emoji_rail()
                             && rail.contains(px, py)

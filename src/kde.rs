@@ -194,6 +194,101 @@ fn run_vkb(tx: &Sender<Msg>) -> zbus::Result<bool> {
     Ok(false)
 }
 
+/// Watch Klipper's clipboard: the strip shows a paste chip for whatever
+/// was just copied, so a signal re-reads the contents. Klipper (or its
+/// service name) may not exist yet — keep connecting like the rest.
+pub fn watch_clipboard(tx: Sender<Msg>) {
+    std::thread::spawn(move || {
+        let mut logged = false;
+        loop {
+            match run_clipboard(&tx) {
+                Ok(true) => break, // the keyboard has quit
+                Ok(false) => {}    // the signal stream ended
+                Err(err) if !logged => {
+                    eprintln!("nebulakeys: not watching the clipboard yet ({err}); trying again");
+                    logged = true;
+                }
+                Err(_) => {}
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+    });
+}
+
+/// Returns Ok(true) once nobody is listening any more.
+fn run_clipboard(tx: &Sender<Msg>) -> zbus::Result<bool> {
+    let conn = zbus::blocking::Connection::session()?;
+    let proxy = zbus::blocking::Proxy::new(&conn, "org.kde.klipper", "/klipper", "org.kde.klipper.klipper")?;
+    // Subscribe first, so a copy between the calls isn't missed.
+    let signals = proxy.receive_signal("clipboardHistoryUpdated")?;
+    if !send_clipboard(&proxy, tx) {
+        return Ok(true);
+    }
+    for _ in signals {
+        if !send_clipboard(&proxy, tx) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Read Klipper's clipboard contents and send them. False means the
+/// channel is gone, i.e. the keyboard has quit.
+fn send_clipboard(proxy: &zbus::blocking::Proxy, tx: &Sender<Msg>) -> bool {
+    let text: String = proxy.call("getClipboardContents", &()).unwrap_or_default();
+    tx.send(Msg::Clipboard(text)).is_ok()
+}
+
+/// How many clipboard items the picker lists at once.
+const CLIPBOARD_ITEMS: usize = 8;
+
+/// The clipboard's recent items for the strip picker: the menu gives
+/// the count, each item's full text is what a tap pastes (the menu's
+/// own labels are elided). One D-Bus pass, off the Wayland thread.
+pub fn fetch_clipboard_items(tx: Sender<Msg>) {
+    std::thread::spawn(move || {
+        let result = (|| -> zbus::Result<Vec<String>> {
+            let conn = zbus::blocking::Connection::session()?;
+            let proxy = zbus::blocking::Proxy::new(&conn, "org.kde.klipper", "/klipper", "org.kde.klipper.klipper")?;
+            let menu: Vec<String> = proxy.call("getClipboardHistoryMenu", &())?;
+            let mut items = Vec::new();
+            for i in 0..menu.len().min(CLIPBOARD_ITEMS) {
+                let text: String = proxy.call("getClipboardHistoryItem", &(i as i32))?;
+                if !text.trim().is_empty() {
+                    items.push(text);
+                }
+            }
+            Ok(items)
+        })();
+        match result {
+            Ok(items) => {
+                let _ = tx.send(Msg::ClipboardMenu(items));
+            }
+            Err(err) => eprintln!("nebulakeys: couldn't read the clipboard history ({err})"),
+        }
+    });
+}
+
+/// Open Klipper's clipboard popup — the history with its edit and
+/// delete actions, the KDE clipboard UI.
+pub fn open_clipboard_menu() {
+    std::thread::spawn(|| {
+        let conn = match zbus::blocking::Connection::session() {
+            Ok(conn) => conn,
+            Err(err) => return eprintln!("nebulakeys: no session bus for the clipboard menu ({err})"),
+        };
+        match zbus::blocking::Proxy::new(&conn, "org.kde.klipper", "/klipper", "org.kde.klipper.klipper") {
+            Ok(proxy) => {
+                let result: zbus::Result<()> = proxy.call("showKlipperPopupMenu", &());
+                if let Err(err) = result {
+                    eprintln!("nebulakeys: the clipboard menu didn't open ({err})");
+                }
+            }
+            Err(err) => eprintln!("nebulakeys: Klipper didn't answer ({err})"),
+        }
+    });
+}
+
 /// A global shortcut, as kglobalacceld's `getGlobalShortcutsByKey` reports it:
 /// (unique name, friendly name, component, component name, context, context
 /// name, keys, default keys).

@@ -171,3 +171,14 @@ fn render(name: &str, px: u32, theme: Option<&str>) -> Option<Pixmap> {
         Some(pixmap)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_clipboard_icon_resolves() {
+        // The strip's clipboard key needs at least one of its theme
+        // names to render, else it falls back to the drawn icon.
+        let mut icons = super::Icons::new();
+        assert!(icons.any(&["klipper-symbolic", "edit-paste-symbolic", "klipper", "edit-paste"], 24).is_some());
+    }
+}

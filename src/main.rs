@@ -5,6 +5,7 @@ mod config;
 mod feedback;
 mod icons;
 mod ipc;
+mod altcodes;
 mod kde;
 mod keymap;
 mod keys;
@@ -56,6 +57,10 @@ pub enum Msg {
         serial: u64,
         show: Option<bool>,
     },
+    /// Klipper's clipboard contents changed (empty: nothing pasteable).
+    Clipboard(String),
+    /// The recent clipboard items, for the strip button's picker.
+    ClipboardMenu(Vec<String>),
     /// Re-read the config file and apply it (--reload, the settings page).
     Reload,
     /// kglobalacceld's answer for `mask`+each key: the global shortcuts an
@@ -66,7 +71,7 @@ pub enum Msg {
     },
 }
 
-const USAGE: &str = "Usage: nebulakeys [--toggle | --show | --hide | --reload | --forget | --quit | --version]\n\
+const USAGE: &str = "Usage: nebulakeys [--toggle | --show | --hide | --reload | --forget | --tutorial | --quit | --version]\n\
 With no option, starts the keyboard (or shows it if already running).";
 
 fn main() {
@@ -79,6 +84,9 @@ fn main() {
         Some("--quit") => Some("quit"),
         Some("--reload") => Some("reload"),
         Some("--forget") => Some("forget"),
+        // Step 6's tour: sends the command; the listener ignores it
+        // until Msg::Tutorial exists — an inert placeholder for now.
+        Some("--tutorial") => Some("tutorial"),
         Some("--render-png") => {
             // Hidden: draw the keyboard (default settings) to a PNG, e.g. for the README.
             let mut args = std::env::args().skip(2);

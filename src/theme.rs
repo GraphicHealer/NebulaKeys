@@ -18,6 +18,8 @@ pub struct Palette {
     pub positive: Rgba,
     /// Neutral (amber): the Alt modifier's colour.
     pub notice: Rgba,
+    /// Layer (purple): the Fn modifier's colour.
+    pub layer: Rgba,
     pub text: Rgba,
     pub text_dim: Rgba,
     pub suggestion: Rgba,
@@ -35,6 +37,7 @@ pub const DARK: Palette = Palette {
     command: Rgba(194, 40, 40, 255),
     positive: Rgba(90, 200, 125, 255),
     notice: Rgba(200, 110, 30, 255),
+    layer: Rgba(158, 96, 214, 255),
     text: Rgba(236, 240, 246, 255),
     text_dim: Rgba(150, 160, 176, 255),
     suggestion: Rgba(30, 36, 47, 255),
@@ -51,6 +54,7 @@ pub const LIGHT: Palette = Palette {
     command: Rgba(194, 40, 40, 255),
     positive: Rgba(25, 145, 75, 255),
     notice: Rgba(185, 95, 15, 255),
+    layer: Rgba(130, 80, 190, 255),
     text: Rgba(28, 33, 41, 255),
     text_dim: Rgba(98, 108, 124, 255),
     suggestion: Rgba(232, 236, 242, 255),
@@ -88,6 +92,9 @@ pub fn from_kde(scheme: &Scheme) -> Option<Palette> {
     // Alt's colour: the scheme's neutral is a foreground colour — often a
     // bright amber — so darken it until it can carry the accent text.
     let notice = fill_for(on_accent, get("Button/ForegroundNeutral").unwrap_or(DARK.notice), DARK.notice);
+    // Fn's colour: no KDE role maps to it — the built-in purple, darkened
+    // until it can carry the accent text.
+    let layer = fill_for(on_accent, DARK.layer, DARK.layer);
 
     Some(Palette {
         bg,
@@ -99,6 +106,7 @@ pub fn from_kde(scheme: &Scheme) -> Option<Palette> {
         command,
         positive,
         notice,
+        layer,
         text,
         text_dim,
         suggestion: mix(bg, key, 0.35),

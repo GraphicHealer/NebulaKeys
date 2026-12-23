@@ -121,7 +121,7 @@ Then run `./install/install.sh` in the source folder. It builds the program firs
 
 `install.sh` copies the program and its word lists to `~/.local` (or, with `--system`, to `/usr/local`), and installs `nebulakeys.desktop`, which asks KWin for its fake-input protocol. It doesn't change your keyboard layout or how your real keyboard types.
 
-When cmake and the KDE development packages are there, it also builds the **NebulaKeys** page for System Settings → Keyboard (skip it with `--no-kcm`). For a per-user install that needs cmake, a C++ compiler, `extra-cmake-modules` and the KF6/Qt6 development packages, then a log out and back in before the page appears. A `--system` install also adds the udev rule below.
+When cmake and the KDE development packages are there, it also builds the **NebulaKeys** page for System Settings → Keyboard (skip it with `--no-kcm`). For a per-user install that needs cmake, a C++ compiler, `extra-cmake-modules` and the KF6/Qt6 development packages, then a log out and back in before the page appears. The page uses the `kirigami-addons` QML module, which comes with Plasma 6; if the page shows up blank, install your distribution's `kirigami-addons` package. A `--system` install also adds the udev rule below.
 
 KWin has one **virtual keyboard** slot (System Settings → Keyboard → Virtual Keyboard). On-screen keyboards use it, and so do input methods such as Fcitx5 and IBus. NebulaKeys works best in that slot, but it doesn't need it:
 

@@ -9,7 +9,8 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/GraphicHealer/NebulaKeys'
 license=('MIT' 'CC-BY-SA-4.0' 'LicenseRef-CC-BY-2.0-FR')
 depends=('kwin' 'libxkbcommon' 'fontconfig' 'libgcc' 'glibc')
-optdepends=('kdialog: the About and Forget learned words dialogs')
+optdepends=('kdialog: the About and Forget learned words dialogs'
+            'kirigami-addons: the System Settings page (built by install.sh)')
 makedepends=('cargo')
 options=('!debug')
 install=nebulakeys.install

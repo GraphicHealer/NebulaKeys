@@ -774,7 +774,7 @@ impl Sink {
     pub fn at_sentence_start(&self) -> bool {
         let Some(text) = &self.focus.text else { return false };
         let before = text.get(..self.focus.cursor.min(text.len())).unwrap_or("");
-        before.trim_end().is_empty() || before.ends_with('\n') || before.ends_with(". ") || before.ends_with("! ") || before.ends_with("? ")
+        before.is_empty() || before.ends_with('\n') || before.ends_with(". ") || before.ends_with("! ") || before.ends_with("? ")
     }
 
     /// Whether what is typed in the focused field may be learned: the field
@@ -893,7 +893,7 @@ impl Sink {
                 (Some((context, serial)), Some(Replace::InputMethod)) => {
                     let len = self.focus.delete_len(&delete);
                     context.delete_surrounding_text(-(len as i32), len as u32);
-                    context.commit_string(serial, text.clone());
+                    context.commit_string(serial, text.replace('\0', ""));
                     self.focus.sent(Edit::Replace { delete, text });
                 }
                 (Some(_), Some(Replace::InsertOnly)) => self.type_text(&text, keymap),
@@ -922,7 +922,8 @@ impl Sink {
 
     fn type_text(&mut self, text: &str, keymap: Option<&mut SystemKeymap>) {
         if let Some((context, serial)) = self.target() {
-            context.commit_string(serial, text.to_string());
+            // The wire's CString can't carry a NUL, whatever produced it.
+            context.commit_string(serial, text.replace('\0', ""));
             self.focus.sent(Edit::Insert(text.to_string()));
             return;
         }

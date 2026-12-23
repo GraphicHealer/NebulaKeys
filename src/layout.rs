@@ -137,6 +137,12 @@ pub enum Target {
     Settings,
     /// The smiley: jumps to the emoji pane.
     Emoji,
+    /// The `123` strip key: pins the numpad on until tapped off — a
+    /// manual override for fields that don't report a number kind.
+    Numpad,
+    /// The clipboard icon: opens Klipper's history popup — the KDE
+    /// clipboard's own edit/paste UI.
+    Clipboard,
     /// An emoji category icon: scrolls the grid to its section.
     EmojiCat(&'static str),
     /// The category rail's hit area — `hit` maps positions in it to
@@ -171,20 +177,46 @@ pub const SUGGESTION_SLOTS: usize = 5;
 /// `hit` claims the middle of the gap for each side.
 pub const KEY_GAP: f32 = 4.0;
 
-/// The top strip, left to right, in key units. Hide is in the top-right corner.
-fn strip(docked: bool) -> Vec<(Target, f32)> {
-    let mut items = vec![(Target::Esc, 1.25)];
-    // Docked moves the resize grip into the strip's right corner (it sizes
-    // the dock's height and the key area's width) — its slot comes out of
-    // the suggestions' span.
-    let sugg = if docked { 9.75 } else { 10.5 };
-    items.extend((0..SUGGESTION_SLOTS).map(|i| (Target::Suggestion(i), sugg / SUGGESTION_SLOTS as f32)));
-    items.extend([(Target::Move, 1.0), (Target::Emoji, 0.75), (Target::Settings, 0.75)]);
-    if docked {
-        items.push((Target::Resize, 0.75));
+/// The top strip, left to right, in key units — the buttons keep their
+/// widths and the `slots` suggestion slots take what `units` leaves.
+/// Hide is in the top-right corner; docked moves the resize grip there.
+/// The strip's items as `(left, right)`: Esc and the suggestion slots on
+/// the left, the controls on the right. Split packs the suggestions into
+/// the strip's left half so the gap runs through the middle like the key
+/// rows; unsplit the right side is empty and the suggestions take the
+/// whole span the controls don't.
+type StripItems = (Vec<(Target, f32)>, Vec<(Target, f32)>);
+fn strip_items(docked: bool, units: f32, slots: usize, split: bool) -> StripItems {
+    let tail: &[(Target, f32)] = if docked {
+        &[(Target::Move, 1.0), (Target::Emoji, 0.75), (Target::Numpad, 0.75), (Target::Clipboard, 0.75), (Target::Settings, 0.75), (Target::Resize, 0.75), (Target::Hide, 0.75)]
+    } else {
+        &[(Target::Move, 1.0), (Target::Emoji, 0.75), (Target::Numpad, 0.75), (Target::Clipboard, 0.75), (Target::Settings, 0.75), (Target::Hide, 0.75)]
+    };
+    let tail_w: f32 = tail.iter().map(|(_, w)| w).sum();
+    let mut left = vec![(Target::Esc, 1.25)];
+    if split {
+        // The strip splits like the rows: Esc and a share of the slots
+        // on the left, the rest of the slots and the controls on the
+        // right — each side's slots share the space its fixed items
+        // leave. The resize grip leads the right strip: it's the
+        // cluster's inner edge, the corner that faces the middle gap.
+        let right_tail: &[(Target, f32)] =
+            &[(Target::Resize, 0.75), (Target::Move, 1.0), (Target::Emoji, 0.75), (Target::Numpad, 0.75), (Target::Clipboard, 0.75), (Target::Settings, 0.75), (Target::Hide, 0.75)];
+        let left_sugg = (units / 2.0 - 1.25).max(0.0);
+        let right_sugg = (units / 2.0 - right_tail.iter().map(|(_, w)| w).sum::<f32>()).max(0.0);
+        let n_left = ((slots as f32 * left_sugg / (left_sugg + right_sugg).max(1.0)).round() as usize).min(slots);
+        let n_right = slots - n_left;
+        left.extend((0..n_left).map(|i| (Target::Suggestion(i), left_sugg / n_left.max(1) as f32)));
+        let mut right = vec![right_tail[0]];
+        right.extend((n_left..slots).map(|i| (Target::Suggestion(i), right_sugg / n_right.max(1) as f32)));
+        right.extend_from_slice(&right_tail[1..]);
+        (left, right)
+    } else {
+        let sugg = (units - 1.25 - tail_w).max(0.0);
+        left.extend((0..slots).map(|i| (Target::Suggestion(i), sugg / slots as f32)));
+        left.extend_from_slice(tail);
+        (left, Vec::new())
     }
-    items.push((Target::Hide, 0.75));
-    items
 }
 
 /// Where everything is on a `width` x `height` panel, in logical pixels.
@@ -192,11 +224,43 @@ fn strip(docked: bool) -> Vec<(Target, f32)> {
 /// keys keep their relative widths, divided over `UNITS + gap`.
 pub const SPLIT_GAP: f32 = 2.0;
 
+/// The split's tail row: Space becomes one bar per thumb cluster —
+/// both thumbs reach it, and the row keeps its width.
+pub fn split_tail(row: Vec<Key>) -> Vec<Key> {
+    let mut out = Vec::with_capacity(row.len() + 1);
+    let mut halved = false;
+    for key in row {
+        if !halved && key.code == KEY_SPACE {
+            halved = true;
+            let half = key.width / 2.0;
+            out.push(Key { width: half, ..key.clone() });
+            out.push(Key { width: key.width - half, ..key });
+        } else {
+            out.push(key);
+        }
+    }
+    out
+}
+
 /// `split_gap` > 0 gives the thumb clusters a gap that many key units
 /// wide. `docked` moves the resize grip into the strip's top corner.
-pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, split_gap: f32, docked: bool, layout: &Layout) -> Vec<(Rect, Target)> {
+/// `suggestion_slots` is SUGGESTION_SLOTS — the number pad gets one.
+/// `pinned` is the floating split: clusters sit at the surface's edges
+/// sized for `pinned` (the unsplit width — the shared key scale), and
+/// the middle gap is whatever width is left.
+#[allow(clippy::too_many_arguments)]
+pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, split_gap: f32, docked: bool, suggestion_slots: usize, layout: &Layout, pinned: Option<f32>) -> Vec<(Rect, Target)> {
     let gap = if split_gap > 0.0 && !emoji_pane { split_gap } else { 0.0 };
-    let unit = (width - 2.0 * PAD) / (UNITS + gap);
+    // A pane's own span drives the unit — a ten-unit pad at its surface
+    // width gives letter-size keys instead of squished ones.
+    let units: f32 = layout.iter().map(|row| row.iter().map(|k| k.width).sum::<f32>()).fold(0.0f32, f32::max).max(1.0);
+    let (unit, gap_px) = if let Some(basis) = pinned {
+        let unit = ((basis - 2.0 * PAD) / units).clamp(1.0, ((width - 2.0 * PAD) / units).max(1.0));
+        (unit, (width - 2.0 * PAD - units * unit).max(0.0))
+    } else {
+        let unit = (width - 2.0 * PAD) / (units + gap);
+        (unit, gap * unit)
+    };
     // The emoji pane's first row is its window pad, not the function
     // row — nothing is skipped there.
     let first_row = if function_row || emoji_pane { 0 } else { 1 };
@@ -206,9 +270,19 @@ pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, sp
     let mut out = Vec::new();
 
     let (mut x, strip_h) = (PAD, row_unit * STRIP_WEIGHT);
-    for (target, width) in strip(docked) {
+    // Split takes the docked strip: the resize grip belongs in the
+    // strip's right corner there, not inside a thumb cluster.
+    let (left, right) = strip_items(docked || gap_px > 0.0, units, suggestion_slots, gap_px > 0.0);
+    for (target, width) in left {
         out.push((inset(x, PAD, unit * width, strip_h), target));
         x += unit * width;
+    }
+    // Split: the controls hang off the surface's right edge, the same gap
+    // the key rows leave between the thumb clusters.
+    let mut x = PAD + units * unit + gap_px;
+    for (target, width) in right.into_iter().rev() {
+        x -= unit * width;
+        out.push((inset(x, PAD, unit * width, strip_h), target));
     }
 
     // The emoji category rail: one hit area at the panel's left edge,
@@ -225,12 +299,14 @@ pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, sp
     for (r, row) in layout.iter().enumerate().skip(first_row) {
         let h = row_unit * layout.weights.get(r).copied().unwrap_or(1.0);
         // The row's middle, snapped to a key edge: keys past it shift
-        // right by the cluster gap.
+        // right by the cluster gap. A boundary exactly at the middle
+        // goes left — the fifteen-key function row splits 7/8 there,
+        // keeping volumedown/volumeup together on the right.
         let half: f32 = row.iter().map(|k| k.width).sum::<f32>() / 2.0;
         let mut acc = 0.0;
         let mut split_at = f32::MAX;
         for key in row {
-            if acc + key.width / 2.0 > half {
+            if acc + key.width / 2.0 >= half {
                 split_at = acc;
                 break;
             }
@@ -238,11 +314,11 @@ pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, sp
         }
         let mut xu = 0.0;
         for (i, key) in row.iter().enumerate() {
-            let x = PAD + xu * unit + if xu >= split_at { gap * unit } else { 0.0 };
+            let x = PAD + xu * unit + if xu >= split_at { gap_px } else { 0.0 };
             match key.kind {
-                // Docked: the tail's grip cell is dead — the grip is in
-                // the strip's top corner there.
-                Kind::Resize if !docked => out.push((inset(x, y, unit * key.width, h), Target::Resize)),
+                // Docked and split: the tail's grip cell is dead — the
+                // grip is in the strip's top corner there.
+                Kind::Resize if !docked && gap_px == 0.0 => out.push((inset(x, y, unit * key.width, h), Target::Resize)),
                 _ => out.push((inset(x, y, unit * key.width, h), Target::Key(r, i))),
             }
             xu += key.width;
@@ -287,12 +363,16 @@ pub const KEY_DOWN: u16 = 108;
 pub const KEY_PAGEDOWN: u16 = 109;
 pub const KEY_INSERT: u16 = 110;
 pub const KEY_DELETE: u16 = 111;
+/// KEY_FN (evdev 0x1d0): the in-keyboard layer modifier — armed it shows
+/// F1–F12 over the top row and turns arrows into nav keys. Never emitted
+/// to the field; apps have no Fn keycode to chord.
+pub const KEY_FN: u16 = 464;
 /// Hold-to-repeat makes sense for destructive and cursor keys only —
 /// a letter held by accident typing `kkkk` is just noise.
 pub const REPEAT_KEYS: [u16; 6] = [KEY_BACKSPACE, KEY_UP, KEY_LEFT, KEY_RIGHT, KEY_DOWN, KEY_DELETE];
 
-/// The navigation key an Alt-held arrow fires instead — left = Home,
-/// right = End, up = PgUp, down = PgDn, the ChromeOS convention.
+/// The navigation key an Fn-held arrow fires instead — left = Home,
+/// right = End, up = PgUp, down = PgDn, the laptop convention.
 pub fn nav_key(code: u16) -> Option<u16> {
     Some(match code {
         KEY_LEFT => KEY_HOME,
@@ -304,7 +384,7 @@ pub fn nav_key(code: u16) -> Option<u16> {
 }
 
 /// What the arrow's nav key is called — its corner hint and the label
-/// the key shows while Alt is armed.
+/// the key shows while Fn is armed.
 pub fn nav_label(code: u16) -> &'static str {
     match code {
         KEY_LEFT => "Home",
@@ -326,6 +406,13 @@ pub const MOD_SUPER_L: u16 = 125;
 
 pub fn is_shift(code: u16) -> bool {
     code == MOD_SHIFT_L || code == MOD_SHIFT_R
+}
+
+/// The on-screen Shift keys are one button: right Shift reads as left
+/// Shift, so tapping either cycles the same modifier — armed, locked
+/// and painted together.
+pub fn canonical_modifier(code: u16) -> u16 {
+    if code == MOD_SHIFT_R { MOD_SHIFT_L } else { code }
 }
 
 pub fn is_super(code: u16) -> bool {
@@ -541,7 +628,7 @@ const fn md(code: u16, width: f32, label: &'static str) -> Key {
 pub fn rows(iso: bool, altgr: bool, symbols: bool) -> Layout {
     let shift_l: &[Key] = if iso { &[md(MOD_SHIFT_L, 1.25, "Shift"), ch(KEY_102ND)] } else { &[md(MOD_SHIFT_L, 2.25, "Shift")] };
     let rows = vec![
-        // F1-F12 PrtSc Ins Del — Home/End/PgUp/PgDn live on Alt-held arrows.
+        // F1-F12 PrtSc Ins Del — Home/End/PgUp/PgDn live on Fn-held arrows.
         vec![
             sp(59, 1.0, "F1"),
             sp(60, 1.0, "F2"),
@@ -555,9 +642,9 @@ pub fn rows(iso: bool, altgr: bool, symbols: bool) -> Layout {
             sp(68, 1.0, "F10"),
             sp(87, 1.0, "F11"),
             sp(88, 1.0, "F12"),
-            sp(KEY_SYSRQ, 1.0, "PrtSc"),
+            sp(KEY_SYSRQ, 1.0, "PrtScn"),
             sp(KEY_INSERT, 1.0, "Ins"),
-            sp(KEY_DELETE, 1.0, "⌦"),
+            sp(KEY_DELETE, 1.0, "del"),
         ],
         // ` 1 2 3 4 5 6 7 8 9 0 - =  Backspace
         [41, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].into_iter().map(ch).chain([sp(KEY_BACKSPACE, 2.0, "⌫")]).collect(),
@@ -581,9 +668,10 @@ pub fn rows(iso: bool, altgr: bool, symbols: bool) -> Layout {
             .collect(),
         [
             md(MOD_CTRL_L, 1.25, "Ctrl"),
+            md(KEY_FN, 1.0, "fn"),
             md(MOD_SUPER_L, 1.25, "Super"),
             md(MOD_ALT_L, 1.25, "Alt"),
-            Key { code: KEY_SPACE, width: if altgr { 6.5 } else { 7.5 }, kind: Kind::Space },
+            Key { code: KEY_SPACE, width: if altgr { 5.5 } else { 6.5 }, kind: Kind::Space },
         ]
         .into_iter()
         .chain(altgr.then(|| md(MOD_ALT_R, 1.0, "AltGr")))
@@ -679,9 +767,9 @@ fn media_label(code: u16) -> &'static str {
         59 => "F1", 60 => "F2", 61 => "F3", 62 => "F4", 63 => "F5",
         64 => "F6", 65 => "F7", 66 => "F8", 67 => "F9", 68 => "F10",
         87 => "F11", 88 => "F12",
-        KEY_SYSRQ => "PrtSc",
+        KEY_SYSRQ => "PrtScn",
         KEY_INSERT => "Ins",
-        KEY_DELETE => "⌦",
+        KEY_DELETE => "del",
         113 => "Mute",
         114 => "Vol−",
         115 => "Vol+",
@@ -730,22 +818,26 @@ pub fn media_icon(code: u16) -> Option<&'static [&'static str]> {
         140 => &["accessories-calculator-symbolic", "accessories-calculator"],
         144 | 235 => &["system-file-manager-symbolic", "system-file-manager"],
         217 => &["system-search-symbolic", "system-search", "edit-find"],
-        224 => &["display-brightness-low-symbolic", "display-brightness-symbolic", "brightness-low"],
-        225 => &["display-brightness-high-symbolic", "display-brightness-symbolic", "brightness-high"],
-        243 | 244 => &["display-brightness-symbolic", "brightness-high"],
-        228..=230 => &["input-keyboard-symbolic", "input-keyboard"],
+        224 => &["brightness-low-symbolic", "brightness-low", "low-brightness-symbolic", "low-brightness", "display-brightness-low-symbolic"],
+        225 => &["brightness-high-symbolic", "brightness-high", "high-brightness-symbolic", "high-brightness", "display-brightness-high-symbolic"],
+        243 | 244 => &["display-brightness-symbolic", "video-display-brightness", "brightness-high"],
+        228..=230 => &["input-keyboard-brightness", "input-keyboard-symbolic", "input-keyboard"],
         142 | 205 => &["system-suspend-symbolic", "system-suspend"],
         152 => &["system-lock-screen-symbolic", "system-lock-screen"],
         245 => &["video-display-symbolic", "video-display"],
-        247 | 238 | 246 => &["airplane-mode-symbolic", "airplane-mode", "network-wireless-disabled"],
-        237 => &["bluetooth-symbolic", "bluetooth-active", "bluetooth"],
+        247 | 238 | 246 => &["network-flightmode-on-symbolic", "transport-mode-flight", "airplane-mode-symbolic", "airplane-mode", "network-wireless-disconnected"],
+        237 => &["network-bluetooth", "bluetooth-symbolic", "bluetooth-active", "bluetooth"],
+        158 => &["go-previous-symbolic", "go-previous"],
+        159 => &["go-next-symbolic", "go-next"],
+        116 => &["system-shutdown-symbolic", "system-shutdown", "system-reboot"],
+        171 => &["configure-symbolic", "configure", "preferences-system"],
         248 => &["microphone-sensitivity-muted-symbolic", "microphone-sensitivity-muted"],
         210 => &["printer-symbolic", "printer"],
         212 => &["camera-photo-symbolic", "camera-photo"],
         226 => &["applications-multimedia-symbolic", "applications-multimedia"],
-        171 => &["configure-symbolic", "configure", "preferences-system"],
-        KEY_SYSRQ => &["applets-screenshooter", "camera-photo-symbolic", "spectacle"],
-        116 => &["system-shutdown-symbolic", "system-shutdown"],
+        // The screenshot convention is corner brackets / a dashed square,
+        // then a camera — app logos (Spectacle) only as a last resort.
+        KEY_SYSRQ => &["transform-crop-symbolic", "transform-crop", "select-rectangular-symbolic", "select-rectangular", "camera-photo-symbolic", "camera-photo", "applets-screenshooter", "spectacle"],
         _ => return None,
     })
 }
@@ -761,9 +853,9 @@ fn named_key(name: &str, width: f32) -> Option<Key> {
         "enter" => (KEY_ENTER, Kind::Special("⏎")),
         "tab" => (KEY_TAB, Kind::Special("⇥")),
         "esc" => (KEY_ESC, Kind::Special("Esc")),
-        "del" => (KEY_DELETE, Kind::Special("⌦")),
+        "del" => (KEY_DELETE, Kind::Special("del")),
         "ins" => (KEY_INSERT, Kind::Special("Ins")),
-        "prtsc" | "print" => (KEY_SYSRQ, Kind::Special("PrtSc")),
+        "prtsc" | "print" => (KEY_SYSRQ, Kind::Special("PrtScn")),
         "home" => (KEY_HOME, Kind::Special("Home")),
         "end" => (KEY_END, Kind::Special("End")),
         "pgup" => (KEY_PAGEUP, Kind::Special("PgUp")),
@@ -781,6 +873,9 @@ fn named_key(name: &str, width: f32) -> Option<Key> {
         "super" => (MOD_SUPER_L, Kind::Modifier("Super")),
         "abc" => (0, Kind::Symbols),
         "symbols" | "?123" => (0, Kind::Pane("symbols".to_string())),
+        // The numpad family's own pages — `sym` on the pad, `pad` back.
+        "sym" | "numpad-symbols" => (0, Kind::Pane("numpad-symbols".to_string())),
+        "pad" | "numpad" => (0, Kind::Pane("numpad".to_string())),
         "emoji" => (0, Kind::Pane("emoji".to_string())),
         // The emoji pages' category strip: each jumps to its category
         // (the base name — tapping it on that category turns the page).
@@ -855,6 +950,8 @@ pub fn pane_label(name: &str) -> &str {
         "emoji-objects" => "💡",
         "emoji-symbols" => "🔣",
         "emoji-flags" => "🏁",
+        "numpad" => "123",
+        "numpad-symbols" => "#+=",
         other => other,
     }
 }
@@ -922,6 +1019,7 @@ pub fn load(name: &str) -> Option<Layout> {
         "symbols-programming" => include_str!("../layouts/symbols-programming.txt"),
         "symbols-cmd" => include_str!("../layouts/symbols-cmd.txt"),
         "numpad" => include_str!("../layouts/numpad.txt"),
+        "numpad-symbols" => include_str!("../layouts/numpad-symbols.txt"),
         "email" => include_str!("../layouts/email.txt"),
         "url" => include_str!("../layouts/url.txt"),
         "emoji-smileys" => include_str!("../layouts/emoji-smileys.txt"),
@@ -998,8 +1096,18 @@ mod tests {
     #[test]
     fn strip_is_fifteen_units() {
         for docked in [false, true] {
-            let total: f32 = super::strip(docked).iter().map(|(_, w)| w).sum();
-            assert!((total - super::UNITS).abs() < 1e-4, "strip width {total}");
+            let (left, right) = super::strip_items(docked, super::UNITS, super::SUGGESTION_SLOTS, false);
+            let total: f32 = left.iter().chain(&right).map(|(_, w)| w).sum();
+            assert!(right.is_empty() && (total - super::UNITS).abs() < 1e-4, "strip width {total}");
+            // The pad's strip: the buttons keep their size, one slot takes
+            // the rest of its ten units.
+            let (left, right) = super::strip_items(docked, 10.0, 1, false);
+            let pad: f32 = left.iter().chain(&right).map(|(_, w)| w).sum();
+            assert!((pad - 10.0).abs() < 1e-4, "pad strip width {pad}");
+            // Split: Esc and the suggestions fill the left half's strip,
+            // the controls go to the right cluster.
+            let (left, right) = super::strip_items(docked, super::UNITS, super::SUGGESTION_SLOTS, true);
+            assert!(!right.is_empty() && (left.iter().map(|(_, w)| w).sum::<f32>() - super::UNITS / 2.0).abs() < 1e-4);
         }
     }
 
@@ -1008,7 +1116,7 @@ mod tests {
         use super::Target;
         for function_row in [false, true] {
             let (w, h) = (1000.0, super::proportional_height(1000.0, function_row, false));
-            let t = super::targets(w, h, function_row, false, 0.0, false, &super::rows(true, true, true));
+            let t = super::targets(w, h, function_row, false, 0.0, false, super::SUGGESTION_SLOTS, &super::rows(true, true, true), None);
             for (i, (a, _)) in t.iter().enumerate() {
                 for (b, _) in &t[i + 1..] {
                     let overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -1035,13 +1143,14 @@ mod tests {
             ("symbols-programming", include_str!("../layouts/symbols-programming.txt")),
             ("symbols-cmd", include_str!("../layouts/symbols-cmd.txt")),
             ("numpad", include_str!("../layouts/numpad.txt")),
+            ("numpad-symbols", include_str!("../layouts/numpad-symbols.txt")),
             ("email", include_str!("../layouts/email.txt")),
             ("url", include_str!("../layouts/url.txt")),
         ] {
             let pane = super::parse(text).unwrap_or_else(|| panic!("{name} parses"));
-            // The numpad is narrow on purpose — the floating keyboard
-            // shrinks to fit it.
-            if name == "numpad" {
+            // The numpad family is narrow on purpose — the floating
+            // keyboard shrinks to fit it.
+            if name.starts_with("numpad") {
                 continue;
             }
             for row in &pane.rows {

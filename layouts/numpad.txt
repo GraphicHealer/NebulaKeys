@@ -1,13 +1,14 @@
 # The numpad for digits/number/phone/PIN and date/time fields: a phone
-# pad at ten units wide — the floating keyboard shrinks to fit it, and
-# grows back on a full-width pane. `abc` returns to letters.
+# pad at seven units wide — the floating keyboard shrinks to fit it, and
+# grows back on a full-width pane. `abc` returns to letters, `sym` to
+# the pad's own symbols page.
 
-7:2.5 8:2.5 9:2.5 bksp:2.5
+7:1.75 8:1.75 9:1.75 bksp:1.75
 
-4:2.5 5:2.5 6:2.5 -:2.5
+4:1.75 5:1.75 6:1.75 -:1.75
 
-1:2.5 2:2.5 3:2.5 .:2.5
+1:1.75 2:1.75 3:1.75 .:1.75
 
-*:2.5 0:2.5 #:2.5 +:2.5
+*:1.75 0:1.75 #:1.75 +:1.75
 
-abc:2.5 space:2.5 enter:5
+abc:1 sym:1 alt:1 space:1.25 enter:2 resize:0.75

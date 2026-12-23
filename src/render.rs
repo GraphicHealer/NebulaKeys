@@ -128,6 +128,38 @@ impl Renderer {
         pixmap.draw_pixmap(x.round() as i32, y.round() as i32, src.as_ref(), &PixmapPaint::default(), Transform::default(), None);
     }
 
+    /// `src` drawn in `color`'s ink: its alpha channel is the coverage.
+    /// How Plasma recolors symbolic icons — monochrome theme icons
+    /// rasterize `currentColor` black, so they must be tinted to fit.
+    pub fn blit_tinted(&self, pixmap: &mut PixmapMut, src: &Pixmap, x: f32, y: f32, color: Rgba) {
+        let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
+        let (x0, y0) = (x.round() as i32, y.round() as i32);
+        let data = pixmap.data_mut();
+        for row in 0..src.height() as i32 {
+            let y = y0 + row;
+            if y < 0 || y >= ph {
+                continue;
+            }
+            for col in 0..src.width() as i32 {
+                let x = x0 + col;
+                if x < 0 || x >= pw {
+                    continue;
+                }
+                let si = ((row * src.width() as i32 + col) * 4) as usize;
+                let a = src.data()[si + 3] as u32 * color.3 as u32 / 255;
+                if a == 0 {
+                    continue;
+                }
+                let i = ((y * pw + x) * 4) as usize;
+                let inv = 255 - a;
+                data[i] = ((color.0 as u32 * a + data[i] as u32 * inv) / 255) as u8;
+                data[i + 1] = ((color.1 as u32 * a + data[i + 1] as u32 * inv) / 255) as u8;
+                data[i + 2] = ((color.2 as u32 * a + data[i + 2] as u32 * inv) / 255) as u8;
+                data[i + 3] = (a + data[i + 3] as u32 * inv / 255) as u8;
+            }
+        }
+    }
+
     pub fn text_width(&mut self, text: &str, px: f32) -> f32 {
         text.chars().filter(|&ch| !is_variation_selector(ch)).map(|ch| self.glyph(ch, px).0.advance_width).sum()
     }
@@ -143,10 +175,30 @@ impl Renderer {
         if width > max_w && width > 0.0 {
             px = (px * max_w / width).max(6.0);
         }
+        let x = cx - self.text_width(text, px) / 2.0;
+        self.text_run(pixmap, text, x, cy, px, color);
+    }
+
+    /// Draw `text` left-justified at `x`, vertically centred on `cy`,
+    /// shrinking it to fit `max_w` if needed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text(&mut self, pixmap: &mut PixmapMut, text: &str, x: f32, cy: f32, max_w: f32, px: f32, color: Rgba) {
+        if self.font.is_none() {
+            return;
+        }
+        let mut px = px;
+        let width = self.text_width(text, px);
+        if width > max_w && width > 0.0 {
+            px = (px * max_w / width).max(6.0);
+        }
+        self.text_run(pixmap, text, x, cy, px, color);
+    }
+
+    fn text_run(&mut self, pixmap: &mut PixmapMut, text: &str, x: f32, cy: f32, px: f32, color: Rgba) {
         let line = self.font.as_ref().and_then(|font| font.horizontal_line_metrics(px));
         let (ascent, descent) = line.map_or((px * 0.8, -px * 0.2), |l| (l.ascent, l.descent));
         let baseline = cy + (ascent + descent) / 2.0;
-        let mut pen_x = cx - self.text_width(text, px) / 2.0;
+        let mut pen_x = x;
         for ch in text.chars().filter(|&ch| !is_variation_selector(ch)) {
             let (metrics, bitmap) = self.glyph(ch, px);
             let gx = (pen_x + metrics.xmin as f32).round() as i32;

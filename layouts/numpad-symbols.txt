@@ -1,0 +1,15 @@
+# The numpad's second page — math and finance symbols at the pad's
+# seven-unit width, plus the hex digits an Alt+`+` run takes.
+# `pad` returns to the digits, `abc` to letters.
+
+=:1.75 (:1.75 ):1.75 bksp:1.75
+
+%:1.75 €:1.75 £:1.75 ¥:1.75
+
+-:1.75 +:1.75 ×:1.75 ÷:1.75
+
+@:1.75 &:1.75 /:1.75 \:1.75
+
+a:1.2 b:1.2 c:1.2 d:1.2 e:1.1 f:1.1
+
+abc:1.25 pad:1.25 space:1.5 enter:2.25 resize:0.75

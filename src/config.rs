@@ -62,8 +62,14 @@ pub struct Config {
     pub x: i32,
     pub y: i32,
     pub width: u32,
-    /// The key area's width on an unsplit docked panel (margins stay blank).
+    /// The key area's width on an unsplit docked panel — `full` ignores it.
     pub dock_width: u32,
+    /// The centred key area's horizontal nudge on the dock (from the move
+    /// grip's sideways drag), remembered.
+    pub dock_x: i32,
+    /// `centered` keeps the key area `dock_width` wide inside the dock;
+    /// `full` stretches it across the whole output.
+    pub dock_layout: String,
     pub height: u32,
     pub opacity: f32,
     pub suggestions: bool,
@@ -113,6 +119,9 @@ pub struct Config {
     pub auto_caps: bool,
     /// A second space right after a word types ". " instead.
     pub double_space_period: bool,
+    /// Alt + digits stacks a Windows-style altcode (ANSI page with a
+    /// leading zero, OEM page without, the Unicode point past 255).
+    pub altcodes: bool,
     /// A long press on "." opens a punctuation cluster.
     pub punct_hold: bool,
     /// Holding the spacebar and sliding moves the text cursor.
@@ -153,6 +162,8 @@ impl Default for Config {
             y: 45,
             width: 936,
             dock_width: 936,
+            dock_x: 0,
+            dock_layout: "centered".to_string(),
             height: 343,
             opacity: 0.88,
             suggestions: true,
@@ -178,6 +189,7 @@ impl Default for Config {
             mode: "floating".to_string(),
             auto_caps: true,
             double_space_period: true,
+            altcodes: true,
             punct_hold: true,
             spacebar_cursor: true,
             key_repeat_delay: 400,
@@ -252,6 +264,8 @@ impl Config {
                 "y" => config.y = value.parse().unwrap_or(config.y),
                 "width" => config.width = value.parse().unwrap_or(config.width),
                 "dock_width" => config.dock_width = value.parse().unwrap_or(config.dock_width),
+                "dock_x" => config.dock_x = value.parse().unwrap_or(config.dock_x),
+                "dock_layout" => config.dock_layout = value.to_string(),
                 "height" => config.height = value.parse().unwrap_or(config.height),
                 "opacity" => config.opacity = value.parse::<f32>().unwrap_or(config.opacity).clamp(0.3, 1.0),
                 "suggestions" => config.suggestions = value == "true",
@@ -276,6 +290,7 @@ impl Config {
                 "mode" => config.mode = value.to_string(),
                 "auto_caps" => config.auto_caps = value == "true",
                 "double_space_period" => config.double_space_period = value == "true",
+                "altcodes" => config.altcodes = value == "true",
                 "punct_hold" => config.punct_hold = value == "true",
                 "spacebar_cursor" => config.spacebar_cursor = value == "true",
                 "key_repeat_delay" => config.key_repeat_delay = value.parse().unwrap_or(config.key_repeat_delay),
@@ -300,11 +315,13 @@ impl Config {
     pub fn save(&self) {
         let _ = fs::create_dir_all(config_dir());
         let text = format!(
-            "x = {}\ny = {}\nwidth = {}\ndock_width = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\nauto_show_tablet_only = {}\ntheme = {}\nstart_visible = {}\nmodifier_tap = {}\nhold_alternates = {}\nsymbol_hints = {}\nsymbols_enabled = {}\nkey_preview = {}\narrow_nav = {}\nsymbols_preset = {}\nauto_caps = {}\ndouble_space_period = {}\npunct_hold = {}\nspacebar_cursor = {}\nkey_repeat_delay = {}\nkey_repeat_interval = {}\nbackspace_swipe = {}\nkey_sound = {}\nkey_sound_volume = {}\nkey_vibrate = {}\nkey_vibrate_ms = {}\ntap_modifiers = {}\ncaps_double_tap_ms = {}\nswipe_deadzone = {}\nbackspace_swipe_distance = {}\nspacebar_accel = {}\nspacebar_accel_level = {}\nfunction_row_mode = {}\nfunction_row_keys = {}\nadaptive_layouts = {}\nsplit = {}\nsplit_gap = {}\nmode = {}\n",
+            "x = {}\ny = {}\nwidth = {}\ndock_width = {}\ndock_x = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\nauto_show_tablet_only = {}\ntheme = {}\nstart_visible = {}\nmodifier_tap = {}\nhold_alternates = {}\nsymbol_hints = {}\nsymbols_enabled = {}\nkey_preview = {}\narrow_nav = {}\nsymbols_preset = {}\nauto_caps = {}\ndouble_space_period = {}\npunct_hold = {}
+altcodes = {}\nspacebar_cursor = {}\nkey_repeat_delay = {}\nkey_repeat_interval = {}\nbackspace_swipe = {}\nkey_sound = {}\nkey_sound_volume = {}\nkey_vibrate = {}\nkey_vibrate_ms = {}\ntap_modifiers = {}\ncaps_double_tap_ms = {}\nswipe_deadzone = {}\nbackspace_swipe_distance = {}\nspacebar_accel = {}\nspacebar_accel_level = {}\nfunction_row_mode = {}\nfunction_row_keys = {}\nadaptive_layouts = {}\nsplit = {}\nsplit_gap = {}\nmode = {}\ndock_layout = {}\n",
             self.x,
             self.y,
             self.width,
             self.dock_width,
+            self.dock_x,
             self.height,
             self.opacity,
             self.suggestions,
@@ -324,6 +341,7 @@ impl Config {
             self.auto_caps,
             self.double_space_period,
             self.punct_hold,
+            self.altcodes,
             self.spacebar_cursor,
             self.key_repeat_delay,
             self.key_repeat_interval,
@@ -344,6 +362,7 @@ impl Config {
             self.split,
             self.split_gap,
             self.mode,
+            self.dock_layout,
         );
         if let Err(err) = write_atomic(&Self::path(), &text) {
             eprintln!("nebulakeys: could not save config: {err}");

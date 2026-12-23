@@ -82,6 +82,14 @@ pub struct Typing {
     /// A sentence boundary was just typed: arm Shift after the key's
     /// modifiers clear (see `sentence_start`).
     cap_next: bool,
+    /// Digits typed while Alt is armed stack into an altcode — the OEM
+    /// page by default, the ANSI page with a leading zero, or raw hex
+    /// once `+` opens that run. A non-digit key — or Alt again — commits
+    /// the mapped char.
+    /// A pending altcode: the accumulated value, its page, digits typed.
+    alt_code: Option<(u32, AltKind, u8)>,
+    /// `altcodes`: whether Alt + digits stacks a code at all.
+    altcodes: bool,
 }
 
 /// The state before a digit or symbol ended a word (or the chain after a
@@ -93,6 +101,16 @@ struct Undo {
     previous: Option<String>,
     /// Learn/LearnPair outputs held back; sent on any key but Backspace.
     learn: Vec<Output>,
+}
+
+/// What an Alt + digits run builds: the OEM page (CP437) by default,
+/// the ANSI page (CP1252) after a leading zero, or a raw Unicode code
+/// point once `+` opens a hex run — EnableHexNumpad's convention.
+#[derive(Clone, Copy, PartialEq)]
+pub enum AltKind {
+    Oem,
+    Ansi,
+    Hex,
 }
 
 /// Punctuation that goes right after a word, without a space before it.
@@ -129,6 +147,30 @@ impl Typing {
         self.symbols = on;
     }
 
+    /// `altcodes`: whether Alt + digits stacks a code point at all.
+    pub fn set_altcodes(&mut self, on: bool) {
+        self.altcodes = on;
+        if !on {
+            self.alt_code = None;
+        }
+    }
+
+    /// The altcode run's value, kind, and the char it would type.
+    pub fn alt_code(&self) -> Option<(u32, AltKind, char)> {
+        let (code, kind, _) = self.alt_code?;
+        let c = match kind {
+            AltKind::Ansi => crate::altcodes::char_for(code, true),
+            AltKind::Oem => crate::altcodes::char_for(code, false),
+            AltKind::Hex => char::from_u32(code).filter(|c| !c.is_control()),
+        }?;
+        Some((code, kind, c))
+    }
+
+    /// Drop a pending altcode — a hidden or refocused board starts clean.
+    pub fn alt_reset(&mut self) {
+        self.alt_code = None;
+    }
+
     /// Caps lock: under `tap_mode` a locked Shift is caps (letters only,
     /// not shifted digits).
     pub fn caps(&self) -> bool {
@@ -150,7 +192,7 @@ impl Typing {
 
     /// The command modifier that is on, so its shortcut hints can show.
     pub fn command_modifier(&self) -> Option<u16> {
-        self.mods.active().into_iter().find(|&m| !layout::is_shift(m))
+        self.mods.emit_active().into_iter().find(|&m| !layout::is_shift(m))
     }
 
     /// Shift counts as held for what a key types: a one-shot always does;
@@ -180,9 +222,11 @@ impl Typing {
     }
 
     /// Whether a tap on `code` cycles one-shot → locked → off (vs. sending
-    /// the modifier alone).
+    /// the modifier alone). Fn always does — a lone KEY_FN press types
+    /// nothing, so arming is the only useful tap — and the linked Shift
+    /// reads as its `shift` name.
     pub fn tap_cycles(&self, code: u16) -> bool {
-        self.tap_mode && self.tap_mods.contains(&code)
+        code == layout::KEY_FN || (self.tap_mode && self.tap_mods.contains(&layout::canonical_modifier(code)))
     }
 
     /// `caps_double_tap_ms`.
@@ -205,8 +249,8 @@ impl Typing {
         self.field_before = text;
     }
 
-    /// A sentence start (an empty field, after a ". ", after a newline):
-    /// with `auto_caps`, Shift one-shots for the next letter. Never disarms.
+    /// A sentence start (an empty field, after ". "/"! "/"? ", or a
+    /// newline): `auto_caps` one-shots Shift for the next letter. Never disarms.
     pub fn sentence_start(&mut self) {
         if self.auto_caps && !self.shift_active() && !self.caps() {
             self.mods.arm(layout::MOD_SHIFT_L);
@@ -255,7 +299,9 @@ impl Typing {
     /// Shift). On the rest a long press cycles off → one-shot → locked →
     /// off: the "hold to arm" gesture for fire-once keys like Super.
     pub fn long_press(&mut self, code: u16) -> Vec<Output> {
-        if !self.tap_cycles(code) {
+        // Fn never emits — a long press cycles arm → lock → off like a
+        // fire-once key's.
+        if !self.tap_cycles(code) || code == layout::KEY_FN {
             self.mods.cycle(code);
             return Vec::new();
         }
@@ -378,6 +424,21 @@ impl Typing {
         }
     }
 
+    /// A pending altcode commits its char. Hex runs reach every point —
+    /// control chars can't ride the wire (a NUL outright breaks
+    /// commit_string), and pages' empty slots type nothing.
+    fn alt_commit(&mut self, auto_space: bool, out: &mut Vec<Output>) {
+        let Some((code, kind, _)) = self.alt_code.take() else { return };
+        let c = match kind {
+            AltKind::Ansi => crate::altcodes::char_for(code, true),
+            AltKind::Oem => crate::altcodes::char_for(code, false),
+            AltKind::Hex => char::from_u32(code),
+        };
+        if let Some(c) = c.filter(|c| !c.is_control()) {
+            self.emit_text(c.to_string(), auto_space, out);
+        }
+    }
+
     /// A click on `key`; `right_click` shifts a character key. A modifier
     /// gets the same click either way (see `modifier_click`).
     pub fn key(&mut self, key: &Key, right_click: bool, keymap: Option<&mut SystemKeymap>) -> Vec<Output> {
@@ -401,11 +462,74 @@ impl Typing {
                 self.undid = true;
                 self.last_char = None;
                 self.last_space = None;
-                out.push(Output::Key { code: key.code, held: self.mods.active() });
+                out.push(Output::Key { code: key.code, held: self.mods.emit_active() });
                 self.clear_mods();
                 return out;
             }
             out.extend(undo.learn);
+        }
+        // Alt + digits stacks an altcode instead of a shortcut: the
+        // run's digits build the value while Alt stays armed (the early
+        // return keeps a one-shot from releasing on the first digit),
+        // and a non-digit key — or Alt again — commits the mapped char.
+        // `+` opens a hex run (EnableHexNumpad's convention): letters
+        // a–f count as digits, and the committed char is the raw code
+        // point — Linux's native Unicode input, no toolkit needed.
+        let alt_on = self.altcodes && self.mods.active().contains(&layout::MOD_ALT_L);
+        let hex_on = matches!(self.alt_code, Some((_, AltKind::Hex, _)));
+        let mut keymap = keymap;
+        let mut label = |code: u16| keymap.as_mut().and_then(|km| km.label(code, self.shift_held(), self.caps()));
+        let digit = match &key.kind {
+            Kind::Char | Kind::Space => match key.code {
+                // The number row, evdev order KEY_1..KEY_0.
+                c @ 2..=11 => Some((if c == 11 { 0 } else { c - 1 }) as u32),
+                _ if hex_on => label(key.code).and_then(|l| u32::from_str_radix(&l, 16).ok()).filter(|&n| n >= 10),
+                _ => None,
+            },
+            Kind::Text(t) if hex_on => u32::from_str_radix(t, 16).ok(),
+            Kind::Text(t) => t.parse::<u32>().ok().filter(|&n| n < 10),
+            _ => None,
+        };
+        let plus = match &key.kind {
+            Kind::Text(t) => t == "+",
+            Kind::Char | Kind::Space => label(key.code).as_deref() == Some("+"),
+            _ => false,
+        };
+        let alt_key = matches!(key.kind, Kind::Modifier(_)) && key.code == layout::MOD_ALT_L;
+        // An open run ends on a non-digit (not a modifier — those just
+        // cycle themselves), an Alt tap, or max length — never on Alt
+        // spending, which a one-shot does after any cleared key.
+        if self.alt_code.is_some() {
+            if let Some(d) = digit {
+                let (acc, kind, count) = self.alt_code.as_mut().unwrap();
+                *acc = match kind {
+                    AltKind::Hex => (*acc * 16 + d).min(0x10FFFF),
+                    _ => (*acc * 10 + d).min(0x10FFFF),
+                };
+                *count += 1;
+                // 0x10FFFF needs at most six hex or seven decimal digits.
+                let max = if matches!(kind, AltKind::Hex) { 6 } else { 7 };
+                if *count >= max {
+                    self.alt_commit(auto_space, &mut out);
+                }
+                return out;
+            }
+            if alt_key || !matches!(key.kind, Kind::Modifier(_)) {
+                self.alt_commit(auto_space, &mut out);
+                // A modifier key's own arm settles its state — an Alt
+                // tap committing must not be re-armed by a clear.
+                if !matches!(key.kind, Kind::Modifier(_)) {
+                    self.clear_mods();
+                }
+            }
+        }
+        if alt_on && plus && self.alt_code.is_none() {
+            self.alt_code = Some((0, AltKind::Hex, 0));
+            return out;
+        }
+        if alt_on && let Some(d) = digit {
+            self.alt_code = Some((d, if d == 0 { AltKind::Ansi } else { AltKind::Oem }, 1));
+            return out;
         }
         match &key.kind {
             // Spacer cells pad a grid; they type nothing.
@@ -420,26 +544,27 @@ impl Typing {
                 // a slow one toggles off. A tap on a different modifier
                 // arms it alongside — the armed group releases together
                 // on the next key. The rest send the modifier alone, as
-                // a click always has.
-                if self.tap_cycles(key.code) {
-                    if self.mods.is_one_shot(key.code) {
+                // a click always has. The two Shift keys are one button.
+                let code = layout::canonical_modifier(key.code);
+                if self.tap_cycles(code) {
+                    if self.mods.is_one_shot(code) {
                         // A tap on an armed modifier: inside the window a
                         // deliberate double tap locks it; a slow second
                         // tap just toggles it off — Shift's caps rule.
-                        let double = self.mod_tap_at.is_some_and(|(code, at)| code == key.code && at.elapsed() < self.caps_window);
+                        let double = self.mod_tap_at.is_some_and(|(c, at)| c == code && at.elapsed() < self.caps_window);
                         if double {
-                            self.mods.lock(key.code);
+                            self.mods.lock(code);
                         } else {
-                            self.mods.release(key.code);
+                            self.mods.release(code);
                         }
                     } else {
-                        self.mods.cycle(key.code);
-                        if self.mods.is_one_shot(key.code) {
-                            self.mod_tap_at = Some((key.code, Instant::now()));
+                        self.mods.cycle(code);
+                        if self.mods.is_one_shot(code) {
+                            self.mod_tap_at = Some((code, Instant::now()));
                         }
                     }
                 } else {
-                    out.extend(self.modifier_click(key.code));
+                    out.extend(self.modifier_click(code));
                 }
                 return out;
             }
@@ -474,7 +599,7 @@ impl Typing {
                     // The accent is pending locally. The app has nothing to delete.
                     km.reset_compose();
                 } else {
-                    out.push(Output::Key { code: key.code, held: self.mods.active() });
+                    out.push(Output::Key { code: key.code, held: self.mods.emit_active() });
                     // A newline also starts a sentence.
                     self.cap_next |= key.code == layout::KEY_ENTER;
                     self.last_char = None;
@@ -506,7 +631,7 @@ impl Typing {
                     }
                 }
                 _ => {
-                    let mut held = self.mods.active();
+                    let mut held = self.mods.emit_active();
                     if right_click && !self.shift_active() {
                         held.push(keymap::shift_code());
                     }
@@ -756,6 +881,25 @@ mod tests {
             assert!(!t.typing.mods().is_active(code));
         }
         assert_eq!(t.type_keys(&[KEY_H]), "h");
+    }
+
+    #[test]
+    fn fn_arms_without_emitting_and_never_reaches_the_field() {
+        let mut t = Test::new("us");
+        // A tap arms one-shot even without `modifier_tap`; nothing emits —
+        // apps have no Fn keycode to see.
+        assert!(t.click(layout::KEY_FN).is_empty());
+        assert!(t.typing.mods().is_active(layout::KEY_FN));
+        // A key under armed Fn goes out bare — Fn is not in `held`.
+        assert_eq!(t.click(63), [Output::Key { code: 63, held: vec![] }]);
+        assert!(!t.typing.mods().is_active(layout::KEY_FN));
+    }
+
+    #[test]
+    fn fn_long_press_cycles_instead_of_emitting() {
+        let mut t = Test::new("us");
+        assert!(t.typing.long_press(layout::KEY_FN).is_empty());
+        assert!(t.typing.mods().is_active(layout::KEY_FN));
     }
 
     const SUPER_ALONE: [Output; 1] = [Output::Key { code: MOD_SUPER_L, held: vec![] }];
@@ -1713,5 +1857,81 @@ mod tests {
         t.typing.release_modifier(MOD_SHIFT_L);
         assert!(!t.typing.shift_active());
         assert_eq!(t.type_keys(&[KEY_H]), "h");
+    }
+
+    #[test]
+    fn alt_digits_stack_an_altcode() {
+        let mut t = Test::new("us");
+        t.typing.set_altcodes(true);
+        t.arm(layout::MOD_ALT_L);
+        // The digits go nowhere — they build the run (Alt+169 → ⌐).
+        for code in [KEY_1, 7, KEY_9] {
+            assert!(t.click(code).is_empty());
+        }
+        // A non-digit commits the char, then types as usual.
+        assert_eq!(t.click(KEY_H), [text("⌐"), text("h")]);
+    }
+
+    #[test]
+    fn a_leading_zero_reads_the_ansi_page() {
+        let mut t = Test::new("us");
+        t.typing.set_altcodes(true);
+        t.arm(layout::MOD_ALT_L);
+        for code in [11, KEY_1, 7, KEY_9] {
+            assert!(t.click(code).is_empty());
+        }
+        assert_eq!(t.click(KEY_H), [text("©"), text("h")]);
+    }
+
+    #[test]
+    fn alt_plus_opens_a_hex_run() {
+        let mut t = Test::new("us");
+        t.typing.set_altcodes(true);
+        t.arm(layout::MOD_ALT_L);
+        // `+` (a Text key on the pad) switches the run to hex — the
+        // committed char is the code point itself (a1 → ¡).
+        assert!(t.typing.key(&Key { code: 0, width: 1.0, kind: Kind::Text("+".into()) }, false, Some(&mut t.km)).is_empty());
+        assert!(t.click(KEY_A).is_empty());
+        assert!(t.click(KEY_1).is_empty());
+        assert_eq!(t.click(KEY_H), [text("¡"), text("h")]);
+    }
+
+    #[test]
+    fn altcodes_off_sends_the_chord() {
+        let mut t = Test::new("us");
+        t.lock(layout::MOD_ALT_L);
+        // Off: Alt + 1 is a plain chord, nothing stacks.
+        assert_eq!(t.click(KEY_1), [Output::Key { code: KEY_1, held: vec![layout::MOD_ALT_L] }]);
+    }
+
+    #[test]
+    fn a_modifier_release_does_not_end_a_run() {
+        let mut t = Test::new("us");
+        t.typing.set_altcodes(true);
+        t.arm(layout::MOD_ALT_L);
+        t.arm(MOD_SHIFT_L);
+        // Shift+= is `+`: a hex run opens at code 0.
+        assert!(t.click(13).is_empty());
+        // Releasing Shift cycles itself — the run stays open.
+        assert!(t.click(MOD_SHIFT_L).is_empty());
+        assert!(!t.typing.shift_active());
+        // Hex digits keep stacking without Alt held: f f → 0xFF = ÿ.
+        assert!(t.click(33).is_empty());
+        assert!(t.click(33).is_empty());
+        assert_eq!(t.click(KEY_H), [text("ÿ"), text("h")]);
+    }
+
+    #[test]
+    fn a_hex_run_commits_at_max_length() {
+        let mut t = Test::new("us");
+        t.typing.set_altcodes(true);
+        t.arm(layout::MOD_ALT_L);
+        assert!(t.typing.key(&Key { code: 0, width: 1.0, kind: Kind::Text("+".into()) }, false, Some(&mut t.km)).is_empty());
+        // 1 0 0 0 0 — five of six hex digits, still open.
+        for code in [KEY_1, 11, 11, 11, 11] {
+            assert!(t.click(code).is_empty());
+        }
+        // The sixth commits on its own: U+100000.
+        assert_eq!(t.click(11), [text("\u{100000}")]);
     }
 }

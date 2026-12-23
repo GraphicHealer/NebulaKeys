@@ -43,6 +43,7 @@ impl Modifiers {
 
     /// Undo just the canceled touch. Other modifiers may have changed since.
     pub fn restore(&mut self, code: u16, previous: Latch) {
+        let code = crate::layout::canonical_modifier(code);
         self.release(code);
         match previous {
             Latch::Off => {}
@@ -57,6 +58,7 @@ impl Modifiers {
     /// one alongside them — nothing locks; the next key releases the
     /// group. Ctrl and Alt skip Locked on their own cycles.
     pub fn cycle(&mut self, code: u16) {
+        let code = crate::layout::canonical_modifier(code);
         if let Some(pos) = self.locked.iter().position(|&m| m == code) {
             self.locked.remove(pos);
         } else if let Some(pos) = self.one_shot.iter().position(|&m| m == code) {
@@ -72,31 +74,34 @@ impl Modifiers {
     /// Arm `code` one-shot without touching its toggle state — auto-caps
     /// arming Shift must not disturb a Ctrl the user left one-shot.
     pub fn arm(&mut self, code: u16) {
+        let code = crate::layout::canonical_modifier(code);
         if !self.is_active(code) {
             self.one_shot.push(code);
         }
     }
 
-    /// Drop `code`'s one-shot only — a gesture (Alt+arrow → nav) consumed
+    /// Drop `code`'s one-shot only — a gesture (Fn+arrow → nav) consumed
     /// the arm; a held or locked copy stays.
     pub fn consume(&mut self, code: u16) {
+        let code = crate::layout::canonical_modifier(code);
         self.one_shot.retain(|&m| m != code);
     }
 
     /// Turn `code` on until it's released.
     pub fn lock(&mut self, code: u16) {
         self.release(code);
-        self.locked.push(code);
+        self.locked.push(crate::layout::canonical_modifier(code));
     }
 
     /// A finger rests on `code`: on until `release`, not sticky.
     pub fn hold(&mut self, code: u16) {
         self.release(code);
-        self.held.push(code);
+        self.held.push(crate::layout::canonical_modifier(code));
     }
 
     /// Turn `code` off, whether one-shot, locked, or held.
     pub fn release(&mut self, code: u16) {
+        let code = crate::layout::canonical_modifier(code);
         self.one_shot.retain(|&m| m != code);
         self.locked.retain(|&m| m != code);
         self.held.retain(|&m| m != code);
@@ -113,16 +118,25 @@ impl Modifiers {
         active
     }
 
+    /// `active()` minus Fn: it's our layer modifier, not a real key —
+    /// a `held` list with KEY_FN would chord a keycode apps don't have.
+    pub fn emit_active(&self) -> Vec<u16> {
+        let mut active = self.active();
+        active.retain(|&m| m != crate::layout::KEY_FN);
+        active
+    }
+
     pub fn is_active(&self, code: u16) -> bool {
+        let code = crate::layout::canonical_modifier(code);
         self.one_shot.contains(&code) || self.locked.contains(&code) || self.held.contains(&code)
     }
 
     pub fn is_locked(&self, code: u16) -> bool {
-        self.locked.contains(&code)
+        self.locked.contains(&crate::layout::canonical_modifier(code))
     }
 
     pub fn is_one_shot(&self, code: u16) -> bool {
-        self.one_shot.contains(&code)
+        self.one_shot.contains(&crate::layout::canonical_modifier(code))
     }
 
     /// Turn off every modifier that `keep` rejects, e.g. one whose key is gone.
