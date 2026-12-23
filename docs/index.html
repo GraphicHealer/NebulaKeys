@@ -178,6 +178,8 @@
   .yes::before { content: "✓"; color: #23824a; }
   .no::before { content: "✕"; color: var(--red); }
   .needs .check { color: var(--ink-dim); font-size: .95rem; margin-top: 14px; }
+  .who .shot { margin: 26px 0 0; }
+  .who .shot img { border-radius: 8px; box-shadow: 0 10px 32px rgba(28,33,41,.24); }
 
   /* ---------- The keyboard, labelled ---------- */
   .board { background: var(--night); color: var(--light); }
@@ -204,16 +206,23 @@
   .feats h3 { color: var(--light); }
   .feats p { color: #b4bccb; margin: 0; }
 
+  /* The live panes, as screenshots of the running keyboard. */
+  .panes { margin-top: clamp(48px, 7vw, 96px); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(18px, 3vw, 40px); }
+  @media (max-width: 900px) { .panes { grid-template-columns: minmax(0, 1fr); } }
+  .panes figure { margin: 0; }
+  .panes img { border-radius: 8px; box-shadow: 0 12px 40px rgba(0,0,0,.45); }
+  .panes figcaption { margin-top: 14px; font-size: .92rem; color: var(--light-dim); }
+  .panes figcaption b { display: block; color: var(--light); font-size: 1rem; }
+
   /* ---------- Themes: each keyboard on a field of its own panel colour ---------- */
   .themes-head { padding-bottom: clamp(32px, 4vw, 48px); }
   .themes-head .lede { color: var(--ink-dim); }
-  .themes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   @media (max-width: 700px) { .themes { grid-template-columns: minmax(0, 1fr); } }
   .themes figure { margin: 0; padding: clamp(28px, 5vw, 72px) clamp(18px, 5vw, 64px) clamp(20px, 3vw, 36px); }
   .themes figcaption { margin-top: 18px; font-weight: 700; font-size: .95rem; }
   .t-light { background: #dadfe7; color: #1c2129; }
-  .t-ever { background: #2f393d; color: #d3c6aa; }
-  .t-oxy { background: #c1bdbb; color: #232627; }
+  .t-sys { background: #2a2e32; color: #fcfcfc; }
   .t-dark { background: #12161d; color: var(--light); }
 
   /* ---------- Install ---------- */
@@ -302,6 +311,13 @@
 
   /* ---------- How to use ---------- */
   .use .lede { color: var(--ink-dim); }
+  .use .shots { margin-top: 48px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(18px, 3vw, 40px); }
+  @media (max-width: 900px) { .use .shots { grid-template-columns: minmax(0, 1fr); } }
+  .use .shots figure { margin: 0; }
+  .use .shots img { border-radius: 8px; box-shadow: 0 10px 32px rgba(28,33,41,.28); }
+  .use .shots figcaption { margin-top: 14px; font-size: .92rem; color: var(--ink-dim); }
+  .use .shots figcaption b { display: block; color: var(--ink); font-size: 1rem; }
+
   .moves { margin: 40px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(32px, 5vw, 80px); }
   @media (max-width: 820px) { .moves { grid-template-columns: minmax(0, 1fr); } }
   .moves div { background: var(--lkey); border-radius: 5px; box-shadow: var(--lkey-edge); margin-bottom: 8px; padding: 16px 18px 18px; display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr); gap: 6px 20px; }
@@ -350,10 +366,10 @@
     <p class="lede">Use it with a mouse or a touch screen. It has the keys the built-in keyboards leave out, such as <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Super</kbd> <kbd>Tab</kbd> and the arrows, and it suggests words as you type.</p>
     <figure class="tv">
       <div class="set">
-        <video id="demo" width="720" height="550" poster="demo-poster.webp" muted playsinline preload="metadata" controls aria-label="NebulaKeys typing &quot;Can you play some music?&quot; with a mouse. Words are clicked from the suggestion strip when they appear.">
-          <source src="demo.webm" type="video/webm; codecs=vp9">
-          <source src="demo.mp4" type="video/mp4">
-          <img src="demo-poster.webp" width="720" height="550" alt="NebulaKeys after typing &quot;Can you play some music?&quot; in a text editor.">
+        <video id="demo" width="720" height="550" poster="demo-poster.webp?v=2" muted playsinline preload="metadata" controls aria-label="NebulaKeys typing &quot;Can you play some music?&quot; with a mouse. Words are clicked from the suggestion strip when they appear.">
+          <source src="demo.webm?v=2" type="video/webm; codecs=vp9">
+          <source src="demo.mp4?v=2" type="video/mp4">
+          <img src="demo-poster.webp?v=2" width="720" height="550" alt="NebulaKeys after typing &quot;Can you play some music?&quot; in a text editor.">
         </video>
       </div>
       <figcaption><button class="key-btn" id="demo-btn" type="button" hidden>Play</button><span>Typing with a mouse. Click a suggestion to finish a word and add a space.</span></figcaption>
@@ -361,7 +377,7 @@
     <div class="actions">
       <a class="go" href="#install">Install</a>
       <span class="dl">
-        <a class="more" data-asset href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.5.8/nebulakeys-0.5.8-x86_64-linux.tar.gz">Download NebulaKeys 0.5.8 →</a>
+        <a class="more" data-asset href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.6.0/nebulakeys-0.6.0-x86_64-linux.tar.gz">Download NebulaKeys 0.6.0 →</a>
         <span class="spec">x86_64 · glibc 2.34+</span>
       </span>
     </div>
@@ -394,8 +410,8 @@
 
 <div class="specs">
   <ul>
-    <li><b>20–25 MB</b><span>of memory</span></li>
-    <li><b>3.5 MB</b><span>program size</span></li>
+    <li><b>~50 MB</b><span>of memory</span></li>
+    <li><b>5 MB</b><span>program size</span></li>
     <li><b>0% CPU</b><span>when idle</span></li>
     <li><b>1 pointer</b><span>is all it needs</span></li>
   </ul>
@@ -415,6 +431,7 @@
         <p class="no">Not on the login screen</p>
         <p class="check" id="check">Not sure what you have? Open <b>System Settings → About this System</b>. <b>KDE Plasma Version</b> should start with 6, and <b>Graphics Platform</b> should say Wayland.</p>
       </div>
+      <figure class="shot"><img src="desktop.png" alt="NebulaKeys floating over the desktop: a compact panel with a suggestion strip on top and arrow keys at the bottom right" loading="lazy"></figure>
     </div>
     <ul class="uses">
       <li><b>A PC on your TV</b><span>Your mouse is on the couch, and your keyboard isn't.</span></li>
@@ -431,10 +448,11 @@
     <p class="lede">It stays on top, never takes focus from the app you're typing in, and goes wherever you put&nbsp;it.</p>
 
     <div class="figure">
-      <img src="screenshot.png" width="1000" height="394" alt="NebulaKeys in the default dark theme, with word suggestions help, hello, hell, he'll and helping in the top strip">
-      <div class="tag up" style="left:33%;--y:28px">Word suggestions<span>Click one to finish the word</span></div>
-      <div class="tag up r" style="left:91%;--y:8px">Move<span>Drag the dotted grip</span></div>
-      <div class="tag up r" style="left:96.3%;--y:58px">Hide</div>
+      <img src="screenshot.png" width="1000" height="394" alt="NebulaKeys in the default dark theme, with word suggestions he'll, hello, help, hell and helping in the top strip">
+      <div class="tag up" style="left:38%;--y:28px">Word suggestions<span>Click one to finish the word</span></div>
+      <div class="tag up r" style="left:71.5%;--y:8px">Move<span>Drag — hold for modes</span></div>
+      <div class="tag up r" style="left:84%;--y:58px">Panes<span>Emoji · numpad · clipboard</span></div>
+      <div class="tag up r" style="left:96.3%;--y:8px">Hide</div>
       <div class="tag dn" style="left:5.2%;--y:4px">Modifiers<span>Long-press to arm, again to lock</span></div>
       <div class="tag dn" style="left:50%;--y:28px">Your layout<span>Labels follow KDE</span></div>
       <div class="tag dn r" style="left:84.5%;--y:4px">Arrow keys</div>
@@ -443,11 +461,20 @@
 
     <div class="feats">
       <div><h3>All the keys</h3><p>Shortcuts, Tab, Esc and the arrow keys work like on a real keyboard. Click <kbd>Super</kbd> to open the launcher, or arm <kbd>Ctrl</kbd> and click <kbd>S</kbd> to save.</p></div>
-      <div><h3>Word suggestions</h3><p>Ranked by how common a word is and by what you type. A suggestion keeps its place while you type, so it doesn't move away from your pointer.</p></div>
+      <div><h3>Word suggestions</h3><p>They fill the strip from the middle out, ranked by how common a word is and by what you type. A suggestion keeps its place while you type, so it doesn't move away from your pointer.</p></div>
       <div><h3>Next-word suggestions</h3><p>After a word and a space, it shows words that often come next, such as “to”, “much” and “many” after “how”. It learns the pairs you use.</p></div>
-      <div><h3>Follows your layout</h3><p>Key labels come from your keyboard layout and change when you switch layouts in KDE. Dead keys and AltGr work.</p></div>
-      <div><h3>Function row</h3><p>Turn it on from the tray to add F1–F12, Home, End and Del. The other rows get smaller to make room.</p></div>
-      <div><h3>Tray icon and shortcuts</h3><p>Show, hide and change settings from the tray, or bind <code>nebulakeys --toggle</code> to a key.</p></div>
+      <div><h3>Follows your layout</h3><p>Key labels come from your keyboard layout and change when you switch layouts in KDE. Dead keys and AltGr work. Number, email and URL fields get a pane that fits them.</p></div>
+      <div><h3>Emoji, numpad &amp; clipboard</h3><p>☺ opens an emoji picker with categories on the left and recents first, <kbd>123</kbd> pins a number pad, and <kbd>📋</kbd> lists your recent copies — tap to paste, hold for the System Clipboard.</p></div>
+      <div><h3>Gestures</h3><p>Slide on <kbd>Space</kbd> to move the cursor, swipe left on <kbd>⌫</kbd> to delete a word, hold an arrow for Home, End, PgUp or PgDn, and hold a letter for its accents.</p></div>
+      <div><h3>Media keys or F-keys</h3><p>The top row is a media-keys row you edit yourself — keys, shell commands, URLs and apps — or switch it to F1–F12.</p></div>
+      <div><h3>Smart typing</h3><p>Sentences start with a capital, a double space ends them with a period, and <kbd>Alt</kbd> + digits types altcodes the Windows way — <kbd>Alt</kbd> + “+” for hex.</p></div>
+      <div><h3>Settings &amp; a tray icon</h3><p>Everything lives in <b>System Settings → Keyboard → NebulaKeys</b> — including a replay of the first-run tour. The tray keeps show, hide and quit; <code>nebulakeys --toggle</code> binds to a key.</p></div>
+    </div>
+
+    <div class="panes">
+      <figure><img src="emoji.png" alt="The emoji pane: a scrollable grid of emoji with a category column on the left and Recently used on top" loading="lazy"><figcaption><b>Emoji</b>The picker opens on ☺ — categories on the left, recently used first.</figcaption></figure>
+      <figure><img src="clipboard.png" alt="The clipboard picker: a list of recent copies opened from the clipboard key in the strip" loading="lazy"><figcaption><b>Clipboard</b>Tap 📋 for your recent copies — tap one to paste it. Hold for the System Clipboard.</figcaption></figure>
+      <figure><img src="numpad.png" alt="The number pad pinned on the board: digits in a phone-style grid with operators on the right" loading="lazy"><figcaption><b>Number pad</b>Tap 123 to pin it on any field — number fields get it automatically.</figcaption></figure>
     </div>
   </div>
 </section>
@@ -456,13 +483,12 @@
   <div class="band themes-head">
     <div class="inner">
       <h2>Light, dark, or your own colors</h2>
-      <p class="lede">Pick a theme from the tray menu. <b>Match system theme</b> takes its colors from your KDE color scheme, and changes when you switch schemes.</p>
+      <p class="lede">Pick a theme in the settings (General tab). <b>Match system theme</b> takes its colors from your KDE color scheme, and changes when you switch schemes.</p>
     </div>
   </div>
   <div class="themes">
     <figure class="t-light"><img src="theme-light.png" width="1000" height="394" alt="NebulaKeys in the light theme" loading="lazy"><figcaption>Light</figcaption></figure>
-    <figure class="t-ever"><img src="theme-everforest-dark.png" width="1000" height="394" alt="NebulaKeys using the Everforest Dark color scheme" loading="lazy"><figcaption>Match system theme, with Everforest Dark</figcaption></figure>
-    <figure class="t-oxy"><img src="theme-oxygen.png" width="1000" height="394" alt="NebulaKeys using the Oxygen color scheme" loading="lazy"><figcaption>Match system theme, with Oxygen</figcaption></figure>
+    <figure class="t-sys"><img src="theme-breeze-dark.png" width="1000" height="394" alt="NebulaKeys using the Breeze Dark color scheme" loading="lazy"><figcaption>Match system theme, with Breeze Dark</figcaption></figure>
     <figure class="t-dark"><img src="screenshot.png" width="1000" height="394" alt="NebulaKeys in the default dark theme" loading="lazy"><figcaption>Dark, the default</figcaption></figure>
   </div>
 </section>
@@ -484,15 +510,15 @@
         <li>
           <h3>Download</h3>
           <p>Most browsers save it in your Downloads folder.</p>
-          <a class="go" data-asset data-label="Download NebulaKeys %v" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.5.8/nebulakeys-0.5.8-x86_64-linux.tar.gz">Download NebulaKeys 0.5.8</a>
+          <a class="go" data-asset data-label="Download NebulaKeys %v" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.6.0/nebulakeys-0.6.0-x86_64-linux.tar.gz">Download NebulaKeys 0.6.0</a>
           <p class="fine-print">For x86_64, with glibc 2.34 or newer. Older versions and checksums: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a></p>
         </li>
         <li>
           <h3>Unpack it and run the installer</h3>
           <p>Open a terminal (Konsole) and run:</p>
 <div class="code"><div class="code-bar"><span>Release install</span></div><pre><code>cd ~/Downloads &amp;&amp;
-tar xzf <span data-tarball>nebulakeys-0.5.8-x86_64-linux.tar.gz</span> &amp;&amp;
-cd <span data-folder>nebulakeys-0.5.8-x86_64-linux</span> &amp;&amp;
+tar xzf <span data-tarball>nebulakeys-0.6.0-x86_64-linux.tar.gz</span> &amp;&amp;
+cd <span data-folder>nebulakeys-0.6.0-x86_64-linux</span> &amp;&amp;
 ./install/install.sh</code></pre></div>
         </li>
         <li>
@@ -559,10 +585,19 @@ makepkg -si</code></pre></div>
       <div><dt>Hold Shift</dt><dd>To type NASA, hold <kbd>Shift</kbd> with one thumb and type the letters with the other. Lift your thumb from Shift to finish.</dd></div>
       <div><dt>Hold Ctrl</dt><dd>To copy everything in a text field, hold <kbd>Ctrl</kbd> with one finger. With another finger, tap <kbd>A</kbd> and then <kbd>C</kbd>. Release Ctrl.</dd></div>
       <div><dt>Long-press a modifier</dt><dd>Arms it for the next key: long-press <kbd>Ctrl</kbd>, then click <kbd>C</kbd> to copy. Do it again to lock it, and a third time to turn it off.</dd></div>
+      <div><dt>Long-press a letter</dt><dd>Opens its alternates — accents, or a symbol. Slide up to pick one; let go for the letter itself. Hold <kbd>.</kbd> for punctuation.</dd></div>
       <div><dt>Click a modifier</dt><dd>Sends it on its own, like the real key. Clicking <kbd>Super</kbd> opens the launcher.</dd></div>
-      <div><dt>Drag</dt><dd>Drag the dotted grip to move the keyboard, or the corner grip to resize it.</dd></div>
+      <div><dt>Slide on Space</dt><dd>Moves the text cursor left or right, faster the further you slide.</dd></div>
+      <div><dt>Swipe on ⌫</dt><dd>Slide left on Backspace to delete a word at a time. Hold an arrow for Home, End, PgUp or PgDn.</dd></div>
+      <div><dt>Tap ☺ · 123 · 📋</dt><dd>☺ opens the emoji picker, <kbd>123</kbd> pins the number pad, <kbd>?123</kbd> the symbols pane, and 📋 lists recent copies — hold 📋 for the System Clipboard.</dd></div>
+      <div><dt>Drag · hold the grip</dt><dd>Drag the ✛ grip to move the keyboard, or hold it to switch modes: floating, split or docked. The corner grip resizes.</dd></div>
       <div><dt>Misclick</dt><dd>Hit a number instead of a suggestion? Press <kbd>⌫</kbd> right away and the suggestions come back.</dd></div>
     </dl>
+
+    <div class="shots">
+      <figure><img src="tour.png" alt="The first-run tour: a card over the keyboard introducing its unusual bits, with Skip and Next buttons" loading="lazy"><figcaption><b>A tour on first run</b>Ten cards point at the unusual bits — the grip, the panes, the clipboard. Replay it from the settings.</figcaption></figure>
+      <figure><img src="settings.png" alt="The NebulaKeys page in System Settings, with tabs for General, Keys, Typing, Gestures and Advanced" loading="lazy"><figcaption><b>Settings in System Settings</b>Every option — modes, the top row, smart typing, gestures, feedback — in <b>Keyboard → NebulaKeys</b>.</figcaption></figure>
+    </div>
   </div>
 </section>
 
@@ -588,7 +623,7 @@ makepkg -si</code></pre></div>
       <details>
         <summary>Does it send what I type anywhere?</summary>
         <div>
-          <p>No. NebulaKeys never connects to the network. It learns the dictionary words you type, and which words you type after which, and saves them on your computer in <code>~/.local/share/nebulakeys</code>. It learns only in text fields that tell it what kind of field they are and what text is in them, once that text shows the word, so never in a password field or a terminal (where a <code>sudo</code> or <code>ssh</code> password looks like any other text), and only when it is KWin's virtual keyboard. In the tray menu, turn off <b>Learn from my typing</b> to stop, or choose <b>Forget learned words</b> to clear what it learned.</p>
+          <p>No. NebulaKeys never connects to the network. It learns the dictionary words you type, and which words you type after which, and saves them on your computer in <code>~/.local/share/nebulakeys</code>. It learns only in text fields that tell it what kind of field they are and what text is in them, once that text shows the word, so never in a password field or a terminal (where a <code>sudo</code> or <code>ssh</code> password looks like any other text), and only when it is KWin's virtual keyboard. In <b>System Settings → Keyboard → NebulaKeys</b> (Typing tab), turn off <b>Learn from my typing</b> to stop, or choose <b>Forget learned words</b> to clear what it learned.</p>
         </div>
       </details>
       <details>
@@ -600,7 +635,7 @@ makepkg -si</code></pre></div>
       <details>
         <summary>Can it open by itself when I click a text field?</summary>
         <div>
-          <p>Yes. In the tray menu, turn on <b>Show when a text field is selected</b>. The keyboard then opens when a text field gets focus and closes when you leave it. If you opened it yourself, it stays open.</p>
+          <p>Yes. In <b>System Settings → Keyboard → NebulaKeys</b> (General tab), turn on <b>Show the keyboard when a text field is touched</b>. The keyboard then opens when a text field gets focus and closes when you leave it. If you opened it yourself, it stays open.</p>
           <p>This works when NebulaKeys is KWin's virtual keyboard, in apps that support Wayland text input: most KDE, Qt and GTK apps, and Firefox. X11 apps don't tell KWin about their text fields.</p>
         </div>
       </details>
@@ -740,7 +775,7 @@ makepkg -si</code></pre></div>
     if (!still.matches) video.play().catch(label);
   }
   // Point download links, and the commands that unpack the download, at the
-  // newest release's tarball (the HTML has 0.5.8 as a fallback).
+  // newest release's tarball (the HTML has 0.6.0 as a fallback).
   // A slow response must not switch the installation commands after
   // someone has already used the download or copied the commands.
   let releaseChosen = false;
