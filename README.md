@@ -4,7 +4,7 @@ A small, fast on-screen keyboard for **KDE Plasma on Wayland**, written in Rust.
 
 **Website:** [github.com/GraphicHealer/NebulaKeys](https://github.com/GraphicHealer/NebulaKeys/), with a short guide for new users: what it needs, how to install it, and how to use it.
 
-It works with a **mouse** or a **touch screen**, where you can type with two thumbs. It was designed for a mouse, and touch support is new, so feedback from touch screen users is welcome: please [open an issue](../../issues).
+It is built for **touch screens** — split the board and type with two thumbs — and works just as well with a **mouse**. Touch support is the newer of the two, so feedback from touch screen users is welcome: please [open an issue](../../issues).
 
 It is a fork of [PointKeys](https://github.com/dlnkd/pointkeys) by dlnkd, with deeper Plasma integration and a Samsung-style touch layout. PointKeys was inspired by [vboard](https://github.com/archisman-panigrahi/vboard), but is a separate program.
 
@@ -55,12 +55,14 @@ Choose another under **Theme** in the settings (General tab). **Match system the
 
 The first time NebulaKeys runs it opens with a short tour of the unusual bits. You can replay it any time with **Replay tutorial** in the settings (General tab) or `nebulakeys --tutorial`.
 
+**On a touch screen,** tap to click and slide a finger to drag. There is no right-click: to type a capital with one finger, tap Shift to arm it, then tap the letter — or hold Shift with one thumb and type the letters with the other. Two thumbs can overlap: start the next tap before lifting the other thumb. While a finger rests on a key, another one can't hide, move or resize the keyboard by accident. For thumb typing, hold the ✛ grip and slide to **split** — the two halves sit under your thumbs.
+
 ### Typing
 
 | To do this | Do this |
 |---|---|
 | Type a key | Tap it or left-click it. |
-| Type a shifted character | Right-click the key, hold Shift with another finger, or arm Shift first. Or long-press the key and slide up to its cell. |
+| Type a shifted character | Arm Shift first (tap it), hold it with another finger, or right-click the key. Or long-press the key and slide up to its cell. |
 | Use two fingers on a touch screen | Hold Ctrl with one finger. Tap A and then C with the other to select all and copy. Lift the finger on Ctrl to stop using it. |
 | Use a modifier (Shift, Ctrl, Alt) | **Tap** it to arm it for the next key: tap Shift, then click A, to get a capital A. Tap it **again quickly** to lock it (it shows a bright ring), or slowly to turn it off. Tap while locked to turn it off. For a held chord — like Shift with a thumb — just hold it; **right-click** fires it on its own (on Shift, right-click locks caps). |
 | Use a modifier that fires (Super, AltGr) | **Tap** it to send it alone, as you would press the real key: tapping Super opens the launcher. **Hold** it to arm it for the next key instead, hold again to lock it, tap to turn it off. (`fn` has no key of its own — a tap always arms it.) This split — taps cycle Shift, Ctrl and Alt; the rest fire — is the **Tap to switch** list in the settings (Typing tab); **Hold to switch (classic)** makes every modifier arm on hold and fire on tap. |
@@ -103,8 +105,6 @@ The first time NebulaKeys runs it opens with a short tour of the unusual bits. Y
 ### Settings
 
 Everything else — theme, opacity, docked layout, adaptive panes, the top row, symbols presets, key previews, smart typing, modifier taps, hold-alternates, gesture toggles, click sound and vibration, and the timing knobs — is in **System Settings → Keyboard → NebulaKeys**, also reachable from the tray's **Settings…**. The five tabs are General (layout and behavior), Keys, Typing, Gestures & Feedback, and Advanced.
-
-**On a touch screen,** tap to click and slide a finger to drag. There is no right-click: to type a capital with one finger, long-press Shift, lift your finger, then tap the letter. With two thumbs, you can start the next tap before lifting the other thumb. While a finger rests on a key, another one can't hide, move or resize the keyboard by accident.
 
 Settings are saved in `~/.config/nebulakeys/config`: position, size, mode, opacity, suggestions, learning, the top row, adaptive panes, smart typing, gesture toggles, theme, and whether the keyboard was showing. If it was showing when you logged out, it shows again at login. It always shows the first time it runs.
 
