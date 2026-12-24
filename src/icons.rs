@@ -164,11 +164,11 @@ fn launcher_icons() -> Vec<String> {
     let mut icons = Vec::new();
     for line in text.lines() {
         let line = line.trim();
-        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = name;
+        if line.starts_with('[') {
+            section = line;
         } else if let Some(plugin) = line.strip_prefix("plugin=") {
             if PLUGINS.contains(&plugin.trim()) {
-                launchers.push(section.to_string());
+                launchers.push(section);
             }
         } else if let Some(icon) = line.strip_prefix("icon=")
             && launchers.iter().any(|g| section == format!("{g}[Configuration][General]"))
@@ -226,3 +226,4 @@ mod tests {
         assert!(icons.any(&["klipper-symbolic", "edit-paste-symbolic", "klipper", "edit-paste"], 24).is_some());
     }
 }
+
