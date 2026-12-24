@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: ["**"]   # tags only trigger the Release workflow
   pull_request:
 
 # The jobs only check out the code and test it.
