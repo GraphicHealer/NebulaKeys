@@ -40,7 +40,10 @@ jobs:
       - run: install/package.sh
       - run: install/package-rpm.sh
       - run: install/package-deb.sh
-      - run: install/package-pacman.sh
+      # Arch upstream is x86_64-only — no official arm64 image exists.
+      # aarch64 Arch users build from the PKGBUILD (it declares both).
+      - if: matrix.arch == 'x86_64'
+        run: install/package-pacman.sh
       - uses: actions/upload-artifact@v6
         with:
           name: packages-${{ matrix.arch }}
