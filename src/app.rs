@@ -3919,16 +3919,19 @@ impl App {
             "←" => self.renderer.fill_polygon(pixmap, &[(cx - r, cy), (cx + r * 0.6, cy - r), (cx + r * 0.6, cy + r)], color),
             "→" => self.renderer.fill_polygon(pixmap, &[(cx + r, cy), (cx - r * 0.6, cy - r), (cx - r * 0.6, cy + r)], color),
             "@move" => {
-                // Crossed arrows — the grip drags in any direction.
-                let (head_len, head_half) = (r * 0.5, r * 0.34);
+                // Crossed arrows — the grip drags in any direction. It
+                // sits beside the theme's solid icons, so it draws big
+                // and in full ink rather than the dim helper strokes.
+                let r = r * 1.3;
+                let (head_len, head_half) = (r * 0.52, r * 0.42);
                 for (dx, dy) in [(0.0f32, -1.0f32), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
                     let tip = (cx + dx * r, cy + dy * r);
                     let base = (tip.0 - dx * head_len, tip.1 - dy * head_len);
                     let (px, py) = (-dy, dx);
-                    self.renderer.fill_polygon(pixmap, &[tip, (base.0 + px * head_half, base.1 + py * head_half), (base.0 - px * head_half, base.1 - py * head_half)], dim);
+                    self.renderer.fill_polygon(pixmap, &[tip, (base.0 + px * head_half, base.1 + py * head_half), (base.0 - px * head_half, base.1 - py * head_half)], ink);
                 }
-                self.renderer.line(pixmap, (cx, cy - r * 0.55), (cx, cy + r * 0.55), 1.6 * f, dim);
-                self.renderer.line(pixmap, (cx - r * 0.55, cy), (cx + r * 0.55, cy), 1.6 * f, dim);
+                self.renderer.line(pixmap, (cx, cy - r * 0.55), (cx, cy + r * 0.55), 2.2 * f, ink);
+                self.renderer.line(pixmap, (cx - r * 0.55, cy), (cx + r * 0.55, cy), 2.2 * f, ink);
             }
             "@search" => {
                 // A spyglass: the ring is a round-capped stroke, the
