@@ -20,6 +20,8 @@ podman run --rm --pull=missing \
             libkf6kcmutils-dev libkf6config-dev libkf6coreaddons-dev libkf6i18n-dev >/dev/null
         cp -r packaging/debian debian
         chmod +x debian/rules
+        # the copied rules dir is scratch — gone whether the build wins or not
+        trap "rm -rf debian" EXIT
         # -d: rust is the image'"'"'s rustup toolchain, not a .deb package.
         dpkg-buildpackage -us -uc -d -b
         mkdir -p /nebulakeys/dist
