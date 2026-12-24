@@ -584,6 +584,9 @@ pub struct App {
     rail_scroll: f64,
     /// Where the press landed — a drag's deadzone measures from here.
     press_at: (f64, f64),
+    /// What the current press types, by key code: a one-shot Shift is
+    /// spent before the draw, so the preview can't re-read the keycap.
+    press_typed: Option<(u16, String)>,
     /// Session icon-theme lookups for logo labels (Super's logo).
     icons: Icons,
     /// Modifiers, Caps, the word being typed: what a click types.
@@ -1109,6 +1112,7 @@ pub fn run(mode: Mode) -> bool {
         emoji_scroll: 0.0,
         rail_scroll: 0.0,
         press_at: (0.0, 0.0),
+        press_typed: None,
         icons: Icons::new(),
         typing: {
             let mut typing = Typing::new();
@@ -3594,7 +3598,14 @@ impl App {
                 && let Target::Key(r, i) = target
                 && matches!(self.rows[r][i].kind, Kind::Char | Kind::Text(_))
             {
-                preview = Some((rect, label.clone()));
+                // The glyph the press commits, not the keycap: a spent
+                // one-shot Shift already turned the label back — press
+                // Shift, tap `/`, and ? is what types and previews.
+                let glyph = match &self.press_typed {
+                    Some((code, typed)) if *code == self.rows[r][i].code => typed.clone(),
+                    _ => label.clone(),
+                };
+                preview = Some((rect, glyph));
             }
             let empty_suggestion = matches!(target, Target::Suggestion(_)) && label.is_empty();
             if pressed && !keep_fill {
@@ -4117,6 +4128,7 @@ impl App {
         let Some(target) = self.hit(self.pointer_pos) else {
             return;
         };
+        self.press_typed = None;
         // On the lock screen KWin places the keyboard and shows or hides it:
         // the grip, the resize corner and × do nothing there.
         if self.locked() && matches!(target, Target::Move | Target::Resize | Target::Hide | Target::Settings | Target::Numpad | Target::Clipboard) {
@@ -4237,7 +4249,12 @@ impl App {
                     let next_x = self.pointer_pos.0 - self.config.swipe_deadzone as f64 - step;
                     self.backspace_slide = Some((next_x, step));
                 }
+                // compute_key's sync_layout can rebuild rows, so the code
+                // is read first; the preview names `typed` because the
+                // one-shot Shift that produced it is already spent.
+                let code = self.rows[r][i].code;
                 let (out, typed) = self.compute_key(r, i, right);
+                self.press_typed = typed.as_ref().filter(|t| !t.is_empty()).map(|t| (code, t.clone()));
                 // Any key that types text holds its output until the
                 // release: on the key commits, a hold opens the popup —
                 // or keeps waiting when there are no alternates — and a
@@ -4756,6 +4773,7 @@ impl App {
     fn on_release(&mut self) {
         // An actual release or handoff commits this finger's action.
         self.touch_cycle = None;
+        self.press_typed = None;
         // A release on the tour card's armed button commits it; any
         // other release just disarms — the press stays swallowed.
         if self.tutorial.is_some() {
