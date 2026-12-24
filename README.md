@@ -2,7 +2,7 @@
 
 A small, fast on-screen keyboard for **KDE Plasma on Wayland**, written in Rust.
 
-**Website:** [github.com/GraphicHealer/NebulaKeys](https://github.com/GraphicHealer/NebulaKeys/), with a short guide for new users: what it needs, how to install it, and how to use it.
+**Website:** [graphichealer.com/NebulaKeys](https://graphichealer.com/NebulaKeys/), with a short guide for new users: what it needs, how to install it, and how to use it.
 
 It is built for **touch screens** — split the board and type with two thumbs — and works just as well with a **mouse**. Touch support is the newer of the two, so feedback from touch screen users is welcome: please [open an issue](../../issues).
 

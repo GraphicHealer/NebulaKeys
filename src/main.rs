@@ -133,3 +133,35 @@ fn main() {
         std::process::exit(1);
     }
 }
+
+// glibc 2.35 re-versioned the libm `hypot` symbols: a binary built on a newer
+// glibc asks for `hypot@GLIBC_2.35`, which glibc 2.34 systems (AlmaLinux 9)
+// can't run. Defining them here binds every caller — ours and our crates'
+// (kurbo, tiny-skia) — to this copy, so the release tarball keeps working
+// on glibc 2.34. install/package.sh checks this.
+#[unsafe(no_mangle)]
+pub extern "C" fn hypot(x: f64, y: f64) -> f64 {
+    hypot_impl(x, y)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hypotf(x: f32, y: f32) -> f32 {
+    hypot_impl(x as f64, y as f64) as f32
+}
+
+/// Overflow-safe euclidean distance: `hi * sqrt(1 + (lo/hi)^2)`.
+fn hypot_impl(x: f64, y: f64) -> f64 {
+    let (x, y) = (x.abs(), y.abs());
+    if x.is_infinite() || y.is_infinite() {
+        return f64::INFINITY;
+    }
+    if x.is_nan() || y.is_nan() {
+        return f64::NAN;
+    }
+    let (hi, lo) = if x >= y { (x, y) } else { (y, x) };
+    if hi == 0.0 {
+        return 0.0;
+    }
+    let r = lo / hi;
+    hi * (1.0 + r * r).sqrt()
+}
