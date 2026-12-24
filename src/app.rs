@@ -3565,10 +3565,7 @@ impl App {
                     (p.key_special, "Esc".to_string())
                 }
                 Target::Move => (p.suggestion, "@move".to_string()),
-                Target::Emoji => {
-                    small = true;
-                    (p.key_special, "☺".to_string())
-                }
+                Target::Emoji => (p.key_special, "@smile".to_string()),
                 // The emoji surfaces paint themselves, off their pad
                 // targets' rects — grid cells by `paint_emoji`, the
                 // rail's icons by `paint_rail`.
@@ -3579,7 +3576,9 @@ impl App {
                     small = true;
                     // Lit while the pad family is up — locked or
                     // adaptive: the key says what the board's showing.
-                    (if self.pane_active.as_deref().is_some_and(|p| p.starts_with("numpad")) { p.accent } else { p.suggestion }, "123".to_string())
+                    let lit = self.pane_active.as_deref().is_some_and(|p| p.starts_with("numpad"));
+                    text_color = if lit { p.on_accent } else { p.text_dim };
+                    (if lit { p.accent } else { p.suggestion }, "123".to_string())
                 }
                 Target::Resize => (p.suggestion, "@resize".to_string()),
                 Target::Hide => {
@@ -3919,19 +3918,32 @@ impl App {
             "←" => self.renderer.fill_polygon(pixmap, &[(cx - r, cy), (cx + r * 0.6, cy - r), (cx + r * 0.6, cy + r)], color),
             "→" => self.renderer.fill_polygon(pixmap, &[(cx + r, cy), (cx - r * 0.6, cy - r), (cx - r * 0.6, cy + r)], color),
             "@move" => {
-                // Crossed arrows — the grip drags in any direction. It
-                // sits beside the theme's solid icons, so it draws big
-                // and in full ink rather than the dim helper strokes.
-                let r = r * 1.3;
-                let (head_len, head_half) = (r * 0.52, r * 0.42);
+                // Crossed arrows — the grip drags in any direction.
+                let (head_len, head_half) = (r * 0.5, r * 0.34);
                 for (dx, dy) in [(0.0f32, -1.0f32), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
                     let tip = (cx + dx * r, cy + dy * r);
                     let base = (tip.0 - dx * head_len, tip.1 - dy * head_len);
                     let (px, py) = (-dy, dx);
-                    self.renderer.fill_polygon(pixmap, &[tip, (base.0 + px * head_half, base.1 + py * head_half), (base.0 - px * head_half, base.1 - py * head_half)], ink);
+                    self.renderer.fill_polygon(pixmap, &[tip, (base.0 + px * head_half, base.1 + py * head_half), (base.0 - px * head_half, base.1 - py * head_half)], dim);
                 }
-                self.renderer.line(pixmap, (cx, cy - r * 0.55), (cx, cy + r * 0.55), 2.2 * f, ink);
-                self.renderer.line(pixmap, (cx - r * 0.55, cy), (cx + r * 0.55, cy), 2.2 * f, ink);
+                self.renderer.line(pixmap, (cx, cy - r * 0.55), (cx, cy + r * 0.55), 1.6 * f, dim);
+                self.renderer.line(pixmap, (cx - r * 0.55, cy), (cx + r * 0.55, cy), 1.6 * f, dim);
+            }
+            "@smile" => {
+                // A smiley outline — ring, two eyes, an arc.
+                self.renderer.stroke_round_rect(pixmap, cx - r * 0.85, cy - r * 0.85, r * 1.7, r * 1.7, r * 0.85, 1.6 * f, dim);
+                self.renderer.fill_round_rect(pixmap, cx - r * 0.42, cy - r * 0.3, r * 0.22, r * 0.22, r * 0.11, dim);
+                self.renderer.fill_round_rect(pixmap, cx + r * 0.2, cy - r * 0.3, r * 0.22, r * 0.22, r * 0.11, dim);
+                self.renderer.fill_polygon(
+                    pixmap,
+                    &[
+                        (cx - r * 0.4, cy + r * 0.12),
+                        (cx + r * 0.4, cy + r * 0.12),
+                        (cx + r * 0.28, cy + r * 0.42),
+                        (cx - r * 0.28, cy + r * 0.42),
+                    ],
+                    dim,
+                );
             }
             "@search" => {
                 // A spyglass: the ring is a round-capped stroke, the
@@ -3995,40 +4007,28 @@ impl App {
             }
             "@clipboard" => {
                 // Plasma's symbolic icon first — the statusbar's own —
-                // tinted to the strip's ink (it rasterizes `currentColor`
-                // black); the full-color app icon, then a drawn one.
-                let ep = (w.min(h) * 0.8).max(1.0) as u32;
+                // tinted to the strip's dim ink (it rasterizes
+                // `currentColor` black); the full-color app icon, then a
+                // drawn one.
+                let ep = (r * 2.0).max(8.0) as u32;
                 if let Some(icon) = self.icons.any(&["klipper-symbolic", "edit-paste-symbolic"], ep) {
                     let (iw, ih) = (icon.width() as f32, icon.height() as f32);
-                    self.renderer.blit_tinted(pixmap, icon, x + (w - iw) / 2.0, y + (h - ih) / 2.0, ink);
+                    self.renderer.blit_tinted(pixmap, icon, x + (w - iw) / 2.0, y + (h - ih) / 2.0, dim);
                 } else if let Some(icon) = self.icons.any(&["klipper", "edit-paste"], ep) {
                     let (iw, ih) = (icon.width() as f32, icon.height() as f32);
-                    self.renderer.blit(pixmap, icon, x + (w - iw) / 2.0, y + (h - ih) / 2.0);
+                    self.renderer.blit_tinted(pixmap, icon, x + (w - iw) / 2.0, y + (h - ih) / 2.0, dim);
                 } else {
                     let (bw, bh) = (r * 1.15, r * 1.55);
                     let (bx, by) = (cx - bw / 2.0, cy - bh / 2.0 + r * 0.12);
-                    self.renderer.stroke_round_rect(pixmap, bx, by, bw, bh, r * 0.18, 1.5 * f, ink);
-                    self.renderer.fill_round_rect(pixmap, cx - r * 0.3, by - r * 0.22, r * 0.6, r * 0.3, r * 0.12, ink);
-                    self.renderer.line(pixmap, (bx + bw * 0.24, cy), (bx + bw * 0.76, cy), 1.4 * f, ink);
-                    self.renderer.line(pixmap, (bx + bw * 0.24, cy + bh * 0.28), (bx + bw * 0.76, cy + bh * 0.28), 1.4 * f, ink);
+                    self.renderer.stroke_round_rect(pixmap, bx, by, bw, bh, r * 0.18, 1.5 * f, dim);
+                    self.renderer.fill_round_rect(pixmap, cx - r * 0.3, by - r * 0.22, r * 0.6, r * 0.3, r * 0.12, dim);
+                    self.renderer.line(pixmap, (bx + bw * 0.24, cy), (bx + bw * 0.76, cy), 1.4 * f, dim);
+                    self.renderer.line(pixmap, (bx + bw * 0.24, cy + bh * 0.28), (bx + bw * 0.76, cy + bh * 0.28), 1.4 * f, dim);
                 }
             }
             "@gear" => {
-                // The theme's own settings gear first — symbolic tinted
-                // to the strip's ink, then full-colour — the drawn gear
-                // is the no-theme fallback (same chain as @clipboard).
-                let ep = (w.min(h) * 0.8).max(1.0) as u32;
-                if let Some(icon) = self.icons.any(&["configure-symbolic", "preferences-system-symbolic"], ep) {
-                    let (iw, ih) = (icon.width() as f32, icon.height() as f32);
-                    self.renderer.blit_tinted(pixmap, icon, x + (w - iw) / 2.0, y + (h - ih) / 2.0, ink);
-                    return true;
-                }
-                if let Some(icon) = self.icons.any(&["configure", "systemsettings", "preferences-system"], ep) {
-                    let (iw, ih) = (icon.width() as f32, icon.height() as f32);
-                    self.renderer.blit(pixmap, icon, x + (w - iw) / 2.0, y + (h - ih) / 2.0);
-                    return true;
-                }
-                // Eight trapezoid teeth, an octagon body, a hole.
+                // A cogwheel: eight trapezoid teeth, an octagon body, a
+                // hole — drawn dim like the strip's other utilities.
                 let octagon = |r: f32, rot: f32| -> Vec<(f32, f32)> {
                     (0..8)
                         .map(|k| {
