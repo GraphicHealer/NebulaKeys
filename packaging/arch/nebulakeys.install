@@ -7,6 +7,13 @@ post_upgrade() {
 }
 
 post_remove() {
+  # The login-screen drop-in is written at runtime by the settings
+  # toggle — remove it so the greeter never execs a binary that is gone.
+  rm -f /etc/systemd/user/plasma-login-kwin_wayland.service.d/nebulakeys.conf \
+        /var/lib/nebulakeys/login-screen
+  rmdir --ignore-fail-on-non-empty \
+    /etc/systemd/user/plasma-login-kwin_wayland.service.d \
+    /var/lib/nebulakeys 2>/dev/null
   echo "NebulaKeys keeps running until you log out. To use another virtual keyboard,"
   echo "choose it in System Settings > Keyboard > Virtual Keyboard."
 }

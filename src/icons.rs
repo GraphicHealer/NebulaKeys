@@ -91,7 +91,7 @@ fn render_emoji(label: &str, px: u32) -> Option<Pixmap> {
         return None;
     }
     let file = format!("emoji/{name}.svg");
-    for dir in [crate::config::data_dir(), crate::config::system_data_dir()] {
+    for dir in std::iter::once(crate::config::data_dir()).chain(crate::config::system_data_dirs()) {
         let data = std::fs::read(dir.join(&file));
         let Ok(data) = data else { continue };
         let tree = usvg::Tree::from_data(&data, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;

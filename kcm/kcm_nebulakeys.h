@@ -27,6 +27,9 @@ class NebulaKeysModule : public KQuickConfigModule
     Q_PROPERTY(bool tabletModeAvailable READ tabletModeAvailable CONSTANT)
     // Whether a touchscreen or digitizer is present (udev).
     Q_PROPERTY(bool touchAvailable READ touchAvailable CONSTANT)
+    // Login-screen state: "enabled", "disabled",
+    // "needs-system-install", "unsupported" (no Plasma Login Manager).
+    Q_PROPERTY(QString loginScreen READ loginScreen NOTIFY loginScreenChanged)
 
 public:
     NebulaKeysModule(QObject *parent, const KPluginMetaData &data);
@@ -41,6 +44,7 @@ public:
     bool soundAvailable() const;
     bool tabletModeAvailable() const;
     bool touchAvailable() const;
+    QString loginScreen() const;
 
     // Installed apps for the media-key editor's "app" type:
     // [{id, name, icon}] from the XDG applications dirs.
@@ -51,6 +55,8 @@ public:
     Q_INVOKABLE void forgetLearned();
     // --show / --hide / --quit the running keyboard.
     Q_INVOKABLE void sendCommand(const QString &command);
+    // Switch the login-screen keyboard via the pkexec helper.
+    Q_INVOKABLE void setLoginScreen(bool on);
 
     void load() override;
     void save() override;
@@ -59,6 +65,7 @@ public:
 Q_SIGNALS:
     void settingsChanged();
     void runningChanged();
+    void loginScreenChanged();
 
 private:
     // Keys the file may hold that this page doesn't set: kept on save.

@@ -3,13 +3,15 @@
 # If KWin's virtual keyboard slot (System Settings > Virtual Keyboard) is empty,
 # a distro default, or already NebulaKeys, it takes the slot. If another keyboard or input method
 # (Fcitx5, Maliit, ...) is there, it leaves it alone and starts at login instead.
-#   ./install/install.sh                        install (asks on a terminal, else for this user)
-#   ./install/install.sh --user                 install for this user
+#   ./install/install.sh                        install system-wide (asks sudo where needed)
+#   ./install/install.sh --user                 install for this user only
 #   ./install/install.sh --system               install system-wide (asks sudo where needed)
 #   ./install/install.sh --no-input-method      never take the slot; start at login instead
 #   ./install/install.sh --no-kcm               skip the System Settings page
 #   ./install/install.sh --uninstall            remove the install (add --system for system-wide)
 #   ./install/install.sh --udev                 just the uinput rule (add --uninstall to remove it)
+#   ./install/install.sh --login-screen         use NebulaKeys on the login screen (Plasma Login Manager)
+#   ./install/install.sh --login-screen --uninstall   put the greeter's keyboard back
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -19,17 +21,35 @@ uninstall=false
 udev_only=false
 use_slot=auto
 build_kcm=true
+login_screen=false
 for arg in "$@"; do
     case "$arg" in
         --user) user=true ;;
         --system) system=true ;;
         --uninstall) uninstall=true ;;
         --udev) udev_only=true ;;
+        --login-screen) login_screen=true ;;
         --no-input-method) use_slot=false ;;
         --no-kcm) build_kcm=false ;;
-        *) echo "usage: $0 [--user | --system | --udev] [--uninstall] [--no-input-method] [--no-kcm]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--user | --system | --udev | --login-screen] [--uninstall] [--no-input-method] [--no-kcm]" >&2; exit 2 ;;
     esac
 done
+# The greeter helper: the installed copy when there is one, else ours.
+login_helper() {
+    for path in /usr/libexec/nebulakeys-login-screen /usr/local/libexec/nebulakeys-login-screen "$here/install/nebulakeys-login-screen"; do
+        [ -x "$path" ] && { echo "$path"; return; }
+    done
+    return 1
+}
+# --login-screen is its own action (with --uninstall to revert): enable
+# or restore the greeter's keyboard, then stop — no install runs too.
+if $login_screen; then
+    helper="$(login_helper)" || { echo "install: the login-screen helper is missing" >&2; exit 1; }
+    root=()
+    [ "$(id -u)" != 0 ] && root=(sudo)
+    if $uninstall; then "${root[@]}" "$helper" off; else "${root[@]}" "$helper" on; fi
+    exit $?
+fi
 # --udev only combines with --uninstall; everything else is an install scope.
 if ($user && $system) || ($udev_only && ($user || $system || ! $build_kcm || [[ $use_slot == false ]])); then
     echo "usage: $0 [--user | --system | --udev] [--uninstall] [--no-input-method] [--no-kcm]" >&2
@@ -93,18 +113,15 @@ if $udev_only; then
     exit 0
 fi
 
-# Decide the scope. No flag: root means system, a terminal gets asked,
-# anything else gets the per-user install.
+# Decide the scope. No flag means system-wide — matching what the
+# distribution packages do — with --user as the opt-in. For
+# --uninstall, a flagless call removes whichever exists, or the
+# per-user copy when only that one does.
 if ! $system && ! $user; then
-    if $uninstall && [ -e "${NEBULAKEYS_SYSROOT-}/usr/local/bin/nebulakeys" ] && [ ! -e "$sess_home/.local/bin/nebulakeys" ]; then
-        system=true
-    elif [ "$(id -u)" = 0 ]; then
-        system=true
-    elif ! $uninstall && [ -t 0 ] && [ -t 1 ]; then
-        read -r -p "Install for this user only, or system-wide? [U/s] " choice
-        case "$choice" in s|S|system|system-wide) system=true ;; *) user=true ;; esac
-    else
+    if $uninstall && [ ! -e "${NEBULAKEYS_SYSROOT-}/usr/local/bin/nebulakeys" ] && [ -e "$sess_home/.local/bin/nebulakeys" ]; then
         user=true
+    else
+        system=true
     fi
 fi
 $system && [ "$(id -u)" != 0 ] && as_root=(sudo)
@@ -330,6 +347,13 @@ if $uninstall; then
     kcm_files | while read -r f; do as_target rm -f "$f"; done
     if $system; then
         remove_udev
+        if helper="$(login_helper)"; then
+            "${as_root[@]}" "$helper" off 2>/dev/null || true
+        else
+            "${as_root[@]}" rm -f /etc/systemd/user/plasma-login-kwin_wayland.service.d/nebulakeys.conf /var/lib/nebulakeys/login-screen
+        fi
+        as_target rm -f "$sys_root/usr/local/libexec/nebulakeys-login-screen" \
+            "$sys_root/usr/local/share/polkit-1/actions/com.graphichealer.NebulaKeys.policy"
     else
         run_as_user rm -f "$env_script"
         if [[ -e "$rules" ]]; then
@@ -368,6 +392,15 @@ X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input
 DESKTOP
 as_target install -Dm 0644 "$desktop_src" "$desktop"
 rm -f "$desktop_src"
+if $system; then
+    # The login-screen toggle's privileged helper + its polkit action.
+    # The action pins the helper path pkexec may run, so rewrite it for
+    # the /usr/local prefix.
+    as_target install -Dm 0755 "$here/install/nebulakeys-login-screen" "$sys_root/usr/local/libexec/nebulakeys-login-screen"
+    sed 's|/usr/libexec/nebulakeys-login-screen|/usr/local/libexec/nebulakeys-login-screen|' \
+        "$here/install/com.graphichealer.NebulaKeys.policy" |
+        as_target install -Dm 0644 /dev/stdin "$sys_root/usr/local/share/polkit-1/actions/com.graphichealer.NebulaKeys.policy"
+fi
 
 if [[ "$use_slot" == auto ]]; then
     if [[ -z "$user_im" ]] || $user_ours; then

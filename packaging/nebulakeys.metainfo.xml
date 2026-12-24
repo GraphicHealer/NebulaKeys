@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.graphichealer.NebulaKeys</id>
+  <name>NebulaKeys</name>
+  <summary>On-screen keyboard for KDE Plasma on Wayland, for touch and mouse</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      NebulaKeys is a small, fast on-screen keyboard for KDE Plasma on
+      Wayland, built for touch screens — split the board and type with
+      two thumbs — and works just as well with a mouse. It registers as
+      KWin's virtual keyboard, opens when a text field is touched, and
+      types through Wayland's input-method protocol.
+    </p>
+    <p>Features include:</p>
+    <ul>
+      <li>Floating, docked, and split thumb-typing modes</li>
+      <li>Next-word suggestions that learn from what you type</li>
+      <li>Emoji picker, clipboard history, and numpad panes</li>
+      <li>Alternative characters, accents, and altcodes</li>
+      <li>Dock button, lock-screen keyboard, and a settings page in System Settings</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">nebulakeys.desktop</launchable>
+  <categories>
+    <category>Utility</category>
+    <category>Accessibility</category>
+  </categories>
+  <url type="homepage">https://graphichealer.com/NebulaKeys/</url>
+  <url type="bugtracker">https://github.com/GraphicHealer/NebulaKeys/issues</url>
+  <provides>
+    <binary>nebulakeys</binary>
+  </provides>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://graphichealer.com/NebulaKeys/screenshot.png</image>
+      <caption>The floating keyboard with suggestions</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://graphichealer.com/NebulaKeys/numpad.png</image>
+      <caption>The adaptive numpad pane</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://graphichealer.com/NebulaKeys/emoji.png</image>
+      <caption>The emoji picker</caption>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.6.2" date="2025-12-23"/>
+  </releases>
+</component>

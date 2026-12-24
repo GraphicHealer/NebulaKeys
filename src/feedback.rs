@@ -66,7 +66,7 @@ impl Player {
 impl Feedback {
     pub fn new(sound: bool, volume: u32, vibrate: bool, vibrate_ms: u32) -> Self {
         let click = crate::config::data_dir().join("click.wav");
-        let player = if sound && write_click(&click).is_ok() { Player::detect() } else { None };
+        let player = if sound && !crate::config::greeter() && write_click(&click).is_ok() { Player::detect() } else { None };
         Feedback {
             player,
             click,

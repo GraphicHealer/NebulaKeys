@@ -86,4 +86,25 @@ ColumnLayout {
             onValueModified: kcm.set("spacebar_accel_level", value)
         }
     }
+
+    FormCard.FormHeader {
+        title: i18n("Login screen")
+        visible: kcm.loginScreen !== "unsupported"
+    }
+    FormCard.FormCard {
+        Layout.fillWidth: true
+        visible: kcm.loginScreen !== "unsupported"
+
+        FormCard.FormCheckDelegate {
+            text: i18n("Use NebulaKeys on the login screen")
+            description: i18n("Type your password on a touch screen before signing in. Nothing typed there is ever learned.")
+            enabled: kcm.loginScreen === "enabled" || kcm.loginScreen === "disabled"
+            checked: kcm.loginScreen === "enabled"
+            onToggled: kcm.setLoginScreen(checked)
+        }
+        FormCard.FormTextDelegate {
+            visible: kcm.loginScreen === "needs-system-install"
+            text: i18n("Only a system-wide install can run on the login screen — reinstall with install.sh (no --user) or a package.")
+        }
+    }
 }

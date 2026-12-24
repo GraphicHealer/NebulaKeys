@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NebulaKeys
+Comment=On-screen keyboard for mouse and touch
+Exec=/usr/bin/nebulakeys --show
+Icon=input-keyboard-virtual
+Categories=Utility;Accessibility;
+X-KDE-Wayland-VirtualKeyboard=true
+X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input

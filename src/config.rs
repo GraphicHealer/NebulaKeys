@@ -233,9 +233,21 @@ pub fn data_dir() -> PathBuf {
     xdg_data_home().join("nebulakeys")
 }
 
-/// Where a `--system` install puts shared files (words, layouts).
-pub fn system_data_dir() -> PathBuf {
-    PathBuf::from("/usr/local/share/nebulakeys")
+/// True when running as the login screen's keyboard: `--greeter` or
+/// `NK_GREETER=1` (the systemd drop-in sets it). Greeter mode reads
+/// `/etc/nebulakeys/config`, ignores the user config, and writes
+/// nothing — typing on a login screen is never recorded.
+pub fn greeter() -> bool {
+    static GREETER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *GREETER.get_or_init(|| {
+        std::env::var_os("NK_GREETER").is_some() || std::env::args().any(|arg| arg == "--greeter")
+    })
+}
+
+/// Where system installs put shared files (words, layouts): install.sh
+/// uses the /usr/local prefix, distribution packages /usr.
+pub fn system_data_dirs() -> [PathBuf; 2] {
+    [PathBuf::from("/usr/local/share/nebulakeys"), PathBuf::from("/usr/share/nebulakeys")]
 }
 
 /// Write via a temporary file and rename, so a crash or kill mid-write never
@@ -248,6 +260,10 @@ pub fn write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
 
 impl Config {
     fn path() -> PathBuf {
+        // The greeter has no per-user config: it reads admin defaults.
+        if greeter() {
+            return PathBuf::from("/etc/nebulakeys/config");
+        }
         config_dir().join("config")
     }
 
@@ -309,10 +325,17 @@ impl Config {
                 _ => {}
             }
         }
+        // A login screen never learns from what gets typed on it.
+        if greeter() {
+            config.learning = false;
+        }
         config
     }
 
     pub fn save(&self) {
+        if greeter() {
+            return;
+        }
         let _ = fs::create_dir_all(config_dir());
         let text = format!(
             "x = {}\ny = {}\nwidth = {}\ndock_width = {}\ndock_x = {}\nheight = {}\nopacity = {}\nsuggestions = {}\nlearning = {}\nfunction_row = {}\nauto_show = {}\nauto_show_tablet_only = {}\ntheme = {}\nstart_visible = {}\nmodifier_tap = {}\nhold_alternates = {}\nsymbol_hints = {}\nsymbols_enabled = {}\nkey_preview = {}\narrow_nav = {}\nsymbols_preset = {}\nauto_caps = {}\ndouble_space_period = {}\npunct_hold = {}

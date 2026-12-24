@@ -243,7 +243,7 @@ impl Predictor {
     }
 
     pub fn save(&mut self) {
-        if self.dirty && self.write().is_ok() {
+        if self.dirty && !crate::config::greeter() && self.write().is_ok() {
             self.dirty = false;
         }
     }

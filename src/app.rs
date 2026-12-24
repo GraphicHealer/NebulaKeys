@@ -112,6 +112,9 @@ enum TutorialAnchor {
     /// key rows, not the strip.
     Modifier(&'static str),
     Altcodes,
+    /// The login-screen card — floats, but only appears when the probe
+    /// says the greeter could run NebulaKeys and isn't yet.
+    LoginScreen,
 }
 
 /// One card in the first-run tour: what it says and what it points at.
@@ -175,6 +178,11 @@ const TUTORIAL: &[TutorialStep] = &[
         anchor: TutorialAnchor::Altcodes,
         title: "Altcodes",
         body: "Alt + digits type altcodes the Windows way; Alt + “+” starts a hex code.",
+    },
+    TutorialStep {
+        anchor: TutorialAnchor::LoginScreen,
+        title: "On the login screen",
+        body: "NebulaKeys can open at the sign-in screen — nothing typed there is ever learned. Change this anytime in Settings → Advanced.",
     },
     TutorialStep {
         anchor: TutorialAnchor::Float,
@@ -963,12 +971,9 @@ pub fn run(mode: Mode) -> bool {
         ..config
     };
     let data_file = |name: &str| {
-        [
-            data_dir().join(name),
-            std::path::PathBuf::from("/usr/local/share/nebulakeys").join(name),
-            std::path::PathBuf::from("/usr/share/nebulakeys").join(name),
-        ]
-        .into_iter()
+        std::iter::once(data_dir())
+            .chain(crate::config::system_data_dirs())
+            .map(|d| d.join(name))
         .chain(std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("../../data").join(name))))
         .find(|path| path.exists())
     };
@@ -1138,7 +1143,7 @@ pub fn run(mode: Mode) -> bool {
         tutorial: None,
         tutorial_press: None,
         tutorial_want: false,
-        tutorial_seen: crate::config::data_dir().join("tutorial-seen").exists(),
+        tutorial_seen: crate::config::greeter() || crate::config::data_dir().join("tutorial-seen").exists(),
         system_dark: true,
         system_colors: if matches!(mode, Mode::Render { theme: ThemeChoice::SystemColors, .. }) { kde::system_colors_now() } else { None },
         exit: false,
@@ -2445,7 +2450,9 @@ impl App {
         self.emoji_recent.retain(|e| e != emoji);
         self.emoji_recent.insert(0, emoji.to_string());
         self.emoji_recent.truncate(EMOJI_RECENT_MAX);
-        let _ = crate::config::write_atomic(&crate::config::data_dir().join("emoji-recent.txt"), &self.emoji_recent.join(" "));
+        if !crate::config::greeter() {
+            let _ = crate::config::write_atomic(&crate::config::data_dir().join("emoji-recent.txt"), &self.emoji_recent.join(" "));
+        }
     }
 
     /// The symbols pane while the ?123 layer is up: its rows plus the
@@ -3497,13 +3504,14 @@ impl App {
                         }
                         Kind::Symbols => {
                             small = true;
-                            if self.typing.symbols() {
-                                (p.key_special, "ABC".to_string())
-                            } else if self.pane_active.is_some() {
-                                // An adaptive pane carries no symbols
-                                // layer — here it's the letters key.
+                            if self.pane_lock {
+                                // `abc` lets go of the pinned pad.
                                 (p.key_special, "abc".to_string())
+                            } else if self.typing.symbols() {
+                                (p.key_special, "ABC".to_string())
                             } else {
+                                // Two layers only — an adaptive pane
+                                // (url, email, ...) IS the letters layer.
                                 (p.key_special, "?123".to_string())
                             }
                         }
@@ -3832,9 +3840,16 @@ impl App {
                 self.renderer.text(pixmap, line, (t.card.x + TOUR_PAD) * f, (t.body_y + i as f32 * t.body_lh) * f, inner, font_px * TOUR_BODY, p.text);
             }
             let last = step == TUTORIAL.len() - 1;
+            let next = if matches!(TUTORIAL[step].anchor, TutorialAnchor::LoginScreen) {
+                "Turn on"
+            } else if last {
+                "Done"
+            } else {
+                "Next"
+            };
             for (rect, label, armed) in [
                 (t.skip, "Skip", self.tutorial_press == Some(TutorialBtn::Skip)),
-                (t.next, if last { "Done" } else { "Next" }, self.tutorial_press == Some(TutorialBtn::Next)),
+                (t.next, next, self.tutorial_press == Some(TutorialBtn::Next)),
             ] {
                 let (bx, by, bw, bh) = (rect.x * f, rect.y * f, rect.w * f, rect.h * f);
                 self.renderer.fill_round_rect(pixmap, bx, by, bw, bh, 6.0 * f, if armed { p.key_hover } else { p.key_special });
@@ -4177,21 +4192,7 @@ impl App {
                                     self.sync_layout();
                                     return;
                                 }
-                                if self.pane_active.is_some() && !self.typing.symbols() {
-                                    // "abc" on an adaptive pane means
-                                    // letters — the pane returns when the
-                                    // field's kind asks for it again.
-                                    self.adaptive_off = true;
-                                    self.sync_layout();
-                                    return;
-                                }
                                 self.pane_name = self.preset_pane();
-                                // ABC off a pane on a field with an
-                                // adaptive layout means letters until the
-                                // field's kind changes.
-                                if self.typing.symbols() {
-                                    self.adaptive_off = self.adaptive_pane().is_some();
-                                }
                             }
                             // "?123" means the symbols pane — the configured
                             // preset, not literally symbols.txt.
@@ -4621,6 +4622,7 @@ impl App {
             TutorialAnchor::Modifier(name) => self.modifier_hit(name),
             TutorialAnchor::Altcodes if self.config.altcodes => self.modifier_hit("Alt"),
             TutorialAnchor::Altcodes => None,
+            TutorialAnchor::LoginScreen => None,
         }
     }
 
@@ -4631,7 +4633,12 @@ impl App {
         while let Some(step) = self.tutorial {
             match TUTORIAL.get(step) {
                 None => self.tutorial = None,
-                Some(s) if matches!(s.anchor, TutorialAnchor::Float) || self.tutorial_anchor(s).is_some() => break,
+                Some(s) if matches!(s.anchor, TutorialAnchor::Float) => break,
+                Some(s) if matches!(s.anchor, TutorialAnchor::LoginScreen) => {
+                    // Only when the greeter could run us and isn't.
+                    if crate::login::status() == crate::login::Status::Disabled { break } else { self.tutorial = Some(step + 1) }
+                }
+                Some(s) if self.tutorial_anchor(s).is_some() => break,
                 Some(_) => self.tutorial = Some(step + 1),
             }
         }
@@ -4670,9 +4677,22 @@ impl App {
         self.tutorial_press = None;
         if !self.tutorial_seen {
             self.tutorial_seen = true;
-            let _ = crate::config::write_atomic(&crate::config::data_dir().join("tutorial-seen"), "");
+            if !crate::config::greeter() {
+                let _ = crate::config::write_atomic(&crate::config::data_dir().join("tutorial-seen"), "");
+            }
         }
         self.dirty = true;
+    }
+
+    /// The tour's login-screen card: enable it through the privileged
+    /// helper — pkexec asks for the password itself.
+    fn login_screen_enable(&self) {
+        for helper in ["/usr/libexec/nebulakeys-login-screen", "/usr/local/libexec/nebulakeys-login-screen"] {
+            if std::path::Path::new(helper).exists() {
+                let _ = std::process::Command::new("pkexec").arg(helper).arg("on").spawn();
+                return;
+            }
+        }
     }
 
     /// Which of the card's buttons a point is on.
@@ -4785,7 +4805,14 @@ impl App {
             {
                 match btn {
                     TutorialBtn::Skip => self.tutorial_finish(),
-                    TutorialBtn::Next => self.tutorial_next(),
+                    TutorialBtn::Next => {
+                        if let Some(step) = self.tutorial
+                            && matches!(TUTORIAL[step].anchor, TutorialAnchor::LoginScreen)
+                        {
+                            self.login_screen_enable();
+                        }
+                        self.tutorial_next();
+                    }
                 }
             }
             self.dirty = true;

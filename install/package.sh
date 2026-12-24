@@ -7,7 +7,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"
 
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-name="nebulakeys-$version-x86_64-linux"
+name="nebulakeys-$version-$(uname -m)-linux"
 
 # Build in an old distribution, so the binary runs on systems with an older
 # glibc than this one: a binary built on the host needs the host's glibc.
@@ -42,8 +42,12 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$name/data" "$stage/$name/install" dist
 cp "$bin" README.md LICENSE "$stage/$name/"
 cp data/words.txt data/next.txt "$stage/$name/data/"
-cp install/install.sh install/70-nebulakeys-uinput.rules "$stage/$name/install/"
-cp -r kcm "$stage/$name/"
+cp install/install.sh install/70-nebulakeys-uinput.rules install/nebulakeys-login-screen \
+    install/com.graphichealer.NebulaKeys.policy install/plasma-login-nebulakeys.conf \
+    "$stage/$name/install/"
+mkdir "$stage/$name/kcm"
+cp kcm/CMakeLists.txt kcm/kcm_nebulakeys.cpp kcm/kcm_nebulakeys.h kcm/kcm_nebulakeys.json "$stage/$name/kcm/"
+cp -r kcm/ui "$stage/$name/kcm/"
 tar czf "dist/$name.tar.gz.part" -C "$stage" "$name"
 
 # Check the archive itself, not the build: unpack it on old systems and run

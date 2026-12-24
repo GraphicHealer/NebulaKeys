@@ -1,0 +1,31 @@
+#!/usr/bin/make -f
+
+export CARGO_TARGET_DIR=target
+export DEB_BUILD_MAINT_OPTIONS=hardening=+all
+
+%:
+	dh $@
+
+# cargo, not dh's autotools/cmake guesses — rust comes from rustup in
+# the build image (debian's rustc trails the MSRV), so it is not in
+# Build-Depends.
+override_dh_auto_build:
+	cargo build --release --locked
+	cmake -S kcm -B kcm-build -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release
+	cmake --build kcm-build
+
+override_dh_auto_test:
+	cargo test --release --locked
+
+override_dh_auto_install:
+	install -Dm0755 target/release/nebulakeys debian/nebulakeys/usr/bin/nebulakeys
+	install -Dm0644 data/words.txt debian/nebulakeys/usr/share/nebulakeys/words.txt
+	install -Dm0644 data/next.txt debian/nebulakeys/usr/share/nebulakeys/next.txt
+	install -Dm0644 packaging/nebulakeys.desktop debian/nebulakeys/usr/share/applications/nebulakeys.desktop
+	install -Dm0755 install/nebulakeys-login-screen debian/nebulakeys/usr/libexec/nebulakeys-login-screen
+	install -Dm0644 install/com.graphichealer.NebulaKeys.policy debian/nebulakeys/usr/share/polkit-1/actions/com.graphichealer.NebulaKeys.policy
+	install -Dm0644 install/plasma-login-nebulakeys.conf debian/nebulakeys/usr/share/nebulakeys/plasma-login-nebulakeys.conf
+	install -Dm0644 install/70-nebulakeys-uinput.rules debian/nebulakeys/usr/lib/udev/rules.d/70-nebulakeys-uinput.rules
+	install -Dm0644 packaging/nebulakeys.metainfo.xml debian/nebulakeys/usr/share/metainfo/com.graphichealer.NebulaKeys.metainfo.xml
+	install -Dm0644 README.md debian/nebulakeys/usr/share/doc/nebulakeys/README.md
+	DESTDIR=debian/nebulakeys cmake --install kcm-build

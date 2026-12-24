@@ -496,16 +496,89 @@
 <section class="band install" id="install">
   <div class="inner">
     <h2>Install it in about a minute</h2>
-    <p class="lede">The release download works on any distribution with Plasma 6 on Wayland. Everything goes in your home folder, so you don't need root or Rust.</p>
+    <p class="lede">Packages for Fedora, Debian/Ubuntu and Arch — or the release tarball, which works on any distribution with Plasma 6 on Wayland and needs no root.</p>
 
     <div class="tabs" role="tablist" aria-label="Ways to install">
-      <button class="tab" role="tab" aria-selected="true" aria-controls="p-release" id="t-release">Release download</button>
+      <button class="tab" role="tab" aria-selected="true" aria-controls="p-fedora" id="t-fedora">Fedora · RHEL</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="p-debian" id="t-debian" tabindex="-1">Debian · Ubuntu</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="p-arch" id="t-arch" tabindex="-1">Arch</button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="p-release" id="t-release" tabindex="-1">Tarball</button>
       <button class="tab" role="tab" aria-selected="false" aria-controls="p-source" id="t-source" tabindex="-1">Build from source</button>
-      <button class="tab" role="tab" aria-selected="false" aria-controls="p-arch" id="t-arch" tabindex="-1">Arch package</button>
+    </div>
+
+    <div role="tabpanel" id="p-fedora" aria-labelledby="t-fedora">
+      <h3 class="panel-title">Fedora and RHEL</h3>
+      <ol class="steps two">
+        <li>
+          <h3>Add the repository</h3>
+          <p>This stays up to date with every release:</p>
+<div class="code"><div class="code-bar"><span>Add the NebulaKeys repo</span></div><pre><code>sudo tee /etc/yum.repos.d/nebulakeys.repo &lt;&lt;'EOF'
+[nebulakeys]
+name=NebulaKeys
+baseurl=https://graphichealer.com/NebulaKeys/repo/rpm/$basearch/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://graphichealer.com/NebulaKeys/repo/nebulakeys-repo.asc
+EOF</code></pre></div>
+        </li>
+        <li>
+          <h3>Install</h3>
+          <p>Plasma is a hard dependency, so dnf pulls in nothing surprising. Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
+<div class="code"><div class="code-bar"><span>Install NebulaKeys</span></div><pre><code>sudo dnf install nebulakeys</code></pre></div>
+          <p class="fine-print">Or one release only: <a data-asset-rpm href="https://github.com/GraphicHealer/NebulaKeys/releases">download the .rpm</a> and <code>sudo dnf install ./nebulakeys-*.rpm</code>. arm64 builds are in the repo too.</p>
+        </li>
+      </ol>
+    </div>
+
+    <div role="tabpanel" id="p-debian" aria-labelledby="t-debian">
+      <h3 class="panel-title">Debian and Ubuntu</h3>
+      <ol class="steps two">
+        <li>
+          <h3>Add the repository</h3>
+          <p>This stays up to date with every release:</p>
+<div class="code"><div class="code-bar"><span>Add the NebulaKeys repo</span></div><pre><code>curl -fsSL https://graphichealer.com/NebulaKeys/repo/nebulakeys-repo.asc \
+  | sudo gpg --dearmor -o /usr/share/keyrings/nebulakeys.gpg
+echo 'deb [signed-by=/usr/share/keyrings/nebulakeys.gpg] https://graphichealer.com/NebulaKeys/repo/deb ./' \
+  | sudo tee /etc/apt/sources.list.d/nebulakeys.list
+sudo apt update</code></pre></div>
+        </li>
+        <li>
+          <h3>Install</h3>
+          <p>Plasma is a hard dependency, so apt pulls in nothing surprising. Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
+<div class="code"><div class="code-bar"><span>Install NebulaKeys</span></div><pre><code>sudo apt install nebulakeys</code></pre></div>
+          <p class="fine-print">Or one release only: <a data-asset-deb href="https://github.com/GraphicHealer/NebulaKeys/releases">download the .deb</a> and <code>sudo apt install ./nebulakeys-*.deb</code>. arm64 builds are in the repo too.</p>
+        </li>
+      </ol>
+    </div>
+
+    <div role="tabpanel" id="p-arch" aria-labelledby="t-arch">
+      <h3 class="panel-title">Arch</h3>
+      <ol class="steps two">
+        <li>
+          <h3>Add the repository</h3>
+          <p>This stays up to date with every release:</p>
+<div class="code"><div class="code-bar"><span>Add the NebulaKeys repo</span></div><pre><code>sudo tee -a /etc/pacman.conf &lt;&lt;'EOF'
+
+[nebulakeys]
+SigLevel = Required DatabaseOptional
+Server = https://graphichealer.com/NebulaKeys/repo/arch
+EOF
+sudo pacman -Sy</code></pre></div>
+        </li>
+        <li>
+          <h3>Install</h3>
+          <p>Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>. Packages and the database are signed — import the repo's key once to verify them:</p>
+<div class="code"><div class="code-bar"><span>Trust the repo key, then install</span></div><pre><code>curl -fsSL https://graphichealer.com/NebulaKeys/repo/nebulakeys-repo.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key NebulaKeys
+sudo pacman -S nebulakeys</code></pre></div>
+          <p class="fine-print">Or one release only: <a data-asset-arch href="https://github.com/GraphicHealer/NebulaKeys/releases">download the .pkg.tar.zst</a> and <code>sudo pacman -U</code> it — or build it yourself from the PKGBUILD in the source tree. arm64 builds are in the repo too.</p>
+        </li>
+      </ol>
     </div>
 
     <div role="tabpanel" id="p-release" aria-labelledby="t-release">
-      <h3 class="panel-title">Release download</h3>
+      <h3 class="panel-title">Tarball</h3>
       <ol class="steps">
         <li>
           <h3>Download</h3>
@@ -550,25 +623,6 @@ cd nebulakeys &amp;&amp;
         </li>
       </ol>
       <p class="aside"><b>On Debian 13,</b> the packaged Rust (1.85) is too old. Get a newer one from <code>trixie-backports</code> or <a href="https://rustup.rs">rustup</a>.</p>
-    </div>
-
-    <div role="tabpanel" id="p-arch" aria-labelledby="t-arch">
-      <h3 class="panel-title">Arch package</h3>
-      <ol class="steps two">
-        <li>
-          <h3>Build and install the package</h3>
-          <p>The release download works on Arch too. This is for when you'd rather have pacman track the files.</p>
-<div class="code"><div class="code-bar"><span>Arch package</span></div><pre><code>sudo pacman -S --needed git base-devel &amp;&amp;
-git clone https://github.com/GraphicHealer/NebulaKeys &amp;&amp;
-cd nebulakeys/packaging/arch &amp;&amp;
-makepkg -si</code></pre></div>
-        </li>
-        <li>
-          <h3>Turn it on</h3>
-          <p>Open <b>System Settings → Keyboard → Virtual Keyboard</b> and choose <b>NebulaKeys</b>.</p>
-          <p>To remove it later: <code>sudo pacman -R nebulakeys</code></p>
-        </li>
-      </ol>
     </div>
 
     <p class="tested"><b>Tested on</b> Fedora 45, openSUSE Tumbleweed, Arch Linux, Kubuntu 26.04, Bazzite, and the Steam Deck (SteamOS 3.9), with Plasma 6.6 to 6.8.</p>
@@ -641,7 +695,7 @@ makepkg -si</code></pre></div>
         <summary>Does it work on the lock screen and the login screen?</summary>
         <div>
           <p><b>The lock screen:</b> yes, when NebulaKeys is KWin's virtual keyboard. Click <b>Virtual Keyboard</b> at the bottom left of the lock screen, or touch the password field, and NebulaKeys opens below it. (On Plasma 6.6 the button doesn't open any on-screen keyboard, so touch the field there.)</p>
-          <p><b>The login screen:</b> no. It runs as a different user with its own settings, and NebulaKeys is installed for your user.</p>
+          <p><b>The login screen:</b> yes, on Plasma Login Manager with a system-wide install (the packages, or <code>install.sh --system</code>). Turn on <b>Use NebulaKeys on the login screen</b> in System Settings (Advanced tab) — or say yes when the first-run tour offers it. It runs with factory defaults there and learns nothing. On SDDM-based login screens it is untested.</p>
         </div>
       </details>
       <details>
@@ -698,12 +752,23 @@ makepkg -si</code></pre></div>
     document.querySelector('.tabs').scrollIntoView();
     return true;
   };
-  if (!fromHash()) select(tabs[0]);
+  // Pick a tab: the address wins, then the last one chosen, then a guess
+  // from the user agent's distribution hint, else the first.
+  const stored = () => tabs.find(t => t.getAttribute('aria-controls') === localStorage.getItem('nk-install'));
+  const guessed = () => {
+    const ua = navigator.userAgent;
+    const distro = /fedora|rhel|centos|almalinux|rocky/i.test(ua) ? 'fedora'
+      : /ubuntu|debian|linux mint|pop!_os/i.test(ua) ? 'debian'
+      : /arch/i.test(ua) ? 'arch' : '';
+    return tabs.find(t => t.id === 't-' + distro);
+  };
+  if (!fromHash()) select(stored() || guessed() || tabs[0]);
   document.documentElement.classList.add('tabs-ready');
   addEventListener('hashchange', fromHash);
   tabs.forEach((t, i) => {
     t.addEventListener('click', () => {
       select(t);
+      localStorage.setItem('nk-install', t.getAttribute('aria-controls'));
       history.replaceState(null, '', '#' + t.getAttribute('aria-controls'));
     });
     t.addEventListener('keydown', e => {
@@ -778,7 +843,7 @@ makepkg -si</code></pre></div>
   // someone has already used the download or copied the commands.
   let releaseChosen = false;
   const keepRelease = () => { releaseChosen = true; };
-  for (const el of document.querySelectorAll('[data-asset], #p-release .code')) {
+  for (const el of document.querySelectorAll('[data-asset], [data-asset-rpm], [data-asset-deb], [data-asset-arch], #p-release .code')) {
     for (const event of ['pointerdown', 'click', 'contextmenu', 'copy']) {
       el.addEventListener(event, keepRelease);
     }
@@ -799,6 +864,18 @@ makepkg -si</code></pre></div>
       // The unpack commands name the same file, and the folder inside it.
       for (const el of document.querySelectorAll('[data-tarball]')) el.textContent = a.name;
       for (const el of document.querySelectorAll('[data-folder]')) el.textContent = a.name.replace(/\.tar\.gz$/, '');
+      // The package tabs link straight at their format's release asset —
+      // x86_64 here; the repos carry both arches.
+      const fmt = {
+        'asset-rpm': /x86_64\.rpm$/,
+        'asset-deb': /_amd64\.deb$/,
+        'asset-arch': /x86_64\.pkg\.tar\.zst$/,
+      };
+      for (const [attr, re] of Object.entries(fmt)) {
+        const asset = rel.assets.find(x => re.test(x.name));
+        if (!asset) continue;
+        for (const el of document.querySelectorAll(`[data-${attr}]`)) el.href = asset.browser_download_url;
+      }
     })
     .catch(() => {});
 }

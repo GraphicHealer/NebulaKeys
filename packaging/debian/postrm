@@ -1,0 +1,14 @@
+#!/bin/sh
+# The login-screen drop-in is written at runtime by the settings
+# toggle — remove it on purge/remove so the greeter never execs a
+# binary that is gone.
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    rm -f /etc/systemd/user/plasma-login-kwin_wayland.service.d/nebulakeys.conf \
+          /var/lib/nebulakeys/login-screen
+    rmdir --ignore-fail-on-non-empty \
+        /etc/systemd/user/plasma-login-kwin_wayland.service.d \
+        /var/lib/nebulakeys 2>/dev/null || true
+fi
+#DEBHELPER#
+exit 0

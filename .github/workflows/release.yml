@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libxkbcommon-dev pkg-config xkb-data libx11-data breeze-icon-theme
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked
+
+  packages:
+    name: ${{ matrix.arch }} packages
+    needs: test
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: aarch64 }
+    steps:
+      - uses: actions/checkout@v7
+      # The packaging scripts build inside distro containers — podman is
+      # the container runner everywhere, CI included.
+      - run: sudo apt-get update && sudo apt-get install -y podman
+      - run: install/package.sh
+      - run: install/package-rpm.sh
+      - run: install/package-deb.sh
+      - run: install/package-pacman.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist/*
+
+  release:
+    name: Release assets
+    needs: packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: packages-*
+          path: dist
+          merge-multiple: true
+      - run: |
+          tag="${{ github.ref_name }}"
+          gh release view "$tag" >/dev/null 2>&1 ||
+            gh release create "$tag" --generate-notes
+          gh release upload "$tag" --clobber dist/*
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  repos:
+    name: Package repositories
+    needs: packages
+    runs-on: ubuntu-24.04
+    steps:
+      # Pages serves docs/ from main, so the repos are committed there —
+      # this job runs on a tag push but edits main.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: packages-*
+          path: dist
+          merge-multiple: true
+      - run: sudo apt-get update && sudo apt-get install -y podman
+      - run: install/repo.sh
+        env:
+          NK_REPO_GPG_KEY: ${{ secrets.NK_REPO_GPG_KEY }}
+          NK_REPO_GPG_PASSPHRASE: ${{ secrets.NK_REPO_GPG_PASSPHRASE }}
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/repo
+          git diff --cached --quiet ||
+            git commit -m "Update package repositories for ${{ github.ref_name }}"
+          git push

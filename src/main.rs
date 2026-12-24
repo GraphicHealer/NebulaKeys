@@ -10,6 +10,7 @@ mod kde;
 mod keymap;
 mod keys;
 mod layout;
+mod login;
 mod modifiers;
 mod predict;
 mod render;
@@ -66,8 +67,25 @@ pub enum Msg {
     },
 }
 
-const USAGE: &str = "Usage: nebulakeys [--toggle | --show | --hide | --reload | --forget | --tutorial | --quit | --version]\n\
+const USAGE: &str = "Usage: nebulakeys [--toggle | --show | --hide | --reload | --forget | --tutorial | --quit | --login-screen-status | --version]\n\
 With no option, starts the keyboard (or shows it if already running).";
+
+/// NebulaKeys only runs under KDE: a manual launch anywhere else is a
+/// mistake worth stopping. KWin-spawned launches prove themselves
+/// (WAYLAND_SOCKET), and NK_IGNORE_DESKTOP=1 is the escape hatch.
+fn kde_session() -> bool {
+    if std::env::var_os("NK_IGNORE_DESKTOP").is_some() {
+        return true;
+    }
+    let kde = |var: &str| {
+        std::env::var_os(var).is_some_and(|v| {
+            v.to_string_lossy().to_lowercase().split(':').any(|p| matches!(p.trim(), "kde" | "plasma"))
+        })
+    };
+    kde("XDG_CURRENT_DESKTOP")
+        || std::env::var_os("KDE_FULL_SESSION").is_some()
+        || kde("DESKTOP_SESSION")
+}
 
 fn main() {
     let arg = std::env::args().nth(1);
@@ -80,6 +98,14 @@ fn main() {
         Some("--reload") => Some("reload"),
         Some("--forget") => Some("forget"),
         Some("--tutorial") => Some("tutorial"),
+        // Internal: KWin spawns us with this (or NK_GREETER=1) as the
+        // login screen's keyboard.
+        Some("--greeter") => None,
+        Some("--login-screen-status") => {
+            let status = login::status();
+            println!("{}", status.as_str());
+            std::process::exit(if status == login::Status::Enabled { 0 } else { 1 });
+        }
         Some("--render-png") => {
             // Hidden: draw the keyboard (default settings) to a PNG, e.g. for the README.
             let mut args = std::env::args().skip(2);
@@ -128,6 +154,11 @@ fn main() {
 
     // Not running yet. --show and --toggle both ask for the keyboard, so both
     // open it; with no option, it starts as it was left.
+    if !config::greeter() && !kde_session() {
+        eprintln!("nebulakeys: NebulaKeys only runs on KDE Plasma on Wayland.");
+        eprintln!("Set NK_IGNORE_DESKTOP=1 to try anyway.");
+        std::process::exit(2);
+    }
     let force_visible = matches!(command, Some("show" | "toggle"));
     if !app::run(app::Mode::Keyboard { force_visible }) {
         std::process::exit(1);

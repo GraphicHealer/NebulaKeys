@@ -379,6 +379,44 @@ QVariantList NebulaKeysModule::appList() const
     return out;
 }
 
+QString NebulaKeysModule::loginScreen() const
+{
+    QProcess probe;
+    probe.start(binPath(), {QStringLiteral("--login-screen-status")});
+    if (probe.waitForFinished(3000)) {
+        const QString out = QString::fromUtf8(probe.readAllStandardOutput()).trimmed();
+        if (!out.isEmpty()) {
+            return out;
+        }
+    }
+    return QStringLiteral("unsupported");
+}
+
+void NebulaKeysModule::setLoginScreen(bool on)
+{
+    static const QString helper = [] {
+        for (const QString &path : {QStringLiteral("/usr/libexec/nebulakeys-login-screen"),
+                                    QStringLiteral("/usr/local/libexec/nebulakeys-login-screen")}) {
+            if (QFile::exists(path)) {
+                return path;
+            }
+        }
+        return QString();
+    }();
+    if (helper.isEmpty()) {
+        return;
+    }
+    auto *process = new QProcess(this);
+    connect(process,
+            qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+            process,
+            [this, process](int, QProcess::ExitStatus) {
+                Q_EMIT loginScreenChanged();
+                process->deleteLater();
+            });
+    process->start(QStringLiteral("pkexec"), {helper, on ? QStringLiteral("on") : QStringLiteral("off")});
+}
+
 void NebulaKeysModule::sendCommand(const QString &command)
 {
     const QString bin = binPath();

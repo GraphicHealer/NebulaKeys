@@ -1047,7 +1047,7 @@ pub fn parse(text: &str) -> Option<Layout> {
 /// A layout by name: the user's `layouts/<name>.txt` wins, then the
 /// copy the installer left, then the one built into the binary.
 pub fn load(name: &str) -> Option<Layout> {
-    for dir in [crate::config::data_dir().join("layouts"), crate::config::system_data_dir().join("layouts")] {
+    for dir in std::iter::once(crate::config::data_dir()).chain(crate::config::system_data_dirs()).map(|d| d.join("layouts")) {
         if let Ok(text) = std::fs::read_to_string(dir.join(format!("{name}.txt")))
             && let Some(layout) = parse(&text)
         {
