@@ -13,6 +13,8 @@ pub struct Icons {
     cache: HashMap<(String, u32), Option<Pixmap>>,
     /// Color-emoji SVGs by their twemoji-style codepoint name.
     emoji: HashMap<(String, u32), Option<Pixmap>>,
+    /// The panel's configured launcher icons, read once.
+    launcher: Option<Vec<String>>,
 }
 
 impl Icons {
@@ -22,7 +24,7 @@ impl Icons {
         // display name ("Breeze Dark") but the lookup keys themes by
         // directory — resolve to a real theme dir, breeze as the default.
         let theme = kde_icon_theme().or_else(freedesktop_icons::default_theme_gtk).and_then(|n| theme_dir(&n)).or(Some("breeze".to_string()));
-        Self { theme, cache: HashMap::new(), emoji: HashMap::new() }
+        Self { theme, cache: HashMap::new(), emoji: HashMap::new(), launcher: None }
     }
 
     /// The named icon rastered at `px` square — the session's icon theme,
@@ -40,7 +42,10 @@ impl Icons {
     /// The session's launcher logo for the Super key — what Kickoff's
     /// button shows, so the key reads as "the start-menu key".
     pub fn super_logo(&mut self, px: u32) -> Option<Pixmap> {
-        for name in ["start-here-kde", "start-here", "distributor-logo", "kde", "plasma"] {
+        // The launcher applets' configured `icon=` first — a distro's or
+        // user's pick — then the theme's start-here names.
+        let configured = self.launcher.get_or_insert_with(launcher_icons).clone();
+        for name in configured.iter().map(String::as_str).chain(["start-here-kde", "start-here", "distributor-logo", "kde", "plasma"]) {
             if let Some(icon) = self.pixmap(name, px) {
                 return Some(icon.clone());
             }
@@ -140,12 +145,51 @@ fn kde_icon_theme() -> Option<String> {
     None
 }
 
-fn render(name: &str, px: u32, theme: Option<&str>) -> Option<Pixmap> {
-    let mut lookup = freedesktop_icons::lookup(name).with_size(px as u16).with_cache().force_svg();
-    if let Some(theme) = theme {
-        lookup = lookup.with_theme(theme);
+/// The launcher applets' configured icons: `icon=` under each
+/// `[Containments][…][Applets][…][Configuration][General]` whose applet
+/// plugin is a launcher. Kickoff accepts a theme name or an image path.
+fn launcher_icons() -> Vec<String> {
+    const PLUGINS: [&str; 4] = [
+        "org.kde.plasma.kickoff",
+        "org.kde.plasma.kickerdash",
+        "org.kde.plasma.kicker",
+        "org.kde.plasma.kickofflegacy",
+    ];
+    let Some(home) = std::env::var_os("HOME") else { return Vec::new() };
+    let Ok(text) = std::fs::read_to_string(std::path::PathBuf::from(home).join(".config/plasma-org.kde.plasma.desktop-appletsrc")) else {
+        return Vec::new();
+    };
+    let mut section = "";
+    let mut launchers = Vec::new();
+    let mut icons = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name;
+        } else if let Some(plugin) = line.strip_prefix("plugin=") {
+            if PLUGINS.contains(&plugin.trim()) {
+                launchers.push(section.to_string());
+            }
+        } else if let Some(icon) = line.strip_prefix("icon=")
+            && launchers.iter().any(|g| section == format!("{g}[Configuration][General]"))
+        {
+            icons.push(icon.trim().to_string());
+        }
     }
-    let path = lookup.find()?;
+    icons
+}
+
+fn render(name: &str, px: u32, theme: Option<&str>) -> Option<Pixmap> {
+    // A launcher icon can be a custom image path, not a theme name.
+    let path = if name.contains('/') {
+        std::path::PathBuf::from(name)
+    } else {
+        let mut lookup = freedesktop_icons::lookup(name).with_size(px as u16).with_cache().force_svg();
+        if let Some(theme) = theme {
+            lookup = lookup.with_theme(theme);
+        }
+        lookup.find()?
+    };
     let data = std::fs::read(&path).ok()?;
     // The lookup prefers SVG but may land on a PNG — usvg can't read
     // those, so decode and scale the raster instead.
