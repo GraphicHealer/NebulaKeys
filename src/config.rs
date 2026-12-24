@@ -239,9 +239,7 @@ pub fn data_dir() -> PathBuf {
 /// nothing — typing on a login screen is never recorded.
 pub fn greeter() -> bool {
     static GREETER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *GREETER.get_or_init(|| {
-        std::env::var_os("NK_GREETER").is_some() || std::env::args().any(|arg| arg == "--greeter")
-    })
+    *GREETER.get_or_init(|| std::env::var_os("NK_GREETER").is_some() || std::env::args().any(|arg| arg == "--greeter"))
 }
 
 /// Where system installs put shared files (words, layouts): install.sh

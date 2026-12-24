@@ -569,8 +569,7 @@ pub fn relaunch_input_method() -> bool {
     };
     let owned = std::path::Path::new(&im).file_name().is_some_and(|name| name == "nebulakeys.desktop")
         && std::fs::read_to_string(&im).is_ok_and(|text| {
-            text.contains("X-KDE-Wayland-VirtualKeyboard=true")
-                && text.lines().any(|line| line.starts_with("Exec=") && line.contains(&exe))
+            text.contains("X-KDE-Wayland-VirtualKeyboard=true") && text.lines().any(|line| line.starts_with("Exec=") && line.contains(&exe))
         });
     if !owned {
         return false;
@@ -598,7 +597,12 @@ pub fn spawn_open(target: &str) {
 /// launcher on PATH that takes it.
 pub fn spawn_app(id: &str) {
     let desktop = format!("{id}.desktop");
-    for (program, args) in [("gio", vec!["launch", desktop.as_str()]), ("gtk-launch", vec![id]), ("kioclient", vec!["exec", id]), ("kioclient5", vec!["exec", id])] {
+    for (program, args) in [
+        ("gio", vec!["launch", desktop.as_str()]),
+        ("gtk-launch", vec![id]),
+        ("kioclient", vec!["exec", id]),
+        ("kioclient5", vec!["exec", id]),
+    ] {
         if spawn_detached(program, &args) {
             return;
         }

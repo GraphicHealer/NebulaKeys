@@ -1,11 +1,11 @@
 //! NebulaKeys: a small on-screen keyboard for KDE Plasma (Wayland), for mouse and touch.
 
+mod altcodes;
 mod app;
 mod config;
 mod feedback;
 mod icons;
 mod ipc;
-mod altcodes;
 mod kde;
 mod keymap;
 mod keys;
@@ -78,13 +78,9 @@ fn kde_session() -> bool {
         return true;
     }
     let kde = |var: &str| {
-        std::env::var_os(var).is_some_and(|v| {
-            v.to_string_lossy().to_lowercase().split(':').any(|p| matches!(p.trim(), "kde" | "plasma"))
-        })
+        std::env::var_os(var).is_some_and(|v| v.to_string_lossy().to_lowercase().split(':').any(|p| matches!(p.trim(), "kde" | "plasma")))
     };
-    kde("XDG_CURRENT_DESKTOP")
-        || std::env::var_os("KDE_FULL_SESSION").is_some()
-        || kde("DESKTOP_SESSION")
+    kde("XDG_CURRENT_DESKTOP") || std::env::var_os("KDE_FULL_SESSION").is_some() || kde("DESKTOP_SESSION")
 }
 
 fn main() {

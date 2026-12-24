@@ -74,11 +74,16 @@ class Display:
         self.home = Path(self.tmp.name)
         self.out = self.home / ".local/share/nebulakeys"
         self.out.mkdir(parents=True)
+        # The tests press keys, not the tour: mark it already seen.
+        (self.out / "tutorial-seen").touch()
         for name in ["words.txt", "next.txt"]:
             shutil.copyfile(Path(data) / name, self.out / name)
         cfg = self.home / ".config/nebulakeys/config"
         cfg.parent.mkdir(parents=True)
-        cfg.write_text(config)
+        # auto_caps is a text feature on top of what these checks verify —
+        # pinned off so a sentence start can't arm Shift mid-test. A test's
+        # own config line still wins: later assignments override.
+        cfg.write_text("auto_caps = false\n" + config)
         self.socket, child = socket.socketpair()
         env = {
             "PATH": "/usr/bin:/bin",
@@ -87,7 +92,11 @@ class Display:
             "XDG_RUNTIME_DIR": str(self.home),
             "WAYLAND_SOCKET": str(child.fileno()),
             "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + str(self.home / "no-bus"),
+            "NK_HIT_DUMP": str(self.home / "hits"),
         }
+        self.hits_file = self.home / "hits"
+        self._hits = {}
+        self._hits_mtime = None
         self.log = (self.home / "status").open("w+")
         with child:
             self.process = subprocess.Popen(
@@ -314,42 +323,31 @@ class Display:
         self.send(self.ctx, 4, 9)
         self.run(0.045)
 
-    # Convert NebulaKeys' logical 15-column grid to wl_fixed coordinates.
+    # Click positions come from the daemon's own hit map: it writes
+    # `name cx cy` per live target to $NK_HIT_DUMP on every relayout, so
+    # this follows layout changes instead of a hardcoded grid.
+    def hits(self):
+        try:
+            mtime = self.hits_file.stat().st_mtime_ns
+        except OSError:
+            return {}
+        if mtime != self._hits_mtime:
+            self._hits_mtime = mtime
+            self._hits = {
+                p[0]: (int(p[1]), int(p[2]))
+                for line in self.hits_file.read_text().splitlines()
+                if len(p := line.split()) == 3
+            }
+        return self._hits
+
     def pos(self, key):
-        coords = {
-            " ": (6, 5.3),
-            "bk": (14, 1.3),
-            "ctrl": (0.6, 5.3),
-            "enter": (14, 3.3),
-            "hide": (14.6, 0.4),
-            "grip": (13.75, 0.4),
-            "resize": (14.6, 5.3),
-            "left": (11.75, 5.3),
-            "right": (13.75, 5.3),
-            "shift": (0.6, 4.3),
-            "altgr": (10.75, 5.3),
-            "esc": (0.55, 0.4),
-            "tab": (0.6, 2.3),
-        }
-        if isinstance(key, int):
-            x, y = 1.25 + 2.4 * (key + 0.5), 0.4
-        elif key in coords:
-            x, y = coords[key]
-        else:
-            rows = [
-                ("`1234567890-=", 0),
-                ("qwertyuiop[]", 1.5),
-                ("asdfghjkl;'", 1.75),
-                ("zxcvbnm,./", 2.25),
-            ]
-            for j, (row, start) in enumerate(rows):
-                if key in row:
-                    x, y = row.index(key) + start + 0.5, j + 1.3
-                    break
-            else:
-                raise ValueError(key)
-        w, h = self.size
-        return round((6 + x * (w - 12) / 15) * 256), round((6 + y * (h - 12) / 5.8) * 256)
+        name = f"sugg:{key}" if isinstance(key, int) else {" ": "space", "grip": "move"}.get(key, key)
+        for _ in range(100):
+            if name in self.hits():
+                x, y = self.hits()[name]
+                return x * 256, y * 256
+            time.sleep(0.05)
+        raise ValueError(key)
 
     def click(self, key, right=False, hold=0, touch=False):
         x, y = self.pos(key)
@@ -491,7 +489,9 @@ def run_checks(binary, data):
     for touch in [False, True]:
         with app() as t:
             t.focus("hello", 5, anchor=0)
-            t.click("ctrl", right=not touch, hold=0.65 if touch else 0, touch=touch)
+            # A tap arms a one-shot modifier (right-click no longer arms:
+            # it's the shifted-character gesture); a long hold latches it.
+            t.click("ctrl", hold=0.65 if touch else 0, touch=touch)
             t.click("c", hold=0.62, touch=touch)
             check(
                 "Hold C after arming Ctrl with " + ("touch" if touch else "mouse"), t.events, shortcut
@@ -610,7 +610,7 @@ def run_checks(binary, data):
     for moved in [True, False]:
         with app() as t:
             t.focus("local ")
-            t.click("ctrl", right=True)
+            t.click("ctrl")
             t.click("c")
             t.click("l")
             t.report("local l", 5 if moved else 7)
@@ -632,10 +632,12 @@ def run_checks(binary, data):
         release(t)
         check("Backspace repeats in the original field", t.events.count(("key", 14, 1)) > 1, True)
 
+    # A letter's press is deferred for its alternates popup now, and a
+    # field change drops the pending press — nothing lands anywhere.
     for key, expected in [
         ("bk", [("key", 14, 1), ("key", 14, 0)]),
         ("enter", [("key", 28, 1), ("key", 28, 0)]),
-        ("x", [("text", "x")]),
+        ("x", []),
     ]:
         for touch in [False, True]:
             with app() as t:
@@ -649,7 +651,8 @@ def run_checks(binary, data):
                 source = "touch" if touch else "mouse"
                 check(f"Held {key} across fields, {source}", (first, t.events), (expected, []))
 
-    # Tab is the exception: moving from field to field is what it does.
+    # Tab used to repeat like Backspace; it doesn't any more — a held Tab
+    # fires once, in the field it started in, and nothing crosses over.
     for touch in [False, True]:
         with app() as t:
             t.focus("test")
@@ -664,7 +667,7 @@ def run_checks(binary, data):
             t.events.clear()
             t.run(0.6)
             source = "touch" if touch else "mouse"
-            check(f"Held tab goes on from field to field, {source}", (went_on, t.events), ([True, True], []))
+            check(f"Held tab stays in its field, {source}", (went_on, t.events), ([False, False], []))
 
     # Firefox on Fedora, as recorded there: one key behind, and halfway
     # through a replacement the same text with the cursor before the part
@@ -916,7 +919,7 @@ def run_checks(binary, data):
             t.run(0.6)
             release(t)
             if key == "tab":
-                check("Tab still repeats across a reset", ("key", 15, 1) in t.events, True)
+                check("A held Tab does not repeat after a reset", ("key", 15, 1) in t.events, False)
             elif key == "shift":
                 t.click("a")
                 check("Reset cancels a pending Shift hold", t.events, [("text", "a")])
@@ -958,19 +961,21 @@ def run_checks(binary, data):
         fingers(t, ("up", 2))
         check("Ctrl lifts first: no stream of plain letters", t.events, [])
 
-    # Shift on by itself (a long press) is still on after another finger typed.
+    # Shift locked by a double tap (caps) is still on after more keys typed.
     with app() as t:
         t.focus()
-        t.click("shift", hold=0.8)
-        t.click("shift", hold=0.8)
-        fingers(t, ("down", 1, "shift"), ("down", 2, "a"), ("up", 2), ("up", 1), ("down", 1, "b"), ("up", 1))
+        t.click("shift")
+        t.click("shift")
+        t.click("a")
+        t.click("b")
         check("A locked Shift stays locked", t.events, [("text", "A"), ("text", "B")])
 
-    # A lone tap on a modifier is still a tap on that key.
+    # A lone tap on a modifier arms it as a one-shot: it sends no key
+    # events itself and shifts the next letter.
     with app() as t:
         t.focus()
         fingers(t, ("down", 1, "shift"), ("up", 1), ("down", 1, "a"), ("up", 1))
-        check("A finger taps Shift", t.events, [("key", 42, 1), ("key", 42, 0), ("text", "a")])
+        check("A finger taps Shift", t.events, [("text", "A")])
 
     with app() as t:
         t.focus("test")
@@ -997,11 +1002,17 @@ def run_checks(binary, data):
             fingers(t, ("up", 3), ("down", 1, "a"), ("up", 1))
             check(f"A second finger on the {name}", (t.margin, t.events[:1], t.events[-1:]), (margin, [("text", "e")], [("text", "a")]))
 
-    # A finger that drags the keyboard has it to itself.
+    # A finger that drags the keyboard has it to itself. Only the grip
+    # moves the keyboard — border presses are just misses now. The first
+    # motion past the deadzone starts the drag and becomes its grab point.
     with app(config="x = 400\ny = 400\nwidth = 800\nheight = 300\n", screen=(1280, 800)) as t:
         t.focus()
-        fingers(t, ("down", 1, (512, 512)), ("down", 2, "a"), ("up", 2))
-        t.send("wl_touch", 2, 60, 1, 512, 512 - 50 * 256)
+        gx, gy = t.pos("grip")
+        fingers(t, ("down", 1, (gx, gy)))
+        t.send("wl_touch", 2, 60, 1, gx, gy - 13 * 256)
+        t.send("wl_touch", 3)
+        fingers(t, ("down", 2, "a"), ("up", 2))
+        t.send("wl_touch", 2, 60, 1, gx, gy - 63 * 256)
         t.send("wl_touch", 3)
         fingers(t, ("up", 1))
         t.run(0.2)
@@ -1048,8 +1059,8 @@ def run_checks(binary, data):
 
     with app() as t:
         t.focus()
-        t.click("shift", touch=True, hold=0.7)
-        t.click("shift", touch=True, hold=0.7)
+        t.click("shift", touch=True)
+        t.click("shift", touch=True)
         fingers(t, ("down", 1, "shift"))
         t.run(0.7)
         t.send("wl_touch", 4)
@@ -1145,24 +1156,31 @@ def run_checks(binary, data):
                 t.report("w")
                 t.events.clear()
                 x, y = t.pos("w")
+                gx, gy = t.pos("grip")
                 if finger:
-                    # Grab the top border at (2, 2) and drag it up a row.
-                    t.send("wl_touch", 0, 51, 53, t.ids["wl_surface"], 2, 512, 512)
+                    # Grab the move grip and drag it up a row: the motion
+                    # that crosses the deadzone is the drag's grab point.
+                    t.send("wl_touch", 0, 51, 53, t.ids["wl_surface"], 2, gx, gy)
                     t.send("wl_touch", 3)
-                    t.send("wl_touch", 2, 60, 2, 512, 512 - 50 * 256)
+                    t.send("wl_touch", 2, 60, 2, gx, gy - 13 * 256)
+                    t.send("wl_touch", 3)
+                    t.send("wl_touch", 2, 60, 2, gx, gy - 63 * 256)
                     t.send("wl_touch", 3)
                     t.send("wl_touch", 1, 52, 70, 2)
                     t.send("wl_touch", 3)
                     y += 50 * 256
                     source, top, letter = "Finger", 350, "s"
                 else:
-                    # The middle button drags W down with the pointer.
-                    t.send("wl_pointer", 3, 31, 31, 274, 1)
+                    # A left-drag on the grip moves W down with the pointer.
+                    t.point(gx, gy)
+                    t.send("wl_pointer", 3, 31, 31, 272, 1)
                     t.send("wl_pointer", 5)
-                    t.point(x, y + 50 * 256)
-                    t.send("wl_pointer", 3, 32, 36, 274, 0)
+                    t.point(gx, gy + 13 * 256)
+                    t.point(gx, gy + 63 * 256)
+                    t.send("wl_pointer", 3, 32, 36, 272, 0)
                     t.send("wl_pointer", 5)
-                    source, top, letter = "Middle button", 450, "w"
+                    t.point(x, y)
+                    source, top, letter = "Left-button", 450, "w"
                 t.run(0.2)
                 if motion:
                     t.point(x + 256, y)
@@ -1174,7 +1192,7 @@ def run_checks(binary, data):
                 )
 
     version = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=10, check=False)
-    check("--version", (version.returncode, version.stdout[:10]), (0, "nebulakeys "))
+    check("--version", (version.returncode, version.stdout[:11]), (0, "nebulakeys "))
 
     print(f"\n{total - len(failures)} passed, {len(failures)} failed")
     return int(bool(failures))

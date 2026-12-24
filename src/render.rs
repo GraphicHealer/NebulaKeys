@@ -76,7 +76,6 @@ impl Renderer {
         Renderer { font, emoji: find_emoji_font(), glyphs: HashMap::new(), glyph_bytes: 0 }
     }
 
-
     #[allow(clippy::too_many_arguments)] // drawing primitives: a rect is four numbers
     pub fn fill_round_rect(&self, pixmap: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, r: f32, color: Rgba) {
         let Some(path) = round_rect(x, y, w, h, r) else { return };

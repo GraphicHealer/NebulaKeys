@@ -219,9 +219,24 @@ fn slot_widths(span: f32, width: &[f32]) -> Vec<f32> {
 type StripItems = (Vec<(Target, f32)>, Vec<(Target, f32)>);
 fn strip_items(docked: bool, units: f32, sugg: &[f32], split: bool) -> StripItems {
     let tail: &[(Target, f32)] = if docked {
-        &[(Target::Move, 1.0), (Target::Emoji, 0.75), (Target::Numpad, 0.75), (Target::Clipboard, 0.75), (Target::Settings, 0.75), (Target::Resize, 0.75), (Target::Hide, 0.75)]
+        &[
+            (Target::Move, 1.0),
+            (Target::Emoji, 0.75),
+            (Target::Numpad, 0.75),
+            (Target::Clipboard, 0.75),
+            (Target::Settings, 0.75),
+            (Target::Resize, 0.75),
+            (Target::Hide, 0.75),
+        ]
     } else {
-        &[(Target::Move, 1.0), (Target::Emoji, 0.75), (Target::Numpad, 0.75), (Target::Clipboard, 0.75), (Target::Settings, 0.75), (Target::Hide, 0.75)]
+        &[
+            (Target::Move, 1.0),
+            (Target::Emoji, 0.75),
+            (Target::Numpad, 0.75),
+            (Target::Clipboard, 0.75),
+            (Target::Settings, 0.75),
+            (Target::Hide, 0.75),
+        ]
     };
     let tail_w: f32 = tail.iter().map(|(_, w)| w).sum();
     let mut left = vec![(Target::Esc, 1.25)];
@@ -231,8 +246,15 @@ fn strip_items(docked: bool, units: f32, sugg: &[f32], split: bool) -> StripItem
         // right — each side's slots share the space its fixed items
         // leave. The resize grip leads the right strip: it's the
         // cluster's inner edge, the corner that faces the middle gap.
-        let right_tail: &[(Target, f32)] =
-            &[(Target::Resize, 0.75), (Target::Move, 1.0), (Target::Emoji, 0.75), (Target::Numpad, 0.75), (Target::Clipboard, 0.75), (Target::Settings, 0.75), (Target::Hide, 0.75)];
+        let right_tail: &[(Target, f32)] = &[
+            (Target::Resize, 0.75),
+            (Target::Move, 1.0),
+            (Target::Emoji, 0.75),
+            (Target::Numpad, 0.75),
+            (Target::Clipboard, 0.75),
+            (Target::Settings, 0.75),
+            (Target::Hide, 0.75),
+        ];
         let left_sugg = (units / 2.0 - 1.25).max(0.0);
         let right_sugg = (units / 2.0 - right_tail.iter().map(|(_, w)| w).sum::<f32>()).max(0.0);
         let slots = sugg.len();
@@ -288,7 +310,17 @@ pub fn split_tail(row: Vec<Key>) -> Vec<Key> {
 /// sized for `pinned` (the unsplit width — the shared key scale), and
 /// the middle gap is whatever width is left.
 #[allow(clippy::too_many_arguments)]
-pub fn targets(width: f32, height: f32, function_row: bool, emoji_pane: bool, split_gap: f32, docked: bool, sugg_px: &[f32], layout: &Layout, pinned: Option<f32>) -> Vec<(Rect, Target)> {
+pub fn targets(
+    width: f32,
+    height: f32,
+    function_row: bool,
+    emoji_pane: bool,
+    split_gap: f32,
+    docked: bool,
+    sugg_px: &[f32],
+    layout: &Layout,
+    pinned: Option<f32>,
+) -> Vec<(Rect, Target)> {
     let gap = if split_gap > 0.0 && !emoji_pane { split_gap } else { 0.0 };
     // A pane's own span drives the unit — a ten-unit pad at its surface
     // width gives letter-size keys instead of squished ones.
@@ -695,7 +727,9 @@ pub fn rows(iso: bool, altgr: bool, symbols: bool) -> Layout {
             .collect(),
         // ?123 A S D F G H J K L ; ' Enter — no ?123 when the pane is off,
         // and Enter takes its width.
-        symbols.then_some(Key { code: 0, width: 1.75, kind: Kind::Symbols }).into_iter()
+        symbols
+            .then_some(Key { code: 0, width: 1.75, kind: Kind::Symbols })
+            .into_iter()
             .chain([30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40].into_iter().map(ch))
             .chain([sp(KEY_ENTER, if symbols { 2.25 } else { 4.0 }, "⏎")])
             .collect(),
@@ -732,8 +766,7 @@ pub fn common_codes() -> Vec<u16> {
 /// The `media` function row's default list, in laptop order — screen and
 /// keyboard brightness, playback, volume — keeping PrtSc/Ins/Del from the
 /// `fn` row. Evdev names, comma or space separated, `KEY_` optional.
-pub const MEDIA_ROW_DEFAULT: &str =
-    "brightnessdown brightnessup kbdillumtoggle previoussong playpause nextsong mute volumedown volumeup sysrq insert delete rfkill sleep search";
+pub const MEDIA_ROW_DEFAULT: &str = "brightnessdown brightnessup kbdillumtoggle previoussong playpause nextsong mute volumedown volumeup sysrq insert delete rfkill sleep search";
 
 /// The function row for `media` mode: `list` names what each key does,
 /// which spread to fill the row. A bare name is an evdev key; typed
@@ -748,11 +781,12 @@ pub fn media_row(list: &str) -> Vec<Key> {
         .split(',')
         .flat_map(|part| {
             let part = part.trim();
-            let typed = part
-                .split_whitespace()
-                .next()
-                .and_then(|t| t.split_once(':'))
-                .is_some_and(|(kind, _)| matches!(kind.to_ascii_lowercase().as_str(), "key" | "k" | "cmd" | "command" | "sh" | "shell" | "url" | "open" | "link" | "app" | "launch"));
+            let typed = part.split_whitespace().next().and_then(|t| t.split_once(':')).is_some_and(|(kind, _)| {
+                matches!(
+                    kind.to_ascii_lowercase().as_str(),
+                    "key" | "k" | "cmd" | "command" | "sh" | "shell" | "url" | "open" | "link" | "app" | "launch"
+                )
+            });
             if typed { vec![part.to_string()] } else { part.split_whitespace().map(String::from).collect() }
         })
         .filter_map(|entry| media_entry(&entry))
@@ -804,9 +838,18 @@ fn media_entry(entry: &str) -> Option<(u16, Kind)> {
 /// A media row key's label — the text drawn when no theme icon resolves.
 fn media_label(code: u16) -> &'static str {
     match code {
-        59 => "F1", 60 => "F2", 61 => "F3", 62 => "F4", 63 => "F5",
-        64 => "F6", 65 => "F7", 66 => "F8", 67 => "F9", 68 => "F10",
-        87 => "F11", 88 => "F12",
+        59 => "F1",
+        60 => "F2",
+        61 => "F3",
+        62 => "F4",
+        63 => "F5",
+        64 => "F6",
+        65 => "F7",
+        66 => "F8",
+        67 => "F9",
+        68 => "F10",
+        87 => "F11",
+        88 => "F12",
         KEY_SYSRQ => "PrtScn",
         KEY_INSERT => "Ins",
         KEY_DELETE => "del",
@@ -858,14 +901,28 @@ pub fn media_icon(code: u16) -> Option<&'static [&'static str]> {
         140 => &["accessories-calculator-symbolic", "accessories-calculator"],
         144 | 235 => &["system-file-manager-symbolic", "system-file-manager"],
         217 => &["system-search-symbolic", "system-search", "edit-find"],
-        224 => &["brightness-low-symbolic", "brightness-low", "low-brightness-symbolic", "low-brightness", "display-brightness-low-symbolic"],
-        225 => &["brightness-high-symbolic", "brightness-high", "high-brightness-symbolic", "high-brightness", "display-brightness-high-symbolic"],
+        224 => {
+            &["brightness-low-symbolic", "brightness-low", "low-brightness-symbolic", "low-brightness", "display-brightness-low-symbolic"]
+        }
+        225 => &[
+            "brightness-high-symbolic",
+            "brightness-high",
+            "high-brightness-symbolic",
+            "high-brightness",
+            "display-brightness-high-symbolic",
+        ],
         243 | 244 => &["display-brightness-symbolic", "video-display-brightness", "brightness-high"],
         228..=230 => &["input-keyboard-brightness", "input-keyboard-symbolic", "input-keyboard"],
         142 | 205 => &["system-suspend-symbolic", "system-suspend"],
         152 => &["system-lock-screen-symbolic", "system-lock-screen"],
         245 => &["video-display-symbolic", "video-display"],
-        247 | 238 | 246 => &["network-flightmode-on-symbolic", "transport-mode-flight", "airplane-mode-symbolic", "airplane-mode", "network-wireless-disconnected"],
+        247 | 238 | 246 => &[
+            "network-flightmode-on-symbolic",
+            "transport-mode-flight",
+            "airplane-mode-symbolic",
+            "airplane-mode",
+            "network-wireless-disconnected",
+        ],
         237 => &["network-bluetooth", "bluetooth-symbolic", "bluetooth-active", "bluetooth"],
         158 => &["go-previous-symbolic", "go-previous"],
         159 => &["go-next-symbolic", "go-next"],
@@ -877,7 +934,16 @@ pub fn media_icon(code: u16) -> Option<&'static [&'static str]> {
         226 => &["applications-multimedia-symbolic", "applications-multimedia"],
         // The screenshot convention is corner brackets / a dashed square,
         // then a camera — app logos (Spectacle) only as a last resort.
-        KEY_SYSRQ => &["transform-crop-symbolic", "transform-crop", "select-rectangular-symbolic", "select-rectangular", "camera-photo-symbolic", "camera-photo", "applets-screenshooter", "spectacle"],
+        KEY_SYSRQ => &[
+            "transform-crop-symbolic",
+            "transform-crop",
+            "select-rectangular-symbolic",
+            "select-rectangular",
+            "camera-photo-symbolic",
+            "camera-photo",
+            "applets-screenshooter",
+            "spectacle",
+        ],
         _ => return None,
     })
 }
@@ -973,10 +1039,7 @@ pub const EMOJI_TAIL: &str = "abc:1.25 ?123:1.25 space:6.75 bksp:2 left down rig
 /// A pane key's label: the emoji category icons the nav strip shows.
 /// A page suffix (`emoji-smileys-2`) labels as its category.
 pub fn pane_label(name: &str) -> &str {
-    let name = name
-        .rsplit_once('-')
-        .filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()))
-        .map_or(name, |(base, _)| base);
+    let name = name.rsplit_once('-').filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit())).map_or(name, |(base, _)| base);
     match name {
         "emoji" => "☺",
         "symbols" => "?123",
@@ -1174,7 +1237,17 @@ mod tests {
         use super::Target;
         for function_row in [false, true] {
             let (w, h) = (1000.0, super::proportional_height(1000.0, function_row, false));
-            let t = super::targets(w, h, function_row, false, 0.0, false, &[0.0; super::SUGGESTION_SLOTS], &super::rows(true, true, true), None);
+            let t = super::targets(
+                w,
+                h,
+                function_row,
+                false,
+                0.0,
+                false,
+                &[0.0; super::SUGGESTION_SLOTS],
+                &super::rows(true, true, true),
+                None,
+            );
             for (i, (a, _)) in t.iter().enumerate() {
                 for (b, _) in &t[i + 1..] {
                     let overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;

@@ -23,7 +23,8 @@ impl Icons {
         // second guess (it tracks the session theme). Both can give a
         // display name ("Breeze Dark") but the lookup keys themes by
         // directory — resolve to a real theme dir, breeze as the default.
-        let theme = kde_icon_theme().or_else(freedesktop_icons::default_theme_gtk).and_then(|n| theme_dir(&n)).or(Some("breeze".to_string()));
+        let theme =
+            kde_icon_theme().or_else(freedesktop_icons::default_theme_gtk).and_then(|n| theme_dir(&n)).or(Some("breeze".to_string()));
         Self { theme, cache: HashMap::new(), emoji: HashMap::new(), launcher: None }
     }
 
@@ -33,10 +34,7 @@ impl Icons {
         if px == 0 {
             return None;
         }
-        self.cache
-            .entry((name.to_string(), px))
-            .or_insert_with(|| render(name, px, self.theme.as_deref()))
-            .as_ref()
+        self.cache.entry((name.to_string(), px)).or_insert_with(|| render(name, px, self.theme.as_deref())).as_ref()
     }
 
     /// The session's launcher logo for the Super key — what Kickoff's
@@ -149,12 +147,8 @@ fn kde_icon_theme() -> Option<String> {
 /// `[Containments][…][Applets][…][Configuration][General]` whose applet
 /// plugin is a launcher. Kickoff accepts a theme name or an image path.
 fn launcher_icons() -> Vec<String> {
-    const PLUGINS: [&str; 4] = [
-        "org.kde.plasma.kickoff",
-        "org.kde.plasma.kickerdash",
-        "org.kde.plasma.kicker",
-        "org.kde.plasma.kickofflegacy",
-    ];
+    const PLUGINS: [&str; 4] =
+        ["org.kde.plasma.kickoff", "org.kde.plasma.kickerdash", "org.kde.plasma.kicker", "org.kde.plasma.kickofflegacy"];
     let Some(home) = std::env::var_os("HOME") else { return Vec::new() };
     let Ok(text) = std::fs::read_to_string(std::path::PathBuf::from(home).join(".config/plasma-org.kde.plasma.desktop-appletsrc")) else {
         return Vec::new();
@@ -226,4 +220,3 @@ mod tests {
         assert!(icons.any(&["klipper-symbolic", "edit-paste-symbolic", "klipper", "edit-paste"], 24).is_some());
     }
 }
-

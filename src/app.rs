@@ -367,12 +367,8 @@ type ClipRow = (Vec<String>, f32);
 type ClipLayout = (Rect, f32, f32, Vec<ClipRow>);
 
 /// The menu's modes: `(mode, split)` and the glyph drawn in its cell.
-const MODE_MENU: [(&str, bool, &str); 4] = [
-    ("floating", false, "@float"),
-    ("floating", true, "@fsplit"),
-    ("docked", false, "@dock"),
-    ("docked", true, "@split"),
-];
+const MODE_MENU: [(&str, bool, &str); 4] =
+    [("floating", false, "@float"), ("floating", true, "@fsplit"), ("docked", false, "@dock"), ("docked", true, "@split")];
 
 pub struct App {
     conn: Connection,
@@ -720,7 +716,15 @@ impl Dispatch2<WpViewport, App> for ProtocolData {
     fn event(&self, _: &mut App, _: &WpViewport, _: <WpViewport as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
 }
 impl Dispatch2<wl_region::WlRegion, App> for ProtocolData {
-    fn event(&self, _: &mut App, _: &wl_region::WlRegion, _: <wl_region::WlRegion as wayland_client::Proxy>::Event, _: &Connection, _: &QueueHandle<App>) {}
+    fn event(
+        &self,
+        _: &mut App,
+        _: &wl_region::WlRegion,
+        _: <wl_region::WlRegion as wayland_client::Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+    }
 }
 impl Dispatch2<WpFractionalScaleV1, App> for ProtocolData {
     fn event(&self, app: &mut App, _: &WpFractionalScaleV1, event: wp_fractional_scale_v1::Event, _: &Connection, _: &QueueHandle<App>) {
@@ -919,11 +923,7 @@ pub fn run(mode: Mode) -> bool {
     // auto-show, adaptive panes and the lock screen would all be dead.
     // If KWin's config names our desktop file, bounce the key so KWin
     // spawns the real instance, and get out of its way.
-    if keyboard
-        && std::env::var_os("WAYLAND_SOCKET").is_none()
-        && input_method.is_none()
-        && kde::relaunch_input_method()
-    {
+    if keyboard && std::env::var_os("WAYLAND_SOCKET").is_none() && input_method.is_none() && kde::relaunch_input_method() {
         if matches!(mode, Mode::Keyboard { force_visible: true }) {
             // A --show caller expects the keyboard; the incoming instance
             // follows start_visible, so wait for its socket and ask.
@@ -974,8 +974,8 @@ pub fn run(mode: Mode) -> bool {
         std::iter::once(data_dir())
             .chain(crate::config::system_data_dirs())
             .map(|d| d.join(name))
-        .chain(std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("../../data").join(name))))
-        .find(|path| path.exists())
+            .chain(std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("../../data").join(name))))
+            .find(|path| path.exists())
     };
     // Rendering uses the plain dictionary, never words learned from your typing.
     let learned = |name: &str| if keyboard { data_dir().join(name) } else { std::path::PathBuf::from("/dev/null") };
@@ -1100,7 +1100,8 @@ pub fn run(mode: Mode) -> bool {
                 .unwrap_or_default();
             // The 🕘 section starts with the usual suspects filling it
             // out; your own picks top the list and push them out.
-            for seed in "😂 ❤️ 🤣 😊 😍 🙏 💕 😭 😘 👍 😅 👏 🔥 ✨ 🎉 💯 🤔 😎 🥺 🙌 💀 🤷 👀 🥹 ✅ ⭐ 🎶 🌹 ☀️ 🍀 🌍".split_whitespace() {
+            for seed in "😂 ❤️ 🤣 😊 😍 🙏 💕 😭 😘 👍 😅 👏 🔥 ✨ 🎉 💯 🤔 😎 🥺 🙌 💀 🤷 👀 🥹 ✅ ⭐ 🎶 🌹 ☀️ 🍀 🌍".split_whitespace()
+            {
                 if recents.len() >= 30 {
                     break;
                 }
@@ -1536,7 +1537,8 @@ impl App {
             // A pane narrower than the letter layout takes its share of
             // the key area — the pad keeps letter-size keys, centred.
             let pane_units: f32 = self.rows.iter().map(|row| row.iter().map(|k| k.width).sum::<f32>()).fold(0.0f32, f32::max);
-            let kw = (self.config.dock_width as f32 * (pane_units / layout::UNITS).clamp(0.0, 1.0)).clamp(MIN_W as f32, (w as f32 - 2.0 * layout::PAD).max(MIN_W as f32));
+            let kw = (self.config.dock_width as f32 * (pane_units / layout::UNITS).clamp(0.0, 1.0))
+                .clamp(MIN_W as f32, (w as f32 - 2.0 * layout::PAD).max(MIN_W as f32));
             let center = ((w as f32 - kw) / 2.0).max(layout::PAD);
             let kx = (center + self.config.dock_x as f32).clamp(layout::PAD, (w as f32 - kw - layout::PAD).max(layout::PAD));
             (kx, kw)
@@ -2289,12 +2291,7 @@ impl App {
     /// The section the scrolled-to offset belongs to — the lit nav
     /// icon's name.
     fn emoji_cat_at(&self, offset: f64) -> &str {
-        self.emoji_cats
-            .iter()
-            .rev()
-            .find(|(_, start)| offset + 1e-3 >= *start as f64)
-            .map(|(n, _)| n.as_str())
-            .unwrap_or("emoji-recent")
+        self.emoji_cats.iter().rev().find(|(_, start)| offset + 1e-3 >= *start as f64).map(|(n, _)| n.as_str()).unwrap_or("emoji-recent")
     }
 
     /// The window's rect — the pad row's second cell (`0` is the rail's
@@ -2406,7 +2403,14 @@ impl App {
             y += rh;
             gr += 1;
         }
-        pixmap.draw_pixmap((win.x * f).round() as i32, (win.y * f).round() as i32, sub.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+        pixmap.draw_pixmap(
+            (win.x * f).round() as i32,
+            (win.y * f).round() as i32,
+            sub.as_ref(),
+            &tiny_skia::PixmapPaint::default(),
+            tiny_skia::Transform::identity(),
+            None,
+        );
     }
 
     /// The category rail: the section icons in a clipped column at their
@@ -2443,7 +2447,14 @@ impl App {
                 self.renderer.blit(&mut sub, img, (pw as f32 - iw) / 2.0, y + (cell - ih) / 2.0);
             }
         }
-        pixmap.draw_pixmap((rail.x * f).round() as i32, (rail.y * f).round() as i32, sub.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+        pixmap.draw_pixmap(
+            (rail.x * f).round() as i32,
+            (rail.y * f).round() as i32,
+            sub.as_ref(),
+            &tiny_skia::PixmapPaint::default(),
+            tiny_skia::Transform::identity(),
+            None,
+        );
     }
     /// shows, deduped and capped.
     fn record_emoji(&mut self, emoji: &str) {
@@ -2529,12 +2540,7 @@ impl App {
             let first_row = usize::from(self.config.function_row);
             // The pane's own width — the function row rides on top but
             // doesn't count.
-            let units = self
-                .rows
-                .iter()
-                .skip(first_row)
-                .map(|row| row.iter().map(|k| k.width).sum::<f32>())
-                .fold(0.0f32, f32::max);
+            let units = self.rows.iter().skip(first_row).map(|row| row.iter().map(|k| k.width).sum::<f32>()).fold(0.0f32, f32::max);
             if units <= 0.0 || units >= layout::UNITS * 0.85 {
                 None
             } else {
@@ -2545,7 +2551,8 @@ impl App {
                 // letter aspect), so pad keys look like letter keys — and
                 // its width falls out at about half the board.
                 let row_unit = (self.config.height as f32 - 2.0 * layout::PAD) / pane_weights;
-                let unit = row_unit * (self.config.width as f32 - 2.0 * layout::PAD) / layout::UNITS * alpha_weights / (self.config.height as f32 - 2.0 * layout::PAD).max(1.0);
+                let unit = row_unit * (self.config.width as f32 - 2.0 * layout::PAD) / layout::UNITS * alpha_weights
+                    / (self.config.height as f32 - 2.0 * layout::PAD).max(1.0);
                 let min_unit = (MIN_W as f32 - 2.0 * layout::PAD) / layout::UNITS * alpha_weights / pane_weights;
                 Some((
                     (units * unit + 2.0 * layout::PAD).round().max(units * min_unit + 2.0 * layout::PAD) as u32,
@@ -2613,7 +2620,9 @@ impl App {
     /// literal glyph — its base, and it has no shifted form.
     fn alternates(&mut self, code: u16, text: Option<String>) -> (Vec<AltItem>, Option<usize>) {
         // An arrow's hold alternate is its nav key: a pick emits the code.
-        if self.config.arrow_nav && let Some(nav) = layout::nav_key(code) {
+        if self.config.arrow_nav
+            && let Some(nav) = layout::nav_key(code)
+        {
             return (vec![AltItem { label: layout::nav_label(code).to_string(), code: Some(nav) }], Some(0));
         }
         let Some(km) = self.keymap.as_mut() else { return (Vec::new(), None) };
@@ -2894,7 +2903,14 @@ impl App {
         let (w, _) = self.size();
         let mid = w as f32 / 2.0;
         let left_end = self.hits.iter().filter(|(r, _)| r.x + r.w <= mid).map(|(r, _)| r.x + r.w + layout::KEY_GAP).fold(0.0, f32::max);
-        let right_start = self.hits.iter().filter(|(r, _)| r.x >= mid).map(|(r, _)| r.x - layout::KEY_GAP).fold(f32::MAX, f32::min).min(w as f32).max(left_end);
+        let right_start = self
+            .hits
+            .iter()
+            .filter(|(r, _)| r.x >= mid)
+            .map(|(r, _)| r.x - layout::KEY_GAP)
+            .fold(f32::MAX, f32::min)
+            .min(w as f32)
+            .max(left_end);
         Some((left_end, right_start))
     }
 
@@ -2963,7 +2979,9 @@ impl App {
         let split = self.split_active();
         if split != self.split_tail {
             self.split_tail = split;
-            if self.pane_active.is_none() && let Some(tail) = self.rows.rows.last_mut() {
+            if self.pane_active.is_none()
+                && let Some(tail) = self.rows.rows.last_mut()
+            {
                 *tail = if split {
                     layout::split_tail(self.alpha.rows.last().cloned().unwrap_or_default())
                 } else {
@@ -2993,12 +3011,16 @@ impl App {
         let chip = self.chip_slot();
         let mut sugg_px = Vec::with_capacity(self.suggestion_slots());
         for i in 0..self.suggestion_slots() {
-            let text = if i == chip && let Some((code, kind, c)) = self.typing.alt_code() {
+            let text = if i == chip
+                && let Some((code, kind, c)) = self.typing.alt_code()
+            {
                 match kind {
                     crate::typing::AltKind::Hex => format!("U+{code:04X} → {c}"),
                     _ => format!("{code} → {c}"),
                 }
-            } else if i == chip && let Some(text) = self.clipboard_chip() {
+            } else if i == chip
+                && let Some(text) = self.clipboard_chip()
+            {
                 // Icon + the copy's first line; the icon runs ~1.75× the
                 // strip text size.
                 let preview: String = text.lines().next().unwrap_or_default().trim().chars().take(48).collect();
@@ -3009,7 +3031,17 @@ impl App {
             };
             sugg_px.push(self.renderer.text_width(&text, px) + 8.0);
         }
-        self.hits = layout::targets(kw, h, self.config.function_row, emoji_pane, split_gap, docked || pinned.is_some(), &sugg_px, &self.rows, pinned);
+        self.hits = layout::targets(
+            kw,
+            h,
+            self.config.function_row,
+            emoji_pane,
+            split_gap,
+            docked || pinned.is_some(),
+            &sugg_px,
+            &self.rows,
+            pinned,
+        );
         if kx != 0.0 {
             for (rect, _) in &mut self.hits {
                 rect.x += kx;
@@ -3019,7 +3051,9 @@ impl App {
         // On the lock screen KWin places the keyboard and shows or hides it,
         // so the grip, × and the resize corner aren't drawn.
         if self.locked() {
-            self.hits.retain(|&(_, target)| !matches!(target, Target::Move | Target::Hide | Target::Resize | Target::Settings | Target::Numpad | Target::Clipboard));
+            self.hits.retain(|&(_, target)| {
+                !matches!(target, Target::Move | Target::Hide | Target::Resize | Target::Settings | Target::Numpad | Target::Clipboard)
+            });
         }
         // A queued tour starts once live hit rects exist — never on the
         // lock screen, whose hits are stripped anyway.
@@ -3027,10 +3061,80 @@ impl App {
             self.tutorial_want = false;
             self.start_tutorial();
         }
+        // The smoke harness clicks real hit geometry: `NK_HIT_DUMP` names
+        // a file that gets one `name cx cy` line per live hit rect.
+        if let Some(dump) = std::env::var_os("NK_HIT_DUMP") {
+            self.dump_hits(std::path::Path::new(&dump));
+        }
     }
 
-    /// What a point presses. Keys keep their gap only visually: each side
-    /// claims half of it, so neighbouring hit areas meet in the middle.
+    /// One `name cx cy` line per live hit rect — the name is the harness's
+    /// vocabulary: the keymap's label for characters, `sugg:N` for the
+    /// slot showing suggestion N, and the strip targets by name.
+    fn dump_hits(&mut self, path: &std::path::Path) {
+        let centre_taken = self.typing.alt_code().is_some() || self.clipboard_chip().is_some();
+        let slots = self.suggestion_slots();
+        let mut out = String::new();
+        for (rect, target) in self.hits.clone() {
+            let name = match target {
+                Target::Suggestion(slot) => layout::suggestion_index(slot, slots, centre_taken).map(|i| format!("sugg:{i}")),
+                Target::Key(r, i) => self.rows.get(r).and_then(|row| row.get(i)).cloned().map(|key| self.hit_key_name(&key)),
+                _ => Some(self.hit_target_name(target)),
+            };
+            if let Some(name) = name {
+                out += &format!("{} {} {}\n", name, (rect.x + rect.w / 2.0) as i32, (rect.y + rect.h / 2.0) as i32);
+            }
+        }
+        let _ = std::fs::write(path, out);
+    }
+
+    /// A strip target's harness name.
+    fn hit_target_name(&self, target: Target) -> String {
+        match target {
+            Target::Esc => "esc".into(),
+            Target::Move => "move".into(),
+            Target::Resize => "resize".into(),
+            Target::Settings => "gear".into(),
+            Target::Emoji => "emoji".into(),
+            Target::Numpad => "numpad".into(),
+            Target::Clipboard => "clipboard".into(),
+            Target::Hide => "hide".into(),
+            Target::EmojiRail => "emoji-rail".into(),
+            Target::EmojiCat(cat) => format!("cat:{cat}"),
+            Target::EmojiCell(r, c) => format!("cell:{r},{c}"),
+            _ => format!("{target:?}"),
+        }
+    }
+
+    /// A key's harness name: the character it types, or the evdev code's
+    /// well-known name for the special and modifier keys.
+    fn hit_key_name(&mut self, key: &Key) -> String {
+        match &key.kind {
+            Kind::Char => self.keymap.as_mut().and_then(|km| km.label(key.code, false, false)).unwrap_or_else(|| key.code.to_string()),
+            Kind::Space => "space".into(),
+            Kind::Symbols => if self.pane_active.is_some() { "abc" } else { "?123" }.into(),
+            Kind::Pane(name) => name.clone(),
+            Kind::Text(text) => text.clone(),
+            Kind::Resize => "resize".into(),
+            _ => match key.code {
+                c if layout::is_shift(c) => "shift",
+                c if layout::is_ctrl(c) => "ctrl",
+                layout::MOD_ALT_L => "alt",
+                layout::MOD_ALT_R => "altgr",
+                c if layout::is_super(c) => "super",
+                layout::KEY_BACKSPACE => "bk",
+                layout::KEY_ENTER => "enter",
+                layout::KEY_TAB => "tab",
+                layout::KEY_LEFT => "left",
+                layout::KEY_RIGHT => "right",
+                layout::KEY_UP => "up",
+                layout::KEY_DOWN => "down",
+                layout::KEY_FN => "fn",
+                _ => "key",
+            }
+            .into(),
+        }
+    }
     fn hit(&self, (px, py): (f64, f64)) -> Option<Target> {
         let target = self.hits.iter().find(|(r, _)| r.grown(layout::KEY_GAP / 2.0).contains(px as f32, py as f32)).map(|hit| hit.1)?;
         // The emoji pane's window pad isn't a key — the point maps into
@@ -3203,11 +3307,7 @@ impl App {
 
     /// The buffer's pixels per logical unit (fractional when offered).
     fn draw_scale(&self) -> f32 {
-        if self.fractional.is_some() && self.scale120 > 0 {
-            self.scale120 as f32 / 120.0
-        } else {
-            self.scale.max(1) as f32
-        }
+        if self.fractional.is_some() && self.scale120 > 0 { self.scale120 as f32 / 120.0 } else { self.scale.max(1) as f32 }
     }
 
     /// Text size from the panel's row unit — a normal key's height (see
@@ -3542,12 +3642,16 @@ impl App {
                 Target::Suggestion(i) => {
                     small = true;
                     // A running altcode previews its char in the strip.
-                    let label = if i == self.chip_slot() && let Some((code, kind, c)) = self.typing.alt_code() {
+                    let label = if i == self.chip_slot()
+                        && let Some((code, kind, c)) = self.typing.alt_code()
+                    {
                         match kind {
                             crate::typing::AltKind::Hex => format!("U+{code:04X} → {c}"),
                             _ => format!("{code} → {c}"),
                         }
-                    } else if i == self.chip_slot() && let Some(text) = self.clipboard_chip() {
+                    } else if i == self.chip_slot()
+                        && let Some(text) = self.clipboard_chip()
+                    {
                         // The paste chip: icon + the copy's first line,
                         // ellipsized to the tile at the suggestions'
                         // size — text_centered would shrink it instead.
@@ -3561,7 +3665,9 @@ impl App {
                         while preview.len() > 1 && self.renderer.text_width(&preview, px) + ellip > avail {
                             preview.pop();
                         }
-                        if cut { preview.push('…'); }
+                        if cut {
+                            preview.push('…');
+                        }
                         if preview.is_empty() { "…".to_string() } else { preview }
                     } else {
                         self.visible_suggestion(i).cloned().unwrap_or_default()
@@ -3638,7 +3744,9 @@ impl App {
             if hovered && !empty_suggestion {
                 self.renderer.stroke_round_rect(pixmap, x + 0.5, y + 0.5, w - 1.0, h - 1.0, 6.0 * f, 1.0 * f, p.accent);
             }
-            if label == "Super" && let Some(icon) = &super_icon {
+            if label == "Super"
+                && let Some(icon) = &super_icon
+            {
                 let ix = x + (w - icon.width() as f32) / 2.0;
                 let iy = y + (h - icon.height() as f32) / 2.0;
                 self.renderer.blit(pixmap, icon, ix, iy);
@@ -3651,7 +3759,9 @@ impl App {
             if let Target::Key(r, i) = target {
                 let names: Vec<String> = match &self.rows[r][i].kind {
                     Kind::Action(action) => action.icon_names().into_iter().map(str::to_string).collect(),
-                    _ if r == 0 && media_shown => layout::media_icon(self.rows[r][i].code).map(|names| names.iter().map(|s| s.to_string()).collect()).unwrap_or_default(),
+                    _ if r == 0 && media_shown => layout::media_icon(self.rows[r][i].code)
+                        .map(|names| names.iter().map(|s| s.to_string()).collect())
+                        .unwrap_or_default(),
                     _ => Vec::new(),
                 };
                 let refs: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -3792,16 +3902,39 @@ impl App {
                         self.renderer.line(&mut sub, (6.0 * f, dy), (w - 6.0 * f, dy), 1.5 * f, p.text_dim);
                     }
                     if self.clip_down == Some(i) {
-                        self.renderer.fill_round_rect(&mut sub, 2.0 * f, ry - layout::PAD * 0.4 * f, w - 4.0 * f, rh * f - layout::PAD * 0.7 * f, 4.0 * f, p.key_hover);
+                        self.renderer.fill_round_rect(
+                            &mut sub,
+                            2.0 * f,
+                            ry - layout::PAD * 0.4 * f,
+                            w - 4.0 * f,
+                            rh * f - layout::PAD * 0.7 * f,
+                            4.0 * f,
+                            p.key_hover,
+                        );
                     }
                     let ink = if self.clip_menu.as_ref().is_some_and(|v| v.is_empty()) { p.text_dim } else { p.text };
                     for line in lines {
-                        self.renderer.text(&mut sub, line, CLIP_PAD * f, ry + line_h * f / 2.0, w - CLIP_PAD * 2.0 * f, font_px * CLIP_FONT, ink);
+                        self.renderer.text(
+                            &mut sub,
+                            line,
+                            CLIP_PAD * f,
+                            ry + line_h * f / 2.0,
+                            w - CLIP_PAD * 2.0 * f,
+                            font_px * CLIP_FONT,
+                            ink,
+                        );
                         ry += line_h * f;
                     }
                     ry += (rh - lines.len() as f32 * line_h) * f;
                 }
-                pixmap.draw_pixmap(x.round() as i32, y.round() as i32, sub.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+                pixmap.draw_pixmap(
+                    x.round() as i32,
+                    y.round() as i32,
+                    sub.as_ref(),
+                    &tiny_skia::PixmapPaint::default(),
+                    tiny_skia::Transform::identity(),
+                    None,
+                );
             }
             self.renderer.stroke_round_rect(pixmap, x + 0.5, y + 0.5, w - 1.0, h - 1.0, 8.0 * f, 1.0 * f, p.text_dim);
             // The scrollbar: thumb sized to the visible share, on the
@@ -3822,7 +3955,16 @@ impl App {
             let (x, y, w, h) = (t.card.x * f, t.card.y * f, t.card.w * f, t.card.h * f);
             if let Some(a) = t.anchor {
                 let g = 3.0 * f;
-                self.renderer.stroke_round_rect(pixmap, a.x * f - g, a.y * f - g, a.w * f + 2.0 * g, a.h * f + 2.0 * g, 6.0 * f, 1.5 * f, p.accent);
+                self.renderer.stroke_round_rect(
+                    pixmap,
+                    a.x * f - g,
+                    a.y * f - g,
+                    a.w * f + 2.0 * g,
+                    a.h * f + 2.0 * g,
+                    6.0 * f,
+                    1.5 * f,
+                    p.accent,
+                );
                 // The tail: a wedge from the card's near edge to the ring.
                 let ax = (a.x + a.w / 2.0).clamp(t.card.x + 16.0, t.card.x + t.card.w - 16.0) * f;
                 let points = if t.below {
@@ -3837,7 +3979,15 @@ impl App {
             let inner = (t.card.w - TOUR_PAD * 2.0) * f;
             self.renderer.text(pixmap, TUTORIAL[step].title, (t.card.x + TOUR_PAD) * f, t.title_y * f, inner, font_px * TOUR_TITLE, p.text);
             for (i, line) in t.body.iter().enumerate() {
-                self.renderer.text(pixmap, line, (t.card.x + TOUR_PAD) * f, (t.body_y + i as f32 * t.body_lh) * f, inner, font_px * TOUR_BODY, p.text);
+                self.renderer.text(
+                    pixmap,
+                    line,
+                    (t.card.x + TOUR_PAD) * f,
+                    (t.body_y + i as f32 * t.body_lh) * f,
+                    inner,
+                    font_px * TOUR_BODY,
+                    p.text,
+                );
             }
             let last = step == TUTORIAL.len() - 1;
             let next = if matches!(TUTORIAL[step].anchor, TutorialAnchor::LoginScreen) {
@@ -3939,7 +4089,11 @@ impl App {
                     let tip = (cx + dx * r, cy + dy * r);
                     let base = (tip.0 - dx * head_len, tip.1 - dy * head_len);
                     let (px, py) = (-dy, dx);
-                    self.renderer.fill_polygon(pixmap, &[tip, (base.0 + px * head_half, base.1 + py * head_half), (base.0 - px * head_half, base.1 - py * head_half)], dim);
+                    self.renderer.fill_polygon(
+                        pixmap,
+                        &[tip, (base.0 + px * head_half, base.1 + py * head_half), (base.0 - px * head_half, base.1 - py * head_half)],
+                        dim,
+                    );
                 }
                 self.renderer.line(pixmap, (cx, cy - r * 0.55), (cx, cy + r * 0.55), 1.6 * f, dim);
                 self.renderer.line(pixmap, (cx - r * 0.55, cy), (cx + r * 0.55, cy), 1.6 * f, dim);
@@ -3975,7 +4129,13 @@ impl App {
                 // A floating window: outlined box with a title line.
                 let (bw, bh) = (r * 1.5, r * 1.1);
                 self.renderer.stroke_round_rect(pixmap, cx - bw / 2.0, cy - bh / 2.0, bw, bh, r * 0.18, 1.6 * f, ink);
-                self.renderer.line(pixmap, (cx - bw / 2.0, cy - bh / 2.0 + bh * 0.3), (cx + bw / 2.0, cy - bh / 2.0 + bh * 0.3), 1.2 * f, ink);
+                self.renderer.line(
+                    pixmap,
+                    (cx - bw / 2.0, cy - bh / 2.0 + bh * 0.3),
+                    (cx + bw / 2.0, cy - bh / 2.0 + bh * 0.3),
+                    1.2 * f,
+                    ink,
+                );
             }
             "@dock" => {
                 // A bar at the screen's bottom edge.
@@ -4149,7 +4309,9 @@ impl App {
         self.press_typed = None;
         // On the lock screen KWin places the keyboard and shows or hides it:
         // the grip, the resize corner and × do nothing there.
-        if self.locked() && matches!(target, Target::Move | Target::Resize | Target::Hide | Target::Settings | Target::Numpad | Target::Clipboard) {
+        if self.locked()
+            && matches!(target, Target::Move | Target::Resize | Target::Hide | Target::Settings | Target::Numpad | Target::Clipboard)
+        {
             return;
         }
         self.pressed = Some(target);
@@ -4353,19 +4515,29 @@ impl App {
                 // Free resize with a right-drag; a second tap inside the
                 // window resets to the default size instead. On-screen
                 // modifiers are for typing and don't change what it does.
-                let double = button == BTN_LEFT && self.resize_tap_at.is_some_and(|at| at.elapsed() < Duration::from_millis(self.config.caps_double_tap_ms));
+                let double = button == BTN_LEFT
+                    && self.resize_tap_at.is_some_and(|at| at.elapsed() < Duration::from_millis(self.config.caps_double_tap_ms));
                 self.resize_tap_at = Some(Instant::now());
                 if double {
                     self.pressed = None;
                     self.reset_size();
                 } else {
                     self.drag = Some(if self.docked() && !self.locked() {
-                        Drag::Dock { start_local: self.pointer_pos, start_size: (self.config.dock_width, self.config.height), split: self.split_active() }
+                        Drag::Dock {
+                            start_local: self.pointer_pos,
+                            start_size: (self.config.dock_width, self.config.height),
+                            split: self.split_active(),
+                        }
                     } else {
                         // The drag measures from the drawn surface — on
                         // an adaptive pane that's the pane size, not the
                         // base config's.
-                        Drag::Resize { start_local: self.pointer_pos, start_size: self.size(), start_w: self.config.width as f32, free: button == BTN_RIGHT }
+                        Drag::Resize {
+                            start_local: self.pointer_pos,
+                            start_size: self.size(),
+                            start_w: self.config.width as f32,
+                            free: button == BTN_RIGHT,
+                        }
                     });
                 }
             }
@@ -4887,7 +5059,10 @@ impl App {
         if let Some(drag) = self.drag.take() {
             // Only position/size drags write the config back; an emoji
             // scroll changes nothing about where the surface sits.
-            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. } | Drag::DockMove { .. });
+            self.config_dirty = matches!(
+                drag,
+                Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. } | Drag::DockMove { .. }
+            );
         }
         // The clipboard key's tap: the hold already opened Klipper — a
         // release still on the key fetches the recent-items picker.
@@ -4924,7 +5099,10 @@ impl App {
         if let Some(drag) = self.drag.take() {
             // Only position/size drags write the config back; an emoji
             // scroll changes nothing about where the surface sits.
-            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. } | Drag::DockMove { .. });
+            self.config_dirty = matches!(
+                drag,
+                Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. } | Drag::DockMove { .. }
+            );
         }
         self.pressed = None;
         self.hover = None;
@@ -4997,7 +5175,10 @@ impl App {
         if let Some(drag) = self.drag.take() {
             // Only position/size drags write the config back; an emoji
             // scroll changes nothing about where the surface sits.
-            self.config_dirty = matches!(drag, Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. } | Drag::DockMove { .. });
+            self.config_dirty = matches!(
+                drag,
+                Drag::Move { .. } | Drag::MoveAbsolute { .. } | Drag::Resize { .. } | Drag::Dock { .. } | Drag::DockMove { .. }
+            );
         }
         self.pressed = None;
         self.dirty = true;
@@ -5052,10 +5233,12 @@ impl App {
                 // The grip is the right cluster's inner edge: toward the
                 // middle grows the clusters — `dock_width`, the key scale
                 // the whole dock shares. The middle gap is what's left.
-                self.config.dock_width = (start_size.0 as f32 - dx).round().clamp(MIN_W as f32, (ow as f32 - layout::KEY_GAP).max(MIN_W as f32)) as u32;
+                self.config.dock_width =
+                    (start_size.0 as f32 - dx).round().clamp(MIN_W as f32, (ow as f32 - layout::KEY_GAP).max(MIN_W as f32)) as u32;
             } else if self.config.dock_layout != "full" {
                 // Centred: a pixel sideways grows the key area on both sides.
-                self.config.dock_width = (start_size.0 as f32 + 2.0 * dx).round().clamp(MIN_W as f32, (ow as f32 - 2.0 * layout::PAD).max(MIN_W as f32)) as u32;
+                self.config.dock_width =
+                    (start_size.0 as f32 + 2.0 * dx).round().clamp(MIN_W as f32, (ow as f32 - 2.0 * layout::PAD).max(MIN_W as f32)) as u32;
             }
             self.config.height = (start_size.1 as f32 - dy).round().clamp(MIN_H as f32, (oh as f32 * 0.75).max(MIN_H as f32)) as u32;
             self.layout_hits();
@@ -5270,7 +5453,9 @@ impl App {
             // the clusters (`config.width`, the scale the whole board
             // shares), the gap is what's left; up/down moves the top
             // edge, hard-capped at the screen's top.
-            self.config.width = (start_w - (target.0 - start_size.0 as f32)).clamp(MIN_W as f32, (ow as f32 - layout::KEY_GAP).max(MIN_W as f32)).round() as u32;
+            self.config.width = (start_w - (target.0 - start_size.0 as f32))
+                .clamp(MIN_W as f32, (ow as f32 - layout::KEY_GAP).max(MIN_W as f32))
+                .round() as u32;
             // Pointer coords are surface-local and the band grows from the
             // top edge: a realized growth shifts every local y down by the
             // same amount. Compensating with the current height keeps the
@@ -5290,7 +5475,10 @@ impl App {
         // they sit above its adaptive size, so scale the bounds into the
         // pane's surface space along the config axis each derives from.
         let min = if let Some((aw, ah)) = self.adaptive_size {
-            let scale = |m: u32, a: u32, b: u32| (m as f32 - 2.0 * layout::PAD) * (a as f32 - 2.0 * layout::PAD) / (b as f32 - 2.0 * layout::PAD).max(1.0) + 2.0 * layout::PAD;
+            let scale = |m: u32, a: u32, b: u32| {
+                (m as f32 - 2.0 * layout::PAD) * (a as f32 - 2.0 * layout::PAD) / (b as f32 - 2.0 * layout::PAD).max(1.0)
+                    + 2.0 * layout::PAD
+            };
             (scale(MIN_W, aw, self.config.width), scale(MIN_H, ah, self.config.height))
         } else {
             (MIN_W as f32, MIN_H as f32)

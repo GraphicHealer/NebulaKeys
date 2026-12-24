@@ -130,10 +130,15 @@ bad_bin() {
 setup() {
     pkg="$work/pkg"
     rm -rf "$pkg" "$work/home" "$work/system"
-    mkdir -p "$pkg/data" "$pkg/install" "$work/home" "$work/system"
-    cp "$repo/install/install.sh" "$repo/install/70-nebulakeys-uinput.rules" "$pkg/install/"
+    mkdir -p "$pkg/data" "$pkg/install" "$pkg/layouts" "$pkg/assets/emoji" "$work/home" "$work/system"
+    cp "$repo/install/install.sh" "$repo/install/70-nebulakeys-uinput.rules" "$repo/install/nebulakeys-login-screen" \
+        "$repo/install/com.graphichealer.NebulaKeys.policy" "$repo/install/plasma-login-nebulakeys.conf" "$pkg/install/"
     echo "hello 100" > "$pkg/data/words.txt"
     echo "how are:1" > "$pkg/data/next.txt"
+    # install.sh globs these — empty folders make `install` fail.
+    echo "test" > "$pkg/layouts/symbols.txt"
+    echo "test" > "$pkg/assets/emoji/1f600.svg"
+    echo "test" > "$pkg/assets/emoji/NOTICE.txt"
     case $1 in good) good_bin "$pkg/nebulakeys" ;; bad) bad_bin "$pkg/nebulakeys" ;; esac
     export HOME="$work/home" FAKE_SYSTEM_CONFIG="$work/system" FAKE_KWIN="$work/kwin"
     unset FAKE_KWIN_OFF FAKE_STUCK FAKE_REJECT_IM NEBULAKEYS_SYSROOT
@@ -144,8 +149,16 @@ setup() {
     desktop="$HOME/.local/share/applications/nebulakeys.desktop"
 }
 # Run the installer (stdin closed, so no install-scope prompt), then give
-# KWin its turn.
-install_sh() { "$pkg/install/install.sh" "$@" < /dev/null > "$work/out" 2>&1; local status=$?; sleep 0; return $status; }
+# KWin its turn. These checks are all user installs: --system is the new
+# default, so pass --user on plain installs. Uninstalls auto-detect the
+# scope, and --udev/--login-screen take none.
+install_sh() {
+    case " $* " in
+        *" --system "*|*" --user "*|*" --uninstall "*|*" --udev "*|*" --login-screen "*) ;;
+        *) set -- "$@" --user ;;
+    esac
+    "$pkg/install/install.sh" "$@" < /dev/null > "$work/out" 2>&1; local status=$?; sleep 0; return $status;
+}
 # Whether KWin runs the installed binary.
 kwin_runs_installed() { [ -f "$FAKE_KWIN/running" ] && [ "$(cat "$FAKE_KWIN/running")" = "$(sha256sum < "$HOME/.local/bin/nebulakeys")" ]; }
 im() { kreadconfig6 --file kwinrc --group Wayland --key InputMethod; }

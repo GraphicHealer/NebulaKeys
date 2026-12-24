@@ -20,8 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # libxkbcommon to link. The tests type through real layouts (xkb-data)
-      # and real dead keys (libX11's compose tables, libx11-data).
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev pkg-config xkb-data libx11-data
+      # and real dead keys (libX11's compose tables, libx11-data). The icon
+      # test needs a real icon theme present (breeze-icon-theme).
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev pkg-config xkb-data libx11-data breeze-icon-theme
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.toolchain }}
