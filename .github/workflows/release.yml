@@ -31,6 +31,9 @@ jobs:
           - { runner: ubuntu-24.04-arm, arch: aarch64 }
     steps:
       - uses: actions/checkout@v7
+      # The tag is the version: rewrite every version site from it
+      # in-tree so the artifacts carry it, without a hand-edited bump.
+      - run: install/bump-version.sh "${{ github.ref_name }}"
       # The packaging scripts build inside distro containers — podman is
       # the container runner everywhere, CI included.
       - run: sudo apt-get update && sudo apt-get install -y podman
@@ -76,6 +79,9 @@ jobs:
           pattern: packages-*
           path: dist
           merge-multiple: true
+      # Commit the tag's version bump to main so the repo reflects what
+      # shipped (the tag itself was built with an in-tree bump).
+      - run: install/bump-version.sh "${{ github.ref_name }}"
       - run: sudo apt-get update && sudo apt-get install -y podman
       - run: install/repo.sh
         env:
@@ -84,7 +90,7 @@ jobs:
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/repo
+          git add -A ':!dist'
           git diff --cached --quiet ||
-            git commit -m "Update package repositories for ${{ github.ref_name }}"
+            git commit -m "Bump to ${{ github.ref_name }} and update package repositories"
           git push
