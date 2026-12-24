@@ -1,3 +1,9 @@
+nebulakeys (0.7.0-1) unstable; urgency=medium
+
+  * Login-screen support (Plasma Login Manager) and native distro packages.
+
+ -- GraphicHealer <noreply@graphichealer.com>  Thu, 24 Dec 2026 17:36:00 -0500
+
 nebulakeys (0.6.2-1) unstable; urgency=medium
 
   * First packaged release.
