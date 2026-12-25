@@ -514,8 +514,9 @@
       <ol class="steps two">
         <li>
           <h3>Download the package</h3>
-          <p>The x86_64 rpm, built on Fedora. arm64 builds and older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
-          <a class="go" data-asset-rpm data-label="Download NebulaKeys %v (.rpm)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1.fc43.x86_64.rpm">Download NebulaKeys 0.7.6 (.rpm)</a>
+          <p>The x86_64 rpm, built on Fedora. Older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
+          <a class="go" data-asset-rpm data-label="Download NebulaKeys %v (x86_64 .rpm)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1.fc43.x86_64.rpm">Download NebulaKeys 0.7.6 (x86_64 .rpm)</a>
+          <p class="fine-print">On an ARM machine (aarch64): <a data-asset-rpm-arm64 href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1.fc43.aarch64.rpm">download the aarch64 rpm instead</a>.</p>
         </li>
         <li>
           <h3>Install it</h3>
@@ -547,8 +548,9 @@ EOF</code></pre></div>
       <ol class="steps two">
         <li>
           <h3>Download the package</h3>
-          <p>The amd64 deb. arm64 builds and older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
-          <a class="go" data-asset-deb data-label="Download NebulaKeys %v (.deb)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6_amd64.deb">Download NebulaKeys 0.7.6 (.deb)</a>
+          <p>The amd64 deb. Older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
+          <a class="go" data-asset-deb data-label="Download NebulaKeys %v (amd64 .deb)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6_amd64.deb">Download NebulaKeys 0.7.6 (amd64 .deb)</a>
+          <p class="fine-print">On an ARM machine (arm64): <a data-asset-deb-arm64 href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6_arm64.deb">download the arm64 deb instead</a>.</p>
         </li>
         <li>
           <h3>Install it</h3>
@@ -577,7 +579,7 @@ sudo apt update</code></pre></div>
         <li>
           <h3>Download the package</h3>
           <p>The x86_64 package — or build it yourself from the PKGBUILD in the source tree. Older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
-          <a class="go" data-asset-arch data-label="Download NebulaKeys %v (.pkg.tar.zst)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1-x86_64.pkg.tar.zst">Download NebulaKeys 0.7.6 (.pkg.tar.zst)</a>
+          <a class="go" data-asset-arch data-label="Download NebulaKeys %v (x86_64 .pkg.tar.zst)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1-x86_64.pkg.tar.zst">Download NebulaKeys 0.7.6 (x86_64 .pkg.tar.zst)</a>
           <p class="fine-print">pacman verifies package signatures, so also download the matching <code>.sig</code> file (next to the package on the releases page) into the same folder.</p>
         </li>
         <li>
@@ -876,7 +878,7 @@ cd nebulakeys &amp;&amp;
   // someone has already used the download or copied the commands.
   let releaseChosen = false;
   const keepRelease = () => { releaseChosen = true; };
-  for (const el of document.querySelectorAll('[data-asset], [data-asset-rpm], [data-asset-deb], [data-asset-arch], #p-release .code')) {
+  for (const el of document.querySelectorAll('[data-asset], [data-asset-rpm], [data-asset-rpm-arm64], [data-asset-deb], [data-asset-deb-arm64], [data-asset-arch], #p-release .code')) {
     for (const event of ['pointerdown', 'click', 'contextmenu', 'copy']) {
       el.addEventListener(event, keepRelease);
     }
@@ -898,10 +900,12 @@ cd nebulakeys &amp;&amp;
       for (const el of document.querySelectorAll('[data-tarball]')) el.textContent = a.name;
       for (const el of document.querySelectorAll('[data-folder]')) el.textContent = a.name.replace(/\.tar\.gz$/, '');
       // The package tabs link straight at their format's release asset —
-      // x86_64 here; the repos carry both arches.
+      // both arches here; Arch stays x86_64-only.
       const fmt = {
         'asset-rpm': /x86_64\.rpm$/,
+        'asset-rpm-arm64': /aarch64\.rpm$/,
         'asset-deb': /_amd64\.deb$/,
+        'asset-deb-arm64': /_arm64\.deb$/,
         'asset-arch': /x86_64\.pkg\.tar\.zst$/,
       };
       for (const [attr, re] of Object.entries(fmt)) {
