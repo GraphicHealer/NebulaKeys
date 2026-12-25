@@ -53,13 +53,31 @@ jobs:
     name: Release assets
     needs: packages
     runs-on: ubuntu-24.04
+    env:
+      NK_REPO_GPG_KEY: ${{ secrets.NK_REPO_GPG_KEY }}
+      NK_REPO_GPG_PASSPHRASE: ${{ secrets.NK_REPO_GPG_PASSPHRASE }}
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v6
         with:
           pattern: packages-*
           path: dist
           merge-multiple: true
-      # No checkout here — gh gets its repo from -R, not a .git dir.
+      # Sign every signable artifact before upload: rpmsign embeds in
+      # the rpm, detached .sig for deb / pkg.tar.zst / tarball.
+      - run: sudo apt-get update && sudo apt-get install -y podman
+      - run: >
+          podman run --rm -v "$PWD/dist:/dist:Z" -v "$PWD/install:/sign:ro,Z"
+          -e NK_REPO_GPG_KEY -e NK_REPO_GPG_PASSPHRASE
+          docker.io/library/fedora:43 bash -ec
+          'dnf install -q -y rpm-sign gnupg2 >/dev/null && bash /sign/sign-rpms.sh /dist'
+      - run: >
+          podman run --rm -v "$PWD/dist:/dist:Z" -v "$PWD/install:/sign:ro,Z"
+          -e NK_REPO_GPG_KEY -e NK_REPO_GPG_PASSPHRASE
+          docker.io/library/debian:trixie bash -ec
+          'apt-get update -qq && apt-get install -qq -y --no-install-recommends gnupg >/dev/null
+          && bash /sign/sign-files.sh /dist'
+      # gh gets its repo from -R, not a .git dir.
       - run: |
           tag="${{ github.ref_name }}"
           gh release view "$tag" -R "${{ github.repository }}" >/dev/null 2>&1 ||

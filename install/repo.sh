@@ -52,6 +52,7 @@ run() { # run <image> <packages> <script-file>
         ${NK_REPO_GPG_KEY:+-e NK_REPO_GPG_KEY} \
         ${NK_REPO_GPG_PASSPHRASE:+-e NK_REPO_GPG_PASSPHRASE} \
         -v "$gen/gpg-prelude.sh:/gpg-prelude.sh:ro,Z" \
+        -v "$here/install:/sign:ro,Z" \
         -v "$gen/$3:/work.sh:ro,Z" \
         "$1" bash -ec "{ $2; } >/dev/null && source /gpg-prelude.sh && source /work.sh"
 }
@@ -60,21 +61,7 @@ run() { # run <image> <packages> <script-file>
 cat > "$gen/rpm.sh" <<'INNER'
 mkdir -p /repo/rpm
 # Sign the packages themselves (dnf's gpgcheck=1 wants them), then the
-# metadata. rpmsign's gpg call can't prompt, so the passphrase is
-# preset into the agent — nothing secret touches the repo tree.
-if [ -n "$key_id" ]; then
-    cat > "$HOME/.rpmmacros" <<EOF
-%_gpg_name $key_id
-%_gpg_digest_algo sha256
-EOF
-    if [ -n "${NK_REPO_GPG_PASSPHRASE:-}" ]; then
-        echo allow-preset-passphrase >> "$GNUPGHOME/gpg-agent.conf"
-        gpg-connect-agent reloadagent /bye >/dev/null 2>&1 || true
-        keygrip="$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^grp/{print $10; exit}')"
-        /usr/libexec/gpg-preset-passphrase --preset "$keygrip" <<<"$NK_REPO_GPG_PASSPHRASE" ||
-            echo "repo: could not preset the key passphrase" >&2
-    fi
-fi
+# metadata — before createrepo_c, since signing changes the file.
 for arch in x86_64 aarch64; do
     dir="/repo/rpm/$arch"
     mkdir -p "$dir"
@@ -84,13 +71,10 @@ for arch in x86_64 aarch64; do
     done
     find "$dir" -name "*.rpm" ! -name "*.$arch.rpm" -delete
     ls "$dir"/*.rpm >/dev/null 2>&1 || { rmdir "$dir"; continue; }
-    if [ -n "$key_id" ]; then
-        for rpm in "$dir"/*.rpm; do rpmsign --addsign "$rpm"; done
-    fi
+    bash /sign/sign-rpms.sh "$dir"
     createrepo_c "$dir" >/dev/null
     [ -z "$key_id" ] || gpg_detach "$dir/repodata/repomd.xml"
 done
-rm -f /tmp/gpg-pass
 INNER
 run docker.io/library/fedora:43 "dnf install -q -y createrepo_c gnupg2 rpm-sign" rpm.sh
 
@@ -100,6 +84,9 @@ mkdir -p /repo/deb
 cp /dist/*.deb /repo/deb/ 2>/dev/null || true
 ls /repo/deb/*.deb >/dev/null 2>&1 || exit 0
 cd /repo/deb
+# Detached .sig for each package before the indexes — signing changes
+# nothing inside the .deb, but keep it before the index pass anyway.
+bash /sign/sign-files.sh /repo/deb
 dpkg-scanpackages -m . /dev/null > Packages 2>/dev/null
 gzip -9cn Packages > Packages.gz
 cat > release.conf <<'CONF'
