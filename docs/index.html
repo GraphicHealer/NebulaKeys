@@ -537,6 +537,7 @@ repo_gpgcheck=1
 gpgkey=https://graphichealer.com/NebulaKeys/repo/nebulakeys-repo.asc
 EOF</code></pre></div>
 <div class="code"><div class="code-bar"><span>Install NebulaKeys</span></div><pre><code>sudo dnf install nebulakeys</code></pre></div>
+          <p>dnf asks to import the repo's key on first install — check it shows fingerprint <code data-key-fp>F197 103F 9897 F483 CDDC A79D C438 FAF7 8916 5AB4</code> (<b>NebulaKeys Releases</b>) before answering yes.</p>
         </div>
       </details>
     </div>
@@ -565,6 +566,7 @@ echo 'deb [signed-by=/usr/share/keyrings/nebulakeys.gpg] https://graphichealer.c
   | sudo tee /etc/apt/sources.list.d/nebulakeys.list
 sudo apt update</code></pre></div>
 <div class="code"><div class="code-bar"><span>Install NebulaKeys</span></div><pre><code>sudo apt install nebulakeys</code></pre></div>
+          <p>Check the imported key with <code>gpg --show-keys /usr/share/keyrings/nebulakeys.gpg</code> — it should show fingerprint <code data-key-fp>F197 103F 9897 F483 CDDC A79D C438 FAF7 8916 5AB4</code> (<b>NebulaKeys Releases</b>).</p>
         </div>
       </details>
     </div>
@@ -598,6 +600,7 @@ sudo pacman -Sy</code></pre></div>
 <div class="code"><div class="code-bar"><span>Trust the repo key, then install</span></div><pre><code>curl -fsSL https://graphichealer.com/NebulaKeys/repo/nebulakeys-repo.asc | sudo pacman-key --add -
 sudo pacman-key --lsign-key NebulaKeys
 sudo pacman -S nebulakeys</code></pre></div>
+          <p>Confirm the key you trusted with <code>pacman-key --finger NebulaKeys</code> — it should show fingerprint <code data-key-fp>F197 103F 9897 F483 CDDC A79D C438 FAF7 8916 5AB4</code>.</p>
         </div>
       </details>
     </div>
@@ -909,6 +912,14 @@ cd nebulakeys &amp;&amp;
           if (el.dataset.label) el.textContent = el.dataset.label.replace('%v', v);
         }
       }
+    })
+    .catch(() => {});
+  // The repo key's fingerprint ships next to the public key — show it
+  // wherever the repo instructions ask users to check it.
+  fetch('repo/key-fingerprint.txt')
+    .then(r => r.ok ? r.text() : Promise.reject())
+    .then(fp => {
+      for (const el of document.querySelectorAll('[data-key-fp]')) el.textContent = fp.trim();
     })
     .catch(() => {});
 }

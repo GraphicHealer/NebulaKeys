@@ -41,6 +41,11 @@ if [ -n "${NK_REPO_GPG_KEY:-}" ]; then
             --default-key "$key_id" --armor --detach-sign -o "$1.asc" "$1"
     }
     gpg --batch --export -a "$key_id" > /repo/nebulakeys-repo.asc
+    # The site shows this fingerprint next to the repo instructions, so
+    # users can check the key their package manager asks them to trust.
+    gpg --batch --with-colons --list-keys "$key_id" |
+        awk -F: '/^fpr/{print $10; exit}' |
+        sed 's/.\{4\}/& /g; s/ $//' > /repo/key-fingerprint.txt
 else
     echo "repo: NK_REPO_GPG_KEY is not set — UNSIGNED metadata" >&2
 fi
@@ -125,5 +130,13 @@ else
 fi
 INNER
 run docker.io/library/archlinux:base-devel "pacman -Sy --noconfirm --needed gnupg" arch.sh
+
+# Refresh the fingerprint hardcoded on the install page — the page also
+# fills it from key-fingerprint.txt at load, but this keeps the no-JS
+# fallback right after a key rotation.
+if [ -s docs/repo/key-fingerprint.txt ]; then
+    fp="$(cat docs/repo/key-fingerprint.txt)"
+    sed -i "s/\b\([0-9A-F]\{4\} \)\{9\}[0-9A-F]\{4\}\b/$fp/g" docs/index.html
+fi
 
 echo "repo: metadata generated under docs/repo/"
