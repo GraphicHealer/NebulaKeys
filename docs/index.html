@@ -306,6 +306,9 @@
   .install :not(pre) > code { background: rgba(0,0,0,.25); }
   .aside { margin-top: 28px; color: #dbe6f7; max-width: 60em; }
   .aside b { color: #fff; }
+  /* The repo setup sits in a collapsed card under the direct-install
+     steps: the band is dark, the card light. */
+  .install details { margin-top: 36px; color: var(--ink); max-width: 60em; }
   .tested { margin-top: 48px; padding-top: 22px; border-top: 2px solid rgba(255,255,255,.22); color: #dbe6f7; }
   .tested b { color: #fff; }
 
@@ -510,8 +513,20 @@
       <h3 class="panel-title">Fedora and RHEL</h3>
       <ol class="steps two">
         <li>
-          <h3>Add the repository</h3>
-          <p>This stays up to date with every release:</p>
+          <h3>Download the package</h3>
+          <p>The x86_64 rpm, built on Fedora. arm64 builds and older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
+          <a class="go" data-asset-rpm data-label="Download NebulaKeys %v (.rpm)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.1/nebulakeys-0.7.1-1.fc43.x86_64.rpm">Download NebulaKeys 0.7.1 (.rpm)</a>
+        </li>
+        <li>
+          <h3>Install it</h3>
+          <p>Plasma is a hard dependency, so dnf pulls in nothing surprising. Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
+<div class="code"><div class="code-bar"><span>Install the package</span></div><pre><code>sudo dnf install ~/Downloads/nebulakeys-*.rpm</code></pre></div>
+        </li>
+      </ol>
+      <details>
+        <summary>Want automatic updates? Add the NebulaKeys repo instead</summary>
+        <div>
+          <p>With the repository added, dnf keeps NebulaKeys up to date with every release — x86_64 and arm64:</p>
 <div class="code"><div class="code-bar"><span>Add the NebulaKeys repo</span></div><pre><code>sudo tee /etc/yum.repos.d/nebulakeys.repo &lt;&lt;'EOF'
 [nebulakeys]
 name=NebulaKeys
@@ -521,43 +536,58 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=https://graphichealer.com/NebulaKeys/repo/nebulakeys-repo.asc
 EOF</code></pre></div>
-        </li>
-        <li>
-          <h3>Install</h3>
-          <p>Plasma is a hard dependency, so dnf pulls in nothing surprising. Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
 <div class="code"><div class="code-bar"><span>Install NebulaKeys</span></div><pre><code>sudo dnf install nebulakeys</code></pre></div>
-          <p class="fine-print">Or one release only: <a data-asset-rpm href="https://github.com/GraphicHealer/NebulaKeys/releases">download the .rpm</a> and <code>sudo dnf install ./nebulakeys-*.rpm</code>. arm64 builds are in the repo too.</p>
-        </li>
-      </ol>
+        </div>
+      </details>
     </div>
 
     <div role="tabpanel" id="p-debian" aria-labelledby="t-debian">
       <h3 class="panel-title">Debian and Ubuntu</h3>
       <ol class="steps two">
         <li>
-          <h3>Add the repository</h3>
-          <p>This stays up to date with every release:</p>
+          <h3>Download the package</h3>
+          <p>The amd64 deb. arm64 builds and older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
+          <a class="go" data-asset-deb data-label="Download NebulaKeys %v (.deb)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.1/nebulakeys-0.7.1_amd64.deb">Download NebulaKeys 0.7.1 (.deb)</a>
+        </li>
+        <li>
+          <h3>Install it</h3>
+          <p>Plasma is a hard dependency, so apt pulls in nothing surprising. Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
+<div class="code"><div class="code-bar"><span>Install the package</span></div><pre><code>sudo apt install ~/Downloads/nebulakeys-*.deb</code></pre></div>
+        </li>
+      </ol>
+      <details>
+        <summary>Want automatic updates? Add the NebulaKeys repo instead</summary>
+        <div>
+          <p>With the repository added, apt keeps NebulaKeys up to date with every release — amd64 and arm64:</p>
 <div class="code"><div class="code-bar"><span>Add the NebulaKeys repo</span></div><pre><code>curl -fsSL https://graphichealer.com/NebulaKeys/repo/nebulakeys-repo.asc \
   | sudo gpg --dearmor -o /usr/share/keyrings/nebulakeys.gpg
 echo 'deb [signed-by=/usr/share/keyrings/nebulakeys.gpg] https://graphichealer.com/NebulaKeys/repo/deb ./' \
   | sudo tee /etc/apt/sources.list.d/nebulakeys.list
 sudo apt update</code></pre></div>
-        </li>
-        <li>
-          <h3>Install</h3>
-          <p>Plasma is a hard dependency, so apt pulls in nothing surprising. Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
 <div class="code"><div class="code-bar"><span>Install NebulaKeys</span></div><pre><code>sudo apt install nebulakeys</code></pre></div>
-          <p class="fine-print">Or one release only: <a data-asset-deb href="https://github.com/GraphicHealer/NebulaKeys/releases">download the .deb</a> and <code>sudo apt install ./nebulakeys-*.deb</code>. arm64 builds are in the repo too.</p>
-        </li>
-      </ol>
+        </div>
+      </details>
     </div>
 
     <div role="tabpanel" id="p-arch" aria-labelledby="t-arch">
       <h3 class="panel-title">Arch</h3>
       <ol class="steps two">
         <li>
-          <h3>Add the repository</h3>
-          <p>This stays up to date with every release:</p>
+          <h3>Download the package</h3>
+          <p>The x86_64 package — or build it yourself from the PKGBUILD in the source tree. Older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
+          <a class="go" data-asset-arch data-label="Download NebulaKeys %v (.pkg.tar.zst)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.1/nebulakeys-0.7.1-1-x86_64.pkg.tar.zst">Download NebulaKeys 0.7.1 (.pkg.tar.zst)</a>
+          <p class="fine-print">pacman verifies package signatures, so also download the matching <code>.sig</code> file (next to the package on the releases page) into the same folder.</p>
+        </li>
+        <li>
+          <h3>Install it</h3>
+          <p>Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
+<div class="code"><div class="code-bar"><span>Install the package</span></div><pre><code>sudo pacman -U ~/Downloads/nebulakeys-*.pkg.tar.zst</code></pre></div>
+        </li>
+      </ol>
+      <details>
+        <summary>Want automatic updates? Add the NebulaKeys repo instead</summary>
+        <div>
+          <p>With the repository added, pacman keeps NebulaKeys up to date with every release. Packages and the database are signed — import the repo's key once to verify them:</p>
 <div class="code"><div class="code-bar"><span>Add the NebulaKeys repo</span></div><pre><code>sudo tee -a /etc/pacman.conf &lt;&lt;'EOF'
 
 [nebulakeys]
@@ -565,16 +595,11 @@ SigLevel = Required DatabaseOptional
 Server = https://graphichealer.com/NebulaKeys/repo/arch
 EOF
 sudo pacman -Sy</code></pre></div>
-        </li>
-        <li>
-          <h3>Install</h3>
-          <p>Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>. Packages and the database are signed — import the repo's key once to verify them:</p>
 <div class="code"><div class="code-bar"><span>Trust the repo key, then install</span></div><pre><code>curl -fsSL https://graphichealer.com/NebulaKeys/repo/nebulakeys-repo.asc | sudo pacman-key --add -
 sudo pacman-key --lsign-key NebulaKeys
 sudo pacman -S nebulakeys</code></pre></div>
-          <p class="fine-print">Or one release only: <a data-asset-arch href="https://github.com/GraphicHealer/NebulaKeys/releases">download the .pkg.tar.zst</a> and <code>sudo pacman -U</code> it — or build it yourself from the PKGBUILD in the source tree. arm64 builds are in the repo too.</p>
-        </li>
-      </ol>
+        </div>
+      </details>
     </div>
 
     <div role="tabpanel" id="p-release" aria-labelledby="t-release">
@@ -660,7 +685,7 @@ cd nebulakeys &amp;&amp;
       <details>
         <summary>Letters type, but Enter, Backspace and shortcuts don't work</summary>
         <div>
-          <p>KWin didn't give NebulaKeys its fake-input protocol, so it needs <code>/dev/uinput</code> instead. NebulaKeys shows a notification when this happens. Run this in the folder you installed from:</p>
+          <p>KWin didn't give NebulaKeys its fake-input protocol, so it needs <code>/dev/uinput</code> instead. NebulaKeys shows a notification when this happens. The packages already ship the rule; for a tarball or source install, run this in the folder you installed from:</p>
 <div class="code"><div class="code-bar"><span>Install input rule</span></div><pre><code>./install/install.sh --udev</code></pre></div>
           <p>The keys work right away, without logging out.</p>
         </div>
@@ -669,7 +694,7 @@ cd nebulakeys &amp;&amp;
         <summary>Will it replace my input method, like Fcitx5 or IBus?</summary>
         <div>
           <p>No. KWin has one <b>virtual keyboard</b> slot. The installer only uses it if it's empty or still has your distribution's default. If you chose something else, NebulaKeys starts from autostart instead and leaves your choice alone.</p>
-          <p>To keep the slot free in every case, install with <code>./install/install.sh --no-input-method</code>. Without the slot, NebulaKeys can't tell a password field from any other, so it doesn't learn from your typing. It also can't open by itself when you select a text field, appear on the lock screen, or tell when you move to another field, so a suggestion can carry over from the last one. Everything else works the same.</p>
+          <p>To keep the slot free in every case, install the tarball or source with <code>./install/install.sh --no-input-method</code>. Without the slot, NebulaKeys can't tell a password field from any other, so it doesn't learn from your typing. It also can't open by itself when you select a text field, appear on the lock screen, or tell when you move to another field, so a suggestion can carry over from the last one. Everything else works the same.</p>
         </div>
       </details>
       <details>
@@ -708,11 +733,16 @@ cd nebulakeys &amp;&amp;
       <details>
         <summary>How do I uninstall it?</summary>
         <div>
-          <p>In the folder you installed from, run:</p>
+          <p><b>Installed from a package</b> — whether you added the repository or downloaded the file:</p>
+<div class="code"><div class="code-bar"><span>Fedora, RHEL</span></div><pre><code>sudo dnf remove nebulakeys</code></pre></div>
+<div class="code"><div class="code-bar"><span>Debian, Ubuntu</span></div><pre><code>sudo apt remove nebulakeys</code></pre></div>
+<div class="code"><div class="code-bar"><span>Arch</span></div><pre><code>sudo pacman -R nebulakeys</code></pre></div>
+          <p>Removing a package also restores the login screen's original keyboard. If you added the repository, remove it too: <code>/etc/yum.repos.d/nebulakeys.repo</code> on Fedora, <code>/etc/apt/sources.list.d/nebulakeys.list</code> and <code>/usr/share/keyrings/nebulakeys.gpg</code> on Debian/Ubuntu, or the <code>[nebulakeys]</code> block in <code>/etc/pacman.conf</code> on Arch.</p>
+          <p><b>Installed from the tarball or source</b> — in the folder you installed from, run:</p>
 <div class="code"><div class="code-bar"><span>Uninstall NebulaKeys</span></div><pre><code>./install/install.sh --uninstall</code></pre></div>
           <p>If you also installed the uinput rule, remove it too:</p>
 <div class="code"><div class="code-bar"><span>Remove input rule</span></div><pre><code>./install/install.sh --udev --uninstall</code></pre></div>
-          <p>Your settings and learned words are kept. To remove them too, delete <code>~/.config/nebulakeys</code> and <code>~/.local/share/nebulakeys</code>.</p>
+          <p>Every way keeps your settings and learned words. To remove them too, delete <code>~/.config/nebulakeys</code> and <code>~/.local/share/nebulakeys</code>.</p>
         </div>
       </details>
     </div>
@@ -874,7 +904,10 @@ cd nebulakeys &amp;&amp;
       for (const [attr, re] of Object.entries(fmt)) {
         const asset = rel.assets.find(x => re.test(x.name));
         if (!asset) continue;
-        for (const el of document.querySelectorAll(`[data-${attr}]`)) el.href = asset.browser_download_url;
+        for (const el of document.querySelectorAll(`[data-${attr}]`)) {
+          el.href = asset.browser_download_url;
+          if (el.dataset.label) el.textContent = el.dataset.label.replace('%v', v);
+        }
       }
     })
     .catch(() => {});

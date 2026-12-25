@@ -54,6 +54,7 @@ grep -q "<release version=\"$v\"" packaging/nebulakeys.metainfo.xml ||
 
 # Docs and README name the release tarball in their install examples.
 sed -i "s|releases/download/v[0-9][0-9.]*|releases/download/v$v|g" docs/index.html
+sed -i "s/nebulakeys-[0-9][0-9.]*\([-_]\)/nebulakeys-$v\1/g" docs/index.html
 sed -i "s/nebulakeys-[0-9][0-9.]*-x86_64-linux/nebulakeys-$v-x86_64-linux/g" docs/index.html README.md
 sed -i "s/Download NebulaKeys [0-9][0-9.]*/Download NebulaKeys $v/g" docs/index.html
 sed -i "s/\(the HTML has \)[0-9][0-9.]*/\1$v/" docs/index.html
