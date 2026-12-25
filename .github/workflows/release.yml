@@ -19,9 +19,35 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked
 
+  prepare:
+    name: Version bump + emoji sync
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      # Commit the tag's version bump and the current emoji assets onto
+      # main, then move the tag onto that commit — the tag holds exactly
+      # what ships. The token's pushes don't re-trigger this workflow
+      # (no loop), and later jobs resolve the moved ref by name.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - run: install/bump-version.sh "${{ github.ref_name }}"
+      - run: install/update-emoji.sh || echo "emoji sync failed — shipping the committed set" >&2
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml Cargo.lock README.md docs/index.html packaging layouts assets
+          git diff --cached --quiet ||
+            git commit -m "Bump to ${{ github.ref_name }} and sync emoji assets"
+          git push
+          tag="${{ github.ref_name }}"
+          git tag -f "$tag"
+          old="$(git ls-remote origin "refs/tags/$tag" | cut -f1)"
+          git push --force-with-lease="refs/tags/$tag:$old" origin "refs/tags/$tag"
+
   packages:
     name: ${{ matrix.arch }} packages
-    needs: test
+    needs: prepare
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -30,13 +56,11 @@ jobs:
           - { runner: ubuntu-24.04, arch: x86_64 }
           - { runner: ubuntu-24.04-arm, arch: aarch64 }
     steps:
+      # refs/tags/<tag> resolves the tag as moved by the prepare job —
+      # bump and emoji are committed in it, no in-tree edits needed.
       - uses: actions/checkout@v7
-      # The tag is the version: rewrite every version site from it
-      # in-tree so the artifacts carry it, without a hand-edited bump.
-      - run: install/bump-version.sh "${{ github.ref_name }}"
-      # Ship the newest emoji artwork too — a failed sync must not
-      # hold the release back, the committed set still builds.
-      - run: install/update-emoji.sh || echo "emoji sync failed — shipping the committed set" >&2
+        with:
+          ref: "refs/tags/${{ github.ref_name }}"
       # The packaging scripts build inside distro containers — podman is
       # the container runner everywhere, CI included.
       - run: sudo apt-get update && sudo apt-get install -y podman
@@ -61,6 +85,8 @@ jobs:
       NK_REPO_GPG_PASSPHRASE: ${{ secrets.NK_REPO_GPG_PASSPHRASE }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: "refs/tags/${{ github.ref_name }}"
       - uses: actions/download-artifact@v6
         with:
           pattern: packages-*
@@ -94,8 +120,8 @@ jobs:
     needs: packages
     runs-on: ubuntu-24.04
     steps:
-      # Pages serves docs/ from main, so the repos are committed there —
-      # this job runs on a tag push but edits main.
+      # Pages serves docs/ from main — already bumped and emoji-synced
+      # by the prepare job. This job only regenerates the repos.
       - uses: actions/checkout@v7
         with:
           ref: main
@@ -104,11 +130,6 @@ jobs:
           pattern: packages-*
           path: dist
           merge-multiple: true
-      # Commit the tag's version bump to main so the repo reflects what
-      # shipped (the tag itself was built with an in-tree bump). The same
-      # in-tree emoji sync the packages job ran keeps main in step.
-      - run: install/bump-version.sh "${{ github.ref_name }}"
-      - run: install/update-emoji.sh || true
       - run: sudo apt-get update && sudo apt-get install -y podman
       - run: install/repo.sh
         env:
@@ -117,7 +138,7 @@ jobs:
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/repo Cargo.toml Cargo.lock README.md docs/index.html packaging layouts assets
+          git add docs/repo
           git diff --cached --quiet ||
-            git commit -m "Bump to ${{ github.ref_name }} and update package repositories"
+            git commit -m "Update package repositories for ${{ github.ref_name }}"
           git push
