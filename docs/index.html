@@ -127,6 +127,8 @@
   .more:hover { border-bottom-color: var(--light); }
   .small { font-size: .9rem; color: #b3bccb; margin-top: 22px; }
   .dl { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+  .dl-pair { display: flex; gap: 12px; flex-wrap: wrap; }
+  .dl-pair a.go { flex: 1 1 0; text-align: center; }
   .spec { font-size: .9rem; color: #b3bccb; }
   .req { margin: 22px 0 0; font-weight: 700; color: var(--light); }
   .req a { color: #9cc0f5; }
@@ -515,8 +517,10 @@
         <li>
           <h3>Download the package</h3>
           <p>The x86_64 rpm, built on Fedora. Older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
-          <a class="go" data-asset-rpm data-label="Download NebulaKeys %v (x86_64 .rpm)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1.fc43.x86_64.rpm">Download NebulaKeys 0.7.6 (x86_64 .rpm)</a>
-          <p class="fine-print">On an ARM machine (aarch64): <a data-asset-rpm-arm64 href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1.fc43.aarch64.rpm">download the aarch64 rpm instead</a>.</p>
+          <div class="dl-pair">
+            <a class="go" data-asset-rpm data-label="Download NebulaKeys %v <b>x64</b> (.rpm)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1.fc43.x86_64.rpm">Download NebulaKeys 0.7.6 <b>x64</b> (.rpm)</a>
+            <a class="go" data-asset-rpm-arm64 data-label="Download NebulaKeys %v <b>ARM64</b> (.rpm)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1.fc43.aarch64.rpm">Download NebulaKeys 0.7.6 <b>ARM64</b> (.rpm)</a>
+          </div>
         </li>
         <li>
           <h3>Install it</h3>
@@ -549,8 +553,10 @@ EOF</code></pre></div>
         <li>
           <h3>Download the package</h3>
           <p>The amd64 deb. Older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
-          <a class="go" data-asset-deb data-label="Download NebulaKeys %v (amd64 .deb)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6_amd64.deb">Download NebulaKeys 0.7.6 (amd64 .deb)</a>
-          <p class="fine-print">On an ARM machine (arm64): <a data-asset-deb-arm64 href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6_arm64.deb">download the arm64 deb instead</a>.</p>
+          <div class="dl-pair">
+            <a class="go" data-asset-deb data-label="Download NebulaKeys %v <b>x64</b> (.deb)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6_amd64.deb">Download NebulaKeys 0.7.6 <b>x64</b> (.deb)</a>
+            <a class="go" data-asset-deb-arm64 data-label="Download NebulaKeys %v <b>ARM64</b> (.deb)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6_arm64.deb">Download NebulaKeys 0.7.6 <b>ARM64</b> (.deb)</a>
+          </div>
         </li>
         <li>
           <h3>Install it</h3>
@@ -913,7 +919,7 @@ cd nebulakeys &amp;&amp;
         if (!asset) continue;
         for (const el of document.querySelectorAll(`[data-${attr}]`)) {
           el.href = asset.browser_download_url;
-          if (el.dataset.label) el.textContent = el.dataset.label.replace('%v', v);
+          if (el.dataset.label) el.innerHTML = el.dataset.label.replace('%v', v);
         }
       }
     })
