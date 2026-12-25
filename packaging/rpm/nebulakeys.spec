@@ -94,23 +94,26 @@ if [ "$1" = "0" ]; then
     # it so the greeter never execs a binary that is gone.
     rm -f /etc/systemd/user/plasma-login-kwin_wayland.service.d/nebulakeys.conf /var/lib/nebulakeys/login-screen
     rmdir --ignore-fail-on-non-empty /etc/systemd/user/plasma-login-kwin_wayland.service.d /var/lib/nebulakeys 2>/dev/null || true
-    # Stop daemons running the removed binary (KWin keeps them alive,
-    # and the deleted data files leave a half-working keyboard), then
-    # hand the virtual-keyboard slot back to the packaged default in
-    # any home still pointing at ours.
-    pkill -x nebulakeys 2>/dev/null || true
+    # Hand the virtual-keyboard slot back to the packaged default in
+    # any home still pointing at ours — before killing daemons, since
+    # KWin respawns the keyboard from a stale slot and would restart
+    # the removed binary.
     for file in /home/*/.config/kwinrc; do
         [ -f "$file" ] || continue
         grep -q '^InputMethod.*nebulakeys\.desktop' "$file" || continue
         user="$(stat -c %U "$file")"
-        empty="$(mktemp -d)"
+        empty="$(runuser -u "$user" -- mktemp -d)"
         im="$(runuser -u "$user" -- env XDG_CONFIG_HOME="$empty" \
             kreadconfig6 --file kwinrc --group Wayland --key InputMethod 2>/dev/null)"
         rm -rf "$empty"
+        [ -n "$im" ] || im=/usr/share/applications/org.kde.plasma.keyboard.desktop
         runuser -u "$user" -- \
             kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$im" \
             2>/dev/null || true
     done
+    # Stop daemons still running the removed binary (deleted data
+    # files leave a half-working keyboard).
+    pkill -x nebulakeys 2>/dev/null || true
 fi
 
 %files
