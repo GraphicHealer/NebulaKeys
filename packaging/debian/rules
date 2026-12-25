@@ -21,6 +21,8 @@ override_dh_auto_install:
 	install -Dm0755 target/release/nebulakeys debian/nebulakeys/usr/bin/nebulakeys
 	install -Dm0644 data/words.txt debian/nebulakeys/usr/share/nebulakeys/words.txt
 	install -Dm0644 data/next.txt debian/nebulakeys/usr/share/nebulakeys/next.txt
+	install -Dm0644 assets/emoji/*.svg -t debian/nebulakeys/usr/share/nebulakeys/emoji/
+	install -Dm0644 assets/emoji/NOTICE.txt debian/nebulakeys/usr/share/nebulakeys/emoji/NOTICE.txt
 	install -Dm0644 packaging/nebulakeys.desktop debian/nebulakeys/usr/share/applications/nebulakeys.desktop
 	install -Dm0755 install/nebulakeys-login-screen debian/nebulakeys/usr/libexec/nebulakeys-login-screen
 	install -Dm0644 install/com.graphichealer.NebulaKeys.policy debian/nebulakeys/usr/share/polkit-1/actions/com.graphichealer.NebulaKeys.policy

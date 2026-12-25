@@ -52,6 +52,8 @@ popd
 install -Dm0755 target/release/%{name} %{buildroot}%{_bindir}/%{name}
 install -Dm0644 data/words.txt %{buildroot}%{_datadir}/%{name}/words.txt
 install -Dm0644 data/next.txt %{buildroot}%{_datadir}/%{name}/next.txt
+install -Dm0644 assets/emoji/*.svg -t %{buildroot}%{_datadir}/%{name}/emoji/
+install -Dm0644 assets/emoji/NOTICE.txt %{buildroot}%{_datadir}/%{name}/emoji/NOTICE.txt
 install -Dm0644 /dev/stdin %{buildroot}%{_datadir}/applications/%{name}.desktop <<'DESKTOP'
 [Desktop Entry]
 Type=Application
@@ -87,11 +89,28 @@ if [ "$1" = "1" ]; then
 fi
 
 %preun
-# The login-screen drop-in is written at install/runtime — remove it
-# here so the greeter never execs a binary that is gone.
 if [ "$1" = "0" ]; then
+    # The login-screen drop-in is written at install/runtime — remove
+    # it so the greeter never execs a binary that is gone.
     rm -f /etc/systemd/user/plasma-login-kwin_wayland.service.d/nebulakeys.conf /var/lib/nebulakeys/login-screen
     rmdir --ignore-fail-on-non-empty /etc/systemd/user/plasma-login-kwin_wayland.service.d /var/lib/nebulakeys 2>/dev/null || true
+    # Stop daemons running the removed binary (KWin keeps them alive,
+    # and the deleted data files leave a half-working keyboard), then
+    # hand the virtual-keyboard slot back to the packaged default in
+    # any home still pointing at ours.
+    pkill -x nebulakeys 2>/dev/null || true
+    for file in /home/*/.config/kwinrc; do
+        [ -f "$file" ] || continue
+        grep -q '^InputMethod.*nebulakeys\.desktop' "$file" || continue
+        user="$(stat -c %U "$file")"
+        empty="$(mktemp -d)"
+        im="$(runuser -u "$user" -- env XDG_CONFIG_HOME="$empty" \
+            kreadconfig6 --file kwinrc --group Wayland --key InputMethod 2>/dev/null)"
+        rm -rf "$empty"
+        runuser -u "$user" -- \
+            kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$im" \
+            2>/dev/null || true
+    done
 fi
 
 %files

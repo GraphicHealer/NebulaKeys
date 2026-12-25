@@ -19,6 +19,21 @@ post_remove() {
   rmdir --ignore-fail-on-non-empty \
     /etc/systemd/user/plasma-login-kwin_wayland.service.d \
     /var/lib/nebulakeys 2>/dev/null
-  echo "NebulaKeys keeps running until you log out. To use another virtual keyboard,"
-  echo "choose it in System Settings > Keyboard > Virtual Keyboard."
+  # Stop daemons running the removed binary (KWin keeps them alive, and
+  # the deleted data files leave a half-working keyboard), then hand the
+  # virtual-keyboard slot back to the packaged default in any home still
+  # pointing at ours.
+  pkill -x nebulakeys 2>/dev/null || true
+  for file in /home/*/.config/kwinrc; do
+    [ -f "$file" ] || continue
+    grep -q '^InputMethod.*nebulakeys\.desktop' "$file" || continue
+    user="$(stat -c %U "$file")"
+    empty="$(mktemp -d)"
+    im="$(runuser -u "$user" -- env XDG_CONFIG_HOME="$empty" \
+      kreadconfig6 --file kwinrc --group Wayland --key InputMethod 2>/dev/null)"
+    rm -rf "$empty"
+    runuser -u "$user" -- \
+      kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$im" \
+      2>/dev/null || true
+  done
 }

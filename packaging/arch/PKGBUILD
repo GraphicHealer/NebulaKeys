@@ -44,6 +44,8 @@ package() {
   install -Dm0755 target/release/nebulakeys "$pkgdir/usr/bin/nebulakeys"
   install -Dm0644 data/words.txt "$pkgdir/usr/share/nebulakeys/words.txt"
   install -Dm0644 data/next.txt "$pkgdir/usr/share/nebulakeys/next.txt"
+  install -Dm0644 assets/emoji/*.svg -t "$pkgdir/usr/share/nebulakeys/emoji/"
+  install -Dm0644 assets/emoji/NOTICE.txt "$pkgdir/usr/share/nebulakeys/emoji/NOTICE.txt"
   install -Dm0644 packaging/nebulakeys.desktop "$pkgdir/usr/share/applications/nebulakeys.desktop"
   install -Dm0755 install/nebulakeys-login-screen "$pkgdir/usr/libexec/nebulakeys-login-screen"
   install -Dm0644 install/com.graphichealer.NebulaKeys.policy \
