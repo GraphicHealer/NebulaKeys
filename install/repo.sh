@@ -59,6 +59,17 @@ run() { # run <image> <packages> <script-file>
 # --- dnf: one directory per $basearch, createrepo_c --------------------
 cat > "$gen/rpm.sh" <<'INNER'
 mkdir -p /repo/rpm
+# Sign the packages themselves (dnf's gpgcheck=1 wants them), then the
+# metadata. rpmsign drives gpg via %__gpg_sign_cmd; feed the passphrase
+# non-interactively through a file outside the served repo tree.
+if [ -n "$key_id" ]; then
+    printf '%s' "$NK_REPO_GPG_PASSPHRASE" > /tmp/gpg-pass && chmod 600 /tmp/gpg-pass
+    cat > "$HOME/.rpmmacros" <<EOF
+%_gpg_name $key_id
+%_gpg_digest_algo sha256
+%__gpg_sign_cmd_extra_args --batch --no-verbose --pinentry-mode loopback --passphrase-file /tmp/gpg-pass
+EOF
+fi
 for arch in x86_64 aarch64; do
     dir="/repo/rpm/$arch"
     mkdir -p "$dir"
@@ -68,11 +79,15 @@ for arch in x86_64 aarch64; do
     done
     find "$dir" -name "*.rpm" ! -name "*.$arch.rpm" -delete
     ls "$dir"/*.rpm >/dev/null 2>&1 || { rmdir "$dir"; continue; }
+    if [ -n "$key_id" ]; then
+        for rpm in "$dir"/*.rpm; do rpmsign --addsign "$rpm"; done
+    fi
     createrepo_c "$dir" >/dev/null
     [ -z "$key_id" ] || gpg_detach "$dir/repodata/repomd.xml"
 done
+rm -f /tmp/gpg-pass
 INNER
-run docker.io/library/fedora:43 "dnf install -q -y createrepo_c gnupg2" rpm.sh
+run docker.io/library/fedora:43 "dnf install -q -y createrepo_c gnupg2 rpm-sign" rpm.sh
 
 # --- apt: flat repo, used as `deb <url> ./` ----------------------------
 cat > "$gen/deb.sh" <<'INNER'
