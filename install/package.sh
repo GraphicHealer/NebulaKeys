@@ -42,6 +42,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$name/data" "$stage/$name/install" dist
 cp "$bin" README.md LICENSE "$stage/$name/"
 cp data/words.txt data/next.txt "$stage/$name/data/"
+cp -r layouts assets "$stage/$name/"
 cp install/install.sh install/70-nebulakeys-uinput.rules install/nebulakeys-login-screen \
     install/com.graphichealer.NebulaKeys.policy install/plasma-login-nebulakeys.conf \
     "$stage/$name/install/"

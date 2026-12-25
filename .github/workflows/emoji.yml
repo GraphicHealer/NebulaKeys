@@ -1,0 +1,25 @@
+name: Emoji
+
+on:
+  # New Twemoji artwork and Unicode emoji land between releases; sync
+  # them into the tree so the next tag ships them.
+  schedule: [cron: "0 6 * * 1"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    name: Sync emoji assets
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: install/update-emoji.sh
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add layouts assets
+          git diff --cached --quiet ||
+            git commit -m "Update emoji assets from upstream"
+          git push

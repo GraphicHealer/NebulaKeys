@@ -370,11 +370,13 @@ as_target install -Dm 0755 "$bin" "$bin_dest"
 as_target install -Dm 0644 "$here/data/words.txt" "$data_dir/words.txt"
 as_target install -Dm 0644 "$here/data/next.txt" "$data_dir/next.txt"
 for layout in "$here"/layouts/*.txt; do
+    [ -e "$layout" ] || continue
     as_target install -Dm 0644 "$layout" "$data_dir/layouts/$(basename "$layout")"
 done
 as_target rm -f "$data_dir/layouts/emoji.txt" # superseded by the scrollable emoji pane
 as_target rm -f "$data_dir"/layouts/emoji-*-*.txt # old paged layout files
 for icon in "$here"/assets/emoji/*.svg "$here"/assets/emoji/NOTICE.txt; do
+    [ -e "$icon" ] || continue
     as_target install -Dm 0644 "$icon" "$data_dir/emoji/$(basename "$icon")"
 done
 desktop_src="$(mktemp)"
