@@ -1,4 +1,9 @@
 post_install() {
+  # The greeter gets NebulaKeys out of the box; the helper keeps the
+  # old --inputmethod so post_remove restores the packaged default.
+  # post_upgrade intentionally skips this — an upgrade must not undo
+  # a deliberate disable.
+  /usr/libexec/nebulakeys-login-screen on 2>/dev/null || true
   echo "To use NebulaKeys, choose it in System Settings > Keyboard > Virtual Keyboard."
 }
 

@@ -1,0 +1,10 @@
+#!/bin/sh
+# First install only ($2 empty) — an upgrade must not undo a deliberate
+# disable. The helper keeps the old --inputmethod so postrm restores
+# the packaged default.
+set -e
+if [ "$1" = "configure" ] && [ -z "$2" ]; then
+    /usr/libexec/nebulakeys-login-screen on 2>/dev/null || true
+fi
+#DEBHELPER#
+exit 0

@@ -78,9 +78,17 @@ install -Dm0644 packaging/nebulakeys.metainfo.xml %{buildroot}%{_metainfodir}/co
 export CARGO_TARGET_DIR=target
 cargo test --release --locked
 
+%post
+# First install only (an upgrade must not undo a deliberate disable):
+# the greeter gets NebulaKeys out of the box. The helper keeps the old
+# --inputmethod so %preun restores the packaged default.
+if [ "$1" = "1" ]; then
+    %{_libexecdir}/nebulakeys-login-screen on 2>/dev/null || true
+fi
+
 %preun
-# The login-screen drop-in is written at runtime by the KCM toggle —
-# remove it here so the greeter never execs a binary that is gone.
+# The login-screen drop-in is written at install/runtime — remove it
+# here so the greeter never execs a binary that is gone.
 if [ "$1" = "0" ]; then
     rm -f /etc/systemd/user/plasma-login-kwin_wayland.service.d/nebulakeys.conf /var/lib/nebulakeys/login-screen
     rmdir --ignore-fail-on-non-empty /etc/systemd/user/plasma-login-kwin_wayland.service.d /var/lib/nebulakeys 2>/dev/null || true

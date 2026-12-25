@@ -112,9 +112,6 @@ enum TutorialAnchor {
     /// key rows, not the strip.
     Modifier(&'static str),
     Altcodes,
-    /// The login-screen card — floats, but only appears when the probe
-    /// says the greeter could run NebulaKeys and isn't yet.
-    LoginScreen,
 }
 
 /// One card in the first-run tour: what it says and what it points at.
@@ -178,11 +175,6 @@ const TUTORIAL: &[TutorialStep] = &[
         anchor: TutorialAnchor::Altcodes,
         title: "Altcodes",
         body: "Alt + digits type altcodes the Windows way; Alt + “+” starts a hex code.",
-    },
-    TutorialStep {
-        anchor: TutorialAnchor::LoginScreen,
-        title: "On the login screen",
-        body: "NebulaKeys can open at the sign-in screen — nothing typed there is ever learned. Change this anytime in Settings → Advanced.",
     },
     TutorialStep {
         anchor: TutorialAnchor::Float,
@@ -3990,13 +3982,7 @@ impl App {
                 );
             }
             let last = step == TUTORIAL.len() - 1;
-            let next = if matches!(TUTORIAL[step].anchor, TutorialAnchor::LoginScreen) {
-                "Turn on"
-            } else if last {
-                "Done"
-            } else {
-                "Next"
-            };
+            let next = if last { "Done" } else { "Next" };
             for (rect, label, armed) in [
                 (t.skip, "Skip", self.tutorial_press == Some(TutorialBtn::Skip)),
                 (t.next, next, self.tutorial_press == Some(TutorialBtn::Next)),
@@ -4794,7 +4780,6 @@ impl App {
             TutorialAnchor::Modifier(name) => self.modifier_hit(name),
             TutorialAnchor::Altcodes if self.config.altcodes => self.modifier_hit("Alt"),
             TutorialAnchor::Altcodes => None,
-            TutorialAnchor::LoginScreen => None,
         }
     }
 
@@ -4806,10 +4791,6 @@ impl App {
             match TUTORIAL.get(step) {
                 None => self.tutorial = None,
                 Some(s) if matches!(s.anchor, TutorialAnchor::Float) => break,
-                Some(s) if matches!(s.anchor, TutorialAnchor::LoginScreen) => {
-                    // Only when the greeter could run us and isn't.
-                    if crate::login::status() == crate::login::Status::Disabled { break } else { self.tutorial = Some(step + 1) }
-                }
                 Some(s) if self.tutorial_anchor(s).is_some() => break,
                 Some(_) => self.tutorial = Some(step + 1),
             }
@@ -4854,17 +4835,6 @@ impl App {
             }
         }
         self.dirty = true;
-    }
-
-    /// The tour's login-screen card: enable it through the privileged
-    /// helper — pkexec asks for the password itself.
-    fn login_screen_enable(&self) {
-        for helper in ["/usr/libexec/nebulakeys-login-screen", "/usr/local/libexec/nebulakeys-login-screen"] {
-            if std::path::Path::new(helper).exists() {
-                let _ = std::process::Command::new("pkexec").arg(helper).arg("on").spawn();
-                return;
-            }
-        }
     }
 
     /// Which of the card's buttons a point is on.
@@ -4977,14 +4947,7 @@ impl App {
             {
                 match btn {
                     TutorialBtn::Skip => self.tutorial_finish(),
-                    TutorialBtn::Next => {
-                        if let Some(step) = self.tutorial
-                            && matches!(TUTORIAL[step].anchor, TutorialAnchor::LoginScreen)
-                        {
-                            self.login_screen_enable();
-                        }
-                        self.tutorial_next();
-                    }
+                    TutorialBtn::Next => self.tutorial_next(),
                 }
             }
             self.dirty = true;

@@ -400,6 +400,18 @@ if $system; then
     sed 's|/usr/libexec/nebulakeys-login-screen|/usr/local/libexec/nebulakeys-login-screen|' \
         "$here/install/com.graphichealer.NebulaKeys.policy" |
         as_target install -Dm 0644 /dev/stdin "$sys_root/usr/local/share/polkit-1/actions/com.graphichealer.NebulaKeys.policy"
+    # On a real system install the greeter gets NebulaKeys out of the
+    # box — we have root here, so no pkexec round-trip. The helper
+    # records the old --inputmethod so 'off' (or uninstall) restores
+    # the packaged default. Skipped under a staged sysroot; non-fatal
+    # where Plasma Login Manager isn't installed (SDDM systems).
+    if [ -z "$sys_root" ]; then
+        if "${as_root[@]}" /usr/local/libexec/nebulakeys-login-screen on 2>/dev/null; then
+            echo "Login screen: enabled (off in Settings → Advanced, or '$0 --login-screen --uninstall')."
+        else
+            echo "Login screen: no Plasma Login Manager greeter found — skipped."
+        fi
+    fi
 fi
 
 if [[ "$use_slot" == auto ]]; then
