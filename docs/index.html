@@ -620,15 +620,18 @@ sudo pacman -S nebulakeys</code></pre></div>
         <li>
           <h3>Download</h3>
           <p>Most browsers save it in your Downloads folder.</p>
-          <a class="go" data-asset data-label="Download NebulaKeys %v" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-x86_64-linux.tar.gz">Download NebulaKeys 0.7.6</a>
-          <p class="fine-print">For x86_64, with glibc 2.34 or newer. Older versions and checksums: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a></p>
+          <div class="dl-pair">
+            <a class="go" data-asset-tar data-label="Download NebulaKeys %v <span class=&quot;arch&quot;>x64</span>" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-x86_64-linux.tar.gz">Download NebulaKeys 0.7.6 <span class="arch">x64</span></a>
+            <a class="go" data-asset-tar-arm64 data-label="Download NebulaKeys %v <span class=&quot;arch&quot;>ARM64</span>" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-aarch64-linux.tar.gz">Download NebulaKeys 0.7.6 <span class="arch">ARM64</span></a>
+          </div>
+          <p class="fine-print">Needs glibc 2.34 or newer. Older versions and checksums: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a></p>
         </li>
         <li>
           <h3>Unpack it and run the installer</h3>
           <p>Open a terminal (Konsole) and run:</p>
 <div class="code"><div class="code-bar"><span>Release install</span></div><pre><code>cd ~/Downloads &amp;&amp;
-tar xzf <span data-tarball>nebulakeys-0.7.6-x86_64-linux.tar.gz</span> &amp;&amp;
-cd <span data-folder>nebulakeys-0.7.6-x86_64-linux</span> &amp;&amp;
+tar xzf nebulakeys-*-linux.tar.gz &amp;&amp;
+cd nebulakeys-*-linux &amp;&amp;
 ./install/install.sh</code></pre></div>
         </li>
         <li>
@@ -637,7 +640,7 @@ cd <span data-folder>nebulakeys-0.7.6-x86_64-linux</span> &amp;&amp;
         </li>
       </ol>
       <p class="aside"><b>Updating?</b> Install the new release the same way. Your settings and learned words stay, and <b>About</b> in the tray menu shows the version that is running. If you built the Arch package, rebuild it from the new PKGBUILD.</p>
-      <p class="aside"><b>The download runs on</b> any x86_64 distribution with glibc 2.34 or newer. Every distribution with Plasma 6 has that, except musl-based ones such as Alpine: <a href="#p-source">build from source</a> there.</p>
+      <p class="aside"><b>The download runs on</b> any x86_64 or aarch64 distribution with glibc 2.34 or newer. Every distribution with Plasma 6 has that, except musl-based ones such as Alpine: <a href="#p-source">build from source</a> there.</p>
     </div>
 
     <div role="tabpanel" id="p-source" aria-labelledby="t-source">
@@ -885,7 +888,7 @@ cd nebulakeys &amp;&amp;
   // someone has already used the download or copied the commands.
   let releaseChosen = false;
   const keepRelease = () => { releaseChosen = true; };
-  for (const el of document.querySelectorAll('[data-asset], [data-asset-rpm], [data-asset-rpm-arm64], [data-asset-deb], [data-asset-deb-arm64], [data-asset-arch], #p-release .code')) {
+  for (const el of document.querySelectorAll('[data-asset], [data-asset-tar], [data-asset-tar-arm64], [data-asset-rpm], [data-asset-rpm-arm64], [data-asset-deb], [data-asset-deb-arm64], [data-asset-arch], #p-release .code')) {
     for (const event of ['pointerdown', 'click', 'contextmenu', 'copy']) {
       el.addEventListener(event, keepRelease);
     }
@@ -894,7 +897,7 @@ cd nebulakeys &amp;&amp;
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(rel => {
       if (releaseChosen) return;
-      const current = document.querySelector('[data-tarball]').textContent.match(/\d+\.\d+\.\d+/)?.[0];
+      const current = document.querySelector('[data-asset]')?.href.match(/\/download\/v?(\d+\.\d+\.\d+)\//)?.[1];
       const v = rel.tag_name.match(/^v?(\d+\.\d+\.\d+)$/)?.[1];
       if (!v || !current || v.localeCompare(current, 'en', {numeric: true}) <= 0) return;
       const a = rel.assets.find(x => x.name === 'nebulakeys-' + v + '-x86_64-linux.tar.gz');
@@ -903,12 +906,12 @@ cd nebulakeys &amp;&amp;
         el.href = a.browser_download_url;
         el.textContent = (el.dataset.label || 'Download NebulaKeys %v →').replace('%v', v);
       }
-      // The unpack commands name the same file, and the folder inside it.
-      for (const el of document.querySelectorAll('[data-tarball]')) el.textContent = a.name;
-      for (const el of document.querySelectorAll('[data-folder]')) el.textContent = a.name.replace(/\.tar\.gz$/, '');
+      // The unpack commands use a wildcard — same steps for either arch.
       // The package tabs link straight at their format's release asset —
       // both arches here; Arch stays x86_64-only.
       const fmt = {
+        'asset-tar': /x86_64-linux\.tar\.gz$/,
+        'asset-tar-arm64': /aarch64-linux\.tar\.gz$/,
         'asset-rpm': /x86_64\.rpm$/,
         'asset-rpm-arm64': /aarch64\.rpm$/,
         'asset-deb': /_amd64\.deb$/,
