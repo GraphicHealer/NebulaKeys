@@ -129,6 +129,7 @@
   .dl { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
   .dl-pair { display: flex; gap: 12px; flex-wrap: wrap; }
   .dl-pair a.go { flex: 1 1 0; text-align: center; }
+  a.go .arch { display: inline-block; background: var(--blue-deep); color: #fff; border-radius: 999px; padding: 2px 10px; margin-left: 8px; font-size: .78em; font-weight: 800; letter-spacing: .06em; vertical-align: 2px; }
   .spec { font-size: .9rem; color: #b3bccb; }
   .req { margin: 22px 0 0; font-weight: 700; color: var(--light); }
   .req a { color: #9cc0f5; }
@@ -518,8 +519,8 @@
           <h3>Download the package</h3>
           <p>The x86_64 rpm, built on Fedora. Older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
           <div class="dl-pair">
-            <a class="go" data-asset-rpm data-label="Download NebulaKeys %v <b>x64</b> (.rpm)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1.fc43.x86_64.rpm">Download NebulaKeys 0.7.6 <b>x64</b> (.rpm)</a>
-            <a class="go" data-asset-rpm-arm64 data-label="Download NebulaKeys %v <b>ARM64</b> (.rpm)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1.fc43.aarch64.rpm">Download NebulaKeys 0.7.6 <b>ARM64</b> (.rpm)</a>
+            <a class="go" data-asset-rpm data-label="Download NebulaKeys %v (.rpm) <span class=&quot;arch&quot;>x64</span>" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1.fc43.x86_64.rpm">Download NebulaKeys 0.7.6 (.rpm) <span class="arch">x64</span></a>
+            <a class="go" data-asset-rpm-arm64 data-label="Download NebulaKeys %v (.rpm) <span class=&quot;arch&quot;>ARM64</span>" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6-1.fc43.aarch64.rpm">Download NebulaKeys 0.7.6 (.rpm) <span class="arch">ARM64</span></a>
           </div>
         </li>
         <li>
@@ -554,8 +555,8 @@ EOF</code></pre></div>
           <h3>Download the package</h3>
           <p>The amd64 deb. Older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
           <div class="dl-pair">
-            <a class="go" data-asset-deb data-label="Download NebulaKeys %v <b>x64</b> (.deb)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6_amd64.deb">Download NebulaKeys 0.7.6 <b>x64</b> (.deb)</a>
-            <a class="go" data-asset-deb-arm64 data-label="Download NebulaKeys %v <b>ARM64</b> (.deb)" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6_arm64.deb">Download NebulaKeys 0.7.6 <b>ARM64</b> (.deb)</a>
+            <a class="go" data-asset-deb data-label="Download NebulaKeys %v (.deb) <span class=&quot;arch&quot;>x64</span>" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6_amd64.deb">Download NebulaKeys 0.7.6 (.deb) <span class="arch">x64</span></a>
+            <a class="go" data-asset-deb-arm64 data-label="Download NebulaKeys %v (.deb) <span class=&quot;arch&quot;>ARM64</span>" href="https://github.com/GraphicHealer/NebulaKeys/releases/download/v0.7.6/nebulakeys-0.7.6_arm64.deb">Download NebulaKeys 0.7.6 (.deb) <span class="arch">ARM64</span></a>
           </div>
         </li>
         <li>
