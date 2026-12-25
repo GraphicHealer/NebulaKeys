@@ -34,6 +34,9 @@ jobs:
       # The tag is the version: rewrite every version site from it
       # in-tree so the artifacts carry it, without a hand-edited bump.
       - run: install/bump-version.sh "${{ github.ref_name }}"
+      # Ship the newest emoji artwork too — a failed sync must not
+      # hold the release back, the committed set still builds.
+      - run: install/update-emoji.sh || echo "emoji sync failed — shipping the committed set" >&2
       # The packaging scripts build inside distro containers — podman is
       # the container runner everywhere, CI included.
       - run: sudo apt-get update && sudo apt-get install -y podman
@@ -102,8 +105,10 @@ jobs:
           path: dist
           merge-multiple: true
       # Commit the tag's version bump to main so the repo reflects what
-      # shipped (the tag itself was built with an in-tree bump).
+      # shipped (the tag itself was built with an in-tree bump). The same
+      # in-tree emoji sync the packages job ran keeps main in step.
       - run: install/bump-version.sh "${{ github.ref_name }}"
+      - run: install/update-emoji.sh || true
       - run: sudo apt-get update && sudo apt-get install -y podman
       - run: install/repo.sh
         env:
@@ -112,7 +117,7 @@ jobs:
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/repo Cargo.toml Cargo.lock README.md docs/index.html packaging
+          git add docs/repo Cargo.toml Cargo.lock README.md docs/index.html packaging layouts assets
           git diff --cached --quiet ||
             git commit -m "Bump to ${{ github.ref_name }} and update package repositories"
           git push
