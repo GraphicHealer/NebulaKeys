@@ -60,15 +60,20 @@ run() { # run <image> <packages> <script-file>
 cat > "$gen/rpm.sh" <<'INNER'
 mkdir -p /repo/rpm
 # Sign the packages themselves (dnf's gpgcheck=1 wants them), then the
-# metadata. rpmsign drives gpg via %__gpg_sign_cmd; feed the passphrase
-# non-interactively through a file outside the served repo tree.
+# metadata. rpmsign's gpg call can't prompt, so the passphrase is
+# preset into the agent — nothing secret touches the repo tree.
 if [ -n "$key_id" ]; then
-    printf '%s' "$NK_REPO_GPG_PASSPHRASE" > /tmp/gpg-pass && chmod 600 /tmp/gpg-pass
     cat > "$HOME/.rpmmacros" <<EOF
 %_gpg_name $key_id
 %_gpg_digest_algo sha256
-%__gpg_sign_cmd_extra_args --batch --no-verbose --pinentry-mode loopback --passphrase-file /tmp/gpg-pass
 EOF
+    if [ -n "${NK_REPO_GPG_PASSPHRASE:-}" ]; then
+        echo allow-preset-passphrase >> "$GNUPGHOME/gpg-agent.conf"
+        gpg-connect-agent reloadagent /bye >/dev/null 2>&1 || true
+        keygrip="$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^grp/{print $10; exit}')"
+        /usr/libexec/gpg-preset-passphrase --preset "$keygrip" <<<"$NK_REPO_GPG_PASSPHRASE" ||
+            echo "repo: could not preset the key passphrase" >&2
+    fi
 fi
 for arch in x86_64 aarch64; do
     dir="/repo/rpm/$arch"
