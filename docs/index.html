@@ -514,7 +514,7 @@
 
     <div role="tabpanel" id="p-fedora" aria-labelledby="t-fedora">
       <h3 class="panel-title">Fedora and RHEL</h3>
-      <ol class="steps two">
+      <ol class="steps">
         <li>
           <h3>Download the package</h3>
           <p>The x86_64 rpm, built on Fedora. Older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
@@ -525,8 +525,12 @@
         </li>
         <li>
           <h3>Install it</h3>
-          <p>Plasma is a hard dependency, so dnf pulls in nothing surprising. Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
+          <p>Plasma is a hard dependency, so dnf pulls in nothing surprising.</p>
 <div class="code"><div class="code-bar"><span>Install the package</span></div><pre><code>sudo dnf install ~/Downloads/<span data-file>nebulakeys-0.7.7-1.fc43.x86_64.rpm</span></code></pre></div>
+        </li>
+        <li>
+          <h3>Choose it as the virtual keyboard</h3>
+          <p>Pick <b>NebulaKeys</b> in <b>System Settings → Keyboard → Virtual Keyboard</b> — the keyboard then opens when a text field is touched.</p>
         </li>
       </ol>
       <details>
@@ -550,7 +554,7 @@ EOF</code></pre></div>
 
     <div role="tabpanel" id="p-debian" aria-labelledby="t-debian">
       <h3 class="panel-title">Debian and Ubuntu</h3>
-      <ol class="steps two">
+      <ol class="steps">
         <li>
           <h3>Download the package</h3>
           <p>The amd64 deb. Older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
@@ -561,8 +565,12 @@ EOF</code></pre></div>
         </li>
         <li>
           <h3>Install it</h3>
-          <p>Plasma is a hard dependency, so apt pulls in nothing surprising. Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
+          <p>Plasma is a hard dependency, so apt pulls in nothing surprising.</p>
 <div class="code"><div class="code-bar"><span>Install the package</span></div><pre><code>sudo apt install ~/Downloads/<span data-file>nebulakeys-0.7.7_amd64.deb</span></code></pre></div>
+        </li>
+        <li>
+          <h3>Choose it as the virtual keyboard</h3>
+          <p>Pick <b>NebulaKeys</b> in <b>System Settings → Keyboard → Virtual Keyboard</b> — the keyboard then opens when a text field is touched.</p>
         </li>
       </ol>
       <details>
@@ -582,7 +590,7 @@ sudo apt update</code></pre></div>
 
     <div role="tabpanel" id="p-arch" aria-labelledby="t-arch">
       <h3 class="panel-title">Arch</h3>
-      <ol class="steps two">
+      <ol class="steps">
         <li>
           <h3>Download the package</h3>
           <p>The x86_64 package — or build it yourself from the PKGBUILD in the source tree. Older versions: <a href="https://github.com/GraphicHealer/NebulaKeys/releases">all releases</a>.</p>
@@ -591,8 +599,14 @@ sudo apt update</code></pre></div>
         </li>
         <li>
           <h3>Install it</h3>
-          <p>Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
+          <p>pacman checks the package's signature — import the repo's key once first. <code>pacman-key --finger NebulaKeys</code> should show fingerprint <code data-key-fp>F197 103F 9897 F483 CDDC A79D C438 FAF7 8916 5AB4</code>.</p>
+<div class="code"><div class="code-bar"><span>Trust the repo key (once)</span></div><pre><code>curl -fsSL https://graphichealer.com/NebulaKeys/repo/nebulakeys-repo.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key NebulaKeys</code></pre></div>
 <div class="code"><div class="code-bar"><span>Install the package</span></div><pre><code>sudo pacman -U ~/Downloads/<span data-file>nebulakeys-0.7.7-1-x86_64.pkg.tar.zst</span></code></pre></div>
+        </li>
+        <li>
+          <h3>Choose it as the virtual keyboard</h3>
+          <p>Pick <b>NebulaKeys</b> in <b>System Settings → Keyboard → Virtual Keyboard</b> — the keyboard then opens when a text field is touched.</p>
         </li>
       </ol>
       <details>
