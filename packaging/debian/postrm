@@ -28,12 +28,20 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     done
     # Stop daemons still running the removed binary (deleted data
     # files leave a half-working keyboard). KWin respawns the virtual
-    # keyboard on death — give it a moment to apply the restored slot
-    # first, then keep killing until nothing comes back.
+    # keyboard on death, and only stops once it applies the restored
+    # slot — respawns lag a second, so keep killing until a couple of
+    # quiet seconds pass with nothing left.
     sleep 1
-    for i in 1 2 3; do
-        pkill -x nebulakeys 2>/dev/null || break
-        sleep 1
+    quiet=0
+    for i in $(seq 1 20); do
+        if pgrep -x nebulakeys >/dev/null; then
+            pkill -x nebulakeys
+            quiet=0
+        else
+            quiet=$((quiet+1))
+            [ "$quiet" -ge 4 ] && break
+        fi
+        sleep 0.5
     done
 fi
 #DEBHELPER#
