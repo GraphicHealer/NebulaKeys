@@ -2,7 +2,7 @@
 # Contributor: dlnkd <git at dlnkd dot com> (original PointKeys author)
 # NebulaKeys: a fork of PointKeys (https://github.com/dlnkd/pointkeys)
 pkgname=nebulakeys
-pkgver=0.7.6
+pkgver=0.7.7
 pkgrel=1
 pkgdesc='Small, fast on-screen keyboard for KDE Plasma on Wayland, for mouse and touch'
 arch=('x86_64' 'aarch64')
