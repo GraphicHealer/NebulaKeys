@@ -394,3 +394,47 @@ Description: On-screen keyboard for KDE Plasma on Wayland
  modes, next-word suggestions that learn from what you type, an emoji
  picker, clipboard history, and a settings page in System Settings.
 
+Package: nebulakeys
+Version: 0.7.9-1
+Architecture: amd64
+Maintainer: GraphicHealer
+Installed-Size: 10914
+Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), libkf6configcore6 (>= 6.0.0), libkf6coreaddons6 (>= 6.0.0), libkf6i18n6 (>= 6.0.0), libkf6kcmutilscore6 (>= 6.0.0), libkf6kcmutilsquick6 (>= 6.0.0), libqt6core6t64 (>= 6.8.2), libqt6dbus6 (>= 6.1.2), libstdc++6 (>= 5), libxkbcommon0 (>= 1.0.0), plasma-workspace, kwin | kwin-wayland, libwayland-client0
+Filename: ./nebulakeys-0.7.9_amd64.deb
+Size: 3136652
+MD5sum: ea11a0da47f45a82e0061697493038c8
+SHA1: c1b3302c7e184726b185350604ae16dce7c2b274
+SHA256: 22f97314c9e36b81042a278bdafde5601407adca1a2be569b4ee84aa359236d3
+Section: utils
+Priority: optional
+Homepage: https://graphichealer.com/NebulaKeys/
+Description: On-screen keyboard for KDE Plasma on Wayland
+ A small, fast on-screen keyboard for KDE Plasma on Wayland — built for
+ touch screens and thumb typing, works with a mouse too. It registers as
+ KWin's virtual keyboard, opens when a text field is touched, and types
+ through Wayland's input-method protocol: floating, docked and split
+ modes, next-word suggestions that learn from what you type, an emoji
+ picker, clipboard history, and a settings page in System Settings.
+
+Package: nebulakeys
+Version: 0.7.9-1
+Architecture: arm64
+Maintainer: GraphicHealer
+Installed-Size: 9974
+Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), libkf6configcore6 (>= 6.0.0), libkf6coreaddons6 (>= 6.0.0), libkf6i18n6 (>= 6.0.0), libkf6kcmutilscore6 (>= 6.0.0), libkf6kcmutilsquick6 (>= 6.0.0), libqt6core6t64 (>= 6.8.2), libqt6dbus6 (>= 6.1.2), libstdc++6 (>= 5), libxkbcommon0 (>= 1.0.0), plasma-workspace, kwin | kwin-wayland, libwayland-client0
+Filename: ./nebulakeys-0.7.9_arm64.deb
+Size: 2872524
+MD5sum: d37d003036600158bf4c2108aa5205dc
+SHA1: cff8cd71aedd6d280b479d6a7dfb76c241fe16c2
+SHA256: c6ae299afb74f5f8aea07a052bee2c491613c73bc4da22bbf9b53d498af7a6d5
+Section: utils
+Priority: optional
+Homepage: https://graphichealer.com/NebulaKeys/
+Description: On-screen keyboard for KDE Plasma on Wayland
+ A small, fast on-screen keyboard for KDE Plasma on Wayland — built for
+ touch screens and thumb typing, works with a mouse too. It registers as
+ KWin's virtual keyboard, opens when a text field is touched, and types
+ through Wayland's input-method protocol: floating, docked and split
+ modes, next-word suggestions that learn from what you type, an emoji
+ picker, clipboard history, and a settings page in System Settings.
+
