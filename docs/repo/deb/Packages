@@ -44,28 +44,6 @@ Description: On-screen keyboard for KDE Plasma on Wayland
 
 Package: nebulakeys
 Version: 0.7.1-1
-Architecture: arm64
-Maintainer: GraphicHealer
-Installed-Size: 5414
-Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), libkf6configcore6 (>= 6.0.0), libkf6coreaddons6 (>= 6.0.0), libkf6i18n6 (>= 6.0.0), libkf6kcmutilscore6 (>= 6.0.0), libkf6kcmutilsquick6 (>= 6.0.0), libqt6core6t64 (>= 6.8.2), libqt6dbus6 (>= 6.1.2), libstdc++6 (>= 5), libxkbcommon0 (>= 1.0.0), plasma-workspace, kwin | kwin-wayland, libwayland-client0
-Filename: ./nebulakeys-0.7.1_arm64.deb
-Size: 1902744
-MD5sum: 49919cc684af50f9551edfb401fe1fe3
-SHA1: 035baf9ad654ef3ffe6613870cf2baf9ff7c3a6d
-SHA256: 9a1535098f79d5ff307c4a01a31cbe0caaed3b7b83754caac401d43e7da89faa
-Section: utils
-Priority: optional
-Homepage: https://graphichealer.com/NebulaKeys/
-Description: On-screen keyboard for KDE Plasma on Wayland
- A small, fast on-screen keyboard for KDE Plasma on Wayland — built for
- touch screens and thumb typing, works with a mouse too. It registers as
- KWin's virtual keyboard, opens when a text field is touched, and types
- through Wayland's input-method protocol: floating, docked and split
- modes, next-word suggestions that learn from what you type, an emoji
- picker, clipboard history, and a settings page in System Settings.
-
-Package: nebulakeys
-Version: 0.7.1-1
 Architecture: amd64
 Maintainer: GraphicHealer
 Installed-Size: 6354
@@ -87,16 +65,16 @@ Description: On-screen keyboard for KDE Plasma on Wayland
  picker, clipboard history, and a settings page in System Settings.
 
 Package: nebulakeys
-Version: 0.7.2-1
+Version: 0.7.1-1
 Architecture: arm64
 Maintainer: GraphicHealer
 Installed-Size: 5414
 Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), libkf6configcore6 (>= 6.0.0), libkf6coreaddons6 (>= 6.0.0), libkf6i18n6 (>= 6.0.0), libkf6kcmutilscore6 (>= 6.0.0), libkf6kcmutilsquick6 (>= 6.0.0), libqt6core6t64 (>= 6.8.2), libqt6dbus6 (>= 6.1.2), libstdc++6 (>= 5), libxkbcommon0 (>= 1.0.0), plasma-workspace, kwin | kwin-wayland, libwayland-client0
-Filename: ./nebulakeys-0.7.2_arm64.deb
-Size: 1902596
-MD5sum: 4b0dd62833118dff617715d501dc8094
-SHA1: ab627c7b0116c0b732909c2697524575d3341c59
-SHA256: 5cc51469e64e8a84348bd231adea17c5284ac27f566a0a897fee72dce9b520f1
+Filename: ./nebulakeys-0.7.1_arm64.deb
+Size: 1902744
+MD5sum: 49919cc684af50f9551edfb401fe1fe3
+SHA1: 035baf9ad654ef3ffe6613870cf2baf9ff7c3a6d
+SHA256: 9a1535098f79d5ff307c4a01a31cbe0caaed3b7b83754caac401d43e7da89faa
 Section: utils
 Priority: optional
 Homepage: https://graphichealer.com/NebulaKeys/
@@ -131,16 +109,16 @@ Description: On-screen keyboard for KDE Plasma on Wayland
  picker, clipboard history, and a settings page in System Settings.
 
 Package: nebulakeys
-Version: 0.7.3-1
+Version: 0.7.2-1
 Architecture: arm64
 Maintainer: GraphicHealer
-Installed-Size: 9877
+Installed-Size: 5414
 Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), libkf6configcore6 (>= 6.0.0), libkf6coreaddons6 (>= 6.0.0), libkf6i18n6 (>= 6.0.0), libkf6kcmutilscore6 (>= 6.0.0), libkf6kcmutilsquick6 (>= 6.0.0), libqt6core6t64 (>= 6.8.2), libqt6dbus6 (>= 6.1.2), libstdc++6 (>= 5), libxkbcommon0 (>= 1.0.0), plasma-workspace, kwin | kwin-wayland, libwayland-client0
-Filename: ./nebulakeys-0.7.3_arm64.deb
-Size: 2848144
-MD5sum: 0ddf0e215c52f3f390a57e16d0d69c93
-SHA1: 30e8f5e535ab97bc26df86595ba0e9f90ffe2856
-SHA256: 9cf938869b19d02f00b53eae2371aa4f5d1c69f8d3caeb41760613897bfb2844
+Filename: ./nebulakeys-0.7.2_arm64.deb
+Size: 1902596
+MD5sum: 4b0dd62833118dff617715d501dc8094
+SHA1: ab627c7b0116c0b732909c2697524575d3341c59
+SHA256: 5cc51469e64e8a84348bd231adea17c5284ac27f566a0a897fee72dce9b520f1
 Section: utils
 Priority: optional
 Homepage: https://graphichealer.com/NebulaKeys/
@@ -163,6 +141,28 @@ Size: 3112332
 MD5sum: 74ba6761bdeddb6ee01270de9ea484f6
 SHA1: ade1da95a0bc978c7710e7a68a30c793a80b67d9
 SHA256: 412f687757ac4b831cf2ce721d6b1b127935471f8d9388bbddf22e5a5acaf886
+Section: utils
+Priority: optional
+Homepage: https://graphichealer.com/NebulaKeys/
+Description: On-screen keyboard for KDE Plasma on Wayland
+ A small, fast on-screen keyboard for KDE Plasma on Wayland — built for
+ touch screens and thumb typing, works with a mouse too. It registers as
+ KWin's virtual keyboard, opens when a text field is touched, and types
+ through Wayland's input-method protocol: floating, docked and split
+ modes, next-word suggestions that learn from what you type, an emoji
+ picker, clipboard history, and a settings page in System Settings.
+
+Package: nebulakeys
+Version: 0.7.3-1
+Architecture: arm64
+Maintainer: GraphicHealer
+Installed-Size: 9877
+Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), libkf6configcore6 (>= 6.0.0), libkf6coreaddons6 (>= 6.0.0), libkf6i18n6 (>= 6.0.0), libkf6kcmutilscore6 (>= 6.0.0), libkf6kcmutilsquick6 (>= 6.0.0), libqt6core6t64 (>= 6.8.2), libqt6dbus6 (>= 6.1.2), libstdc++6 (>= 5), libxkbcommon0 (>= 1.0.0), plasma-workspace, kwin | kwin-wayland, libwayland-client0
+Filename: ./nebulakeys-0.7.3_arm64.deb
+Size: 2848144
+MD5sum: 0ddf0e215c52f3f390a57e16d0d69c93
+SHA1: 30e8f5e535ab97bc26df86595ba0e9f90ffe2856
+SHA256: 9cf938869b19d02f00b53eae2371aa4f5d1c69f8d3caeb41760613897bfb2844
 Section: utils
 Priority: optional
 Homepage: https://graphichealer.com/NebulaKeys/
@@ -264,6 +264,28 @@ Description: On-screen keyboard for KDE Plasma on Wayland
 
 Package: nebulakeys
 Version: 0.7.6-1
+Architecture: amd64
+Maintainer: GraphicHealer
+Installed-Size: 10913
+Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), libkf6configcore6 (>= 6.0.0), libkf6coreaddons6 (>= 6.0.0), libkf6i18n6 (>= 6.0.0), libkf6kcmutilscore6 (>= 6.0.0), libkf6kcmutilsquick6 (>= 6.0.0), libqt6core6t64 (>= 6.8.2), libqt6dbus6 (>= 6.1.2), libstdc++6 (>= 5), libxkbcommon0 (>= 1.0.0), plasma-workspace, kwin | kwin-wayland, libwayland-client0
+Filename: ./nebulakeys-0.7.6_amd64.deb
+Size: 3136472
+MD5sum: b6a0f1d04fb5c5c42a0aef5cb00dd7a9
+SHA1: abfcfcbf34f5fd538a71b7e89235a0ab2b24d7bc
+SHA256: f788125f06fff2b63212f1f712f725913b3a3b0b4651a214beaab6b2c2b7ce05
+Section: utils
+Priority: optional
+Homepage: https://graphichealer.com/NebulaKeys/
+Description: On-screen keyboard for KDE Plasma on Wayland
+ A small, fast on-screen keyboard for KDE Plasma on Wayland — built for
+ touch screens and thumb typing, works with a mouse too. It registers as
+ KWin's virtual keyboard, opens when a text field is touched, and types
+ through Wayland's input-method protocol: floating, docked and split
+ modes, next-word suggestions that learn from what you type, an emoji
+ picker, clipboard history, and a settings page in System Settings.
+
+Package: nebulakeys
+Version: 0.7.6-1
 Architecture: arm64
 Maintainer: GraphicHealer
 Installed-Size: 9973
@@ -285,16 +307,16 @@ Description: On-screen keyboard for KDE Plasma on Wayland
  picker, clipboard history, and a settings page in System Settings.
 
 Package: nebulakeys
-Version: 0.7.6-1
+Version: 0.7.7-1
 Architecture: amd64
 Maintainer: GraphicHealer
 Installed-Size: 10913
 Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), libkf6configcore6 (>= 6.0.0), libkf6coreaddons6 (>= 6.0.0), libkf6i18n6 (>= 6.0.0), libkf6kcmutilscore6 (>= 6.0.0), libkf6kcmutilsquick6 (>= 6.0.0), libqt6core6t64 (>= 6.8.2), libqt6dbus6 (>= 6.1.2), libstdc++6 (>= 5), libxkbcommon0 (>= 1.0.0), plasma-workspace, kwin | kwin-wayland, libwayland-client0
-Filename: ./nebulakeys-0.7.6_amd64.deb
-Size: 3136472
-MD5sum: b6a0f1d04fb5c5c42a0aef5cb00dd7a9
-SHA1: abfcfcbf34f5fd538a71b7e89235a0ab2b24d7bc
-SHA256: f788125f06fff2b63212f1f712f725913b3a3b0b4651a214beaab6b2c2b7ce05
+Filename: ./nebulakeys-0.7.7_amd64.deb
+Size: 3136324
+MD5sum: 7893babea15ef000e49c8b4eb11348ce
+SHA1: b3f940c8b24bd205176475a89c819a80b379b51c
+SHA256: e5d7c29a187bb9579215db6ff913939091b4960582934b4f0e2e1d45a78b6b97
 Section: utils
 Priority: optional
 Homepage: https://graphichealer.com/NebulaKeys/
@@ -329,16 +351,38 @@ Description: On-screen keyboard for KDE Plasma on Wayland
  picker, clipboard history, and a settings page in System Settings.
 
 Package: nebulakeys
-Version: 0.7.7-1
+Version: 0.7.8-1
+Architecture: arm64
+Maintainer: GraphicHealer
+Installed-Size: 9974
+Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), libkf6configcore6 (>= 6.0.0), libkf6coreaddons6 (>= 6.0.0), libkf6i18n6 (>= 6.0.0), libkf6kcmutilscore6 (>= 6.0.0), libkf6kcmutilsquick6 (>= 6.0.0), libqt6core6t64 (>= 6.8.2), libqt6dbus6 (>= 6.1.2), libstdc++6 (>= 5), libxkbcommon0 (>= 1.0.0), plasma-workspace, kwin | kwin-wayland, libwayland-client0
+Filename: ./nebulakeys-0.7.8_arm64.deb
+Size: 2872016
+MD5sum: e4553d9f7974a9dbf979df1d67fbac20
+SHA1: f050ffd7dd43576848666ff8c0cb1ed32306d232
+SHA256: 6d14e9f35c5d89917583115f3c3444b74f723c6ea2caae864235761b3945ffc7
+Section: utils
+Priority: optional
+Homepage: https://graphichealer.com/NebulaKeys/
+Description: On-screen keyboard for KDE Plasma on Wayland
+ A small, fast on-screen keyboard for KDE Plasma on Wayland — built for
+ touch screens and thumb typing, works with a mouse too. It registers as
+ KWin's virtual keyboard, opens when a text field is touched, and types
+ through Wayland's input-method protocol: floating, docked and split
+ modes, next-word suggestions that learn from what you type, an emoji
+ picker, clipboard history, and a settings page in System Settings.
+
+Package: nebulakeys
+Version: 0.7.8-1
 Architecture: amd64
 Maintainer: GraphicHealer
-Installed-Size: 10913
+Installed-Size: 10914
 Depends: libc6 (>= 2.39), libgcc-s1 (>= 4.2), libkf6configcore6 (>= 6.0.0), libkf6coreaddons6 (>= 6.0.0), libkf6i18n6 (>= 6.0.0), libkf6kcmutilscore6 (>= 6.0.0), libkf6kcmutilsquick6 (>= 6.0.0), libqt6core6t64 (>= 6.8.2), libqt6dbus6 (>= 6.1.2), libstdc++6 (>= 5), libxkbcommon0 (>= 1.0.0), plasma-workspace, kwin | kwin-wayland, libwayland-client0
-Filename: ./nebulakeys-0.7.7_amd64.deb
-Size: 3136324
-MD5sum: 7893babea15ef000e49c8b4eb11348ce
-SHA1: b3f940c8b24bd205176475a89c819a80b379b51c
-SHA256: e5d7c29a187bb9579215db6ff913939091b4960582934b4f0e2e1d45a78b6b97
+Filename: ./nebulakeys-0.7.8_amd64.deb
+Size: 3136668
+MD5sum: 8a7045383ab3f5981e6650917711b930
+SHA1: 588b8ddf216e41184385f301f255431ecf595f99
+SHA256: 311d545188decd7289347173a1dfe6f57bdbd7e2ce8af61a59645f921dcafef8
 Section: utils
 Priority: optional
 Homepage: https://graphichealer.com/NebulaKeys/
