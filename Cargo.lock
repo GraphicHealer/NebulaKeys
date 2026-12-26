@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "nebulakeys"
-version = "0.7.9"
+version = "0.7.10"
 dependencies = [
  "evdev",
  "fontdue",
