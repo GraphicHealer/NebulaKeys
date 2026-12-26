@@ -37,6 +37,12 @@ post_remove() {
       2>/dev/null || true
   done
   # Stop daemons still running the removed binary (deleted data files
-  # leave a half-working keyboard).
-  pkill -x nebulakeys 2>/dev/null || true
+  # leave a half-working keyboard). KWin respawns the virtual keyboard
+  # on death — give it a moment to apply the restored slot first, then
+  # keep killing until nothing comes back.
+  sleep 1
+  for i in 1 2 3; do
+    pkill -x nebulakeys 2>/dev/null || break
+    sleep 1
+  done
 }
