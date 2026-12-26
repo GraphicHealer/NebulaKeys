@@ -1961,13 +1961,13 @@ impl App {
         }
     }
 
-    /// The strip's paste chip, while the copy is fresh. The centre
-    /// slot's tap pastes it; the altcode preview keeps the spot during
-    /// a run. Not on the lock screen — the copied text would show to
-    /// anyone there.
+    /// The strip's paste chip, while the copy is fresh and the strip
+    /// has no suggestions to show. The centre slot's tap pastes it; the
+    /// altcode preview keeps the spot during a run. Not on the lock
+    /// screen — the copied text would show to anyone there.
     fn clipboard_chip(&self) -> Option<&str> {
         let (text, at) = self.clipboard.as_ref()?;
-        (at.elapsed() < CLIPBOARD_TTL && !self.locked()).then_some(text.as_str())
+        (at.elapsed() < CLIPBOARD_TTL && !self.locked() && self.suggestions.iter().all(Option::is_none)).then_some(text.as_str())
     }
 
     fn cancel_auto_hide(&mut self) {
