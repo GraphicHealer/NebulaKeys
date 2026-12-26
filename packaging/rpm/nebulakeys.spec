@@ -1,5 +1,5 @@
 Name:           nebulakeys
-Version:        0.7.8
+Version:        0.7.9
 Release:        1%{?dist}
 Summary:        On-screen keyboard for KDE Plasma on Wayland, for touch and mouse
 License:        MIT AND CC-BY-SA-4.0 AND CC-BY-2.0
