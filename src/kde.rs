@@ -354,10 +354,7 @@ pub fn ask_will_show_on_active(tx: Sender<Msg>, serial: u64) {
         let result = (|| -> zbus::Result<(Option<bool>, Option<bool>)> {
             let conn = zbus::blocking::Connection::session()?;
             let proxy = zbus::blocking::Proxy::new(&conn, "org.kde.KWin", "/VirtualKeyboard", VKB_IFACE)?;
-            Ok((
-                proxy.call("willShowOnActive", &()).ok(),
-                proxy.get_property("activeClientSupportsTextInput").ok(),
-            ))
+            Ok((proxy.call("willShowOnActive", &()).ok(), proxy.get_property("activeClientSupportsTextInput").ok()))
         })();
         // No KWin or a failed call: Nones, which the app treats like a normal focus.
         let (show, supports_text) = result.unwrap_or((None, None));
