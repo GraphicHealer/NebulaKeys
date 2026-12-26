@@ -46,9 +46,13 @@ pub enum Msg {
     },
     /// KWin's answer to willShowOnActive() for one field focus; `serial`
     /// matches the Activate it was asked for. `None`: it couldn't be asked.
+    /// `supports_text` is KWin's activeClientSupportsTextInput: an Activate
+    /// arriving while it's false is an explicit request — the tray's Input
+    /// Method toggle or forceActivate — not a field focus.
     WillShowOnActive {
         serial: u64,
         show: Option<bool>,
+        supports_text: Option<bool>,
     },
     /// Klipper's clipboard contents changed (empty: nothing pasteable).
     Clipboard(String),

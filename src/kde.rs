@@ -351,13 +351,17 @@ fn short_name(friendly: &str, unique: &str) -> String {
 /// a D-Bus round-trip.
 pub fn ask_will_show_on_active(tx: Sender<Msg>, serial: u64) {
     std::thread::spawn(move || {
-        let result = (|| -> zbus::Result<bool> {
+        let result = (|| -> zbus::Result<(Option<bool>, Option<bool>)> {
             let conn = zbus::blocking::Connection::session()?;
             let proxy = zbus::blocking::Proxy::new(&conn, "org.kde.KWin", "/VirtualKeyboard", VKB_IFACE)?;
-            proxy.call("willShowOnActive", &())
+            Ok((
+                proxy.call("willShowOnActive", &()).ok(),
+                proxy.get_property("activeClientSupportsTextInput").ok(),
+            ))
         })();
-        // No KWin or a failed call: None, which the app treats like a normal focus.
-        let _ = tx.send(Msg::WillShowOnActive { serial, show: result.ok() });
+        // No KWin or a failed call: Nones, which the app treats like a normal focus.
+        let (show, supports_text) = result.unwrap_or((None, None));
+        let _ = tx.send(Msg::WillShowOnActive { serial, show, supports_text });
     });
 }
 

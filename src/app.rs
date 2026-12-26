@@ -1306,7 +1306,7 @@ impl App {
                     self.config.start_visible = start_visible;
                 }
             }
-            Msg::WillShowOnActive { serial, show } => {
+            Msg::WillShowOnActive { serial, show, supports_text } => {
                 if self.will_show_pending == Some(serial) {
                     self.will_show_pending = None;
                     self.will_show_answer = show;
@@ -1316,8 +1316,21 @@ impl App {
                     // keyboard for them — but our pad handles them: the
                     // purpose itself decided the show (Notice::Sensitive),
                     // so the answer can't take it back.
-                    self.will_show = Some(if matches!(self.field_purpose, 9..=11) { true } else { show.unwrap_or(true) });
-                    if show == Some(false) && self.shown() && !self.locked() && self.auto_shown {
+                    // An Activate with no text client behind it is an
+                    // explicit request — the tray's Input Method toggle or
+                    // a forceActivate — which shows regardless of mode or
+                    // auto-show, the way KWin shows an input-panel surface.
+                    let explicit = supports_text == Some(false);
+                    dlog(format!("will-show: show={show:?} supports={supports_text:?} explicit={explicit}"));
+                    self.will_show = Some(if explicit || matches!(self.field_purpose, 9..=11) { true } else { show.unwrap_or(true) });
+                    if explicit && !self.shown() && !self.locked() {
+                        // The matching deactivate hides it again, like an
+                        // auto-shown keyboard on field loss.
+                        let start_visible = self.config.start_visible;
+                        self.show();
+                        self.config.start_visible = start_visible;
+                        self.auto_shown = true;
+                    } else if show == Some(false) && !explicit && self.shown() && !self.locked() && self.auto_shown {
                         // KWin doesn't want the keyboard for the last input —
                         // a mouse or a physical keyboard was used, like typing
                         // on a real keyboard: close it — but only a keyboard
