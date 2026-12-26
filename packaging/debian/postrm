@@ -24,20 +24,29 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
         runuser -u "$user" -- \
             sed -i '/^\[Wayland\]/,/^\[/{/^InputMethod[=[]/d;}' "$file" \
             2>/dev/null || true
-        # reconfigure makes KWin re-read kwinrc now — the slot falls
-        # back to the inherited default and nothing respawns the
-        # removed binary.
+        # sed alone doesn't notify KWin — KConfigWatcher only listens
+        # for the kconfig ConfigChanged signal, so without it KWin's
+        # in-memory command still names the removed binary and a later
+        # same-value selection early-returns instead of spawning. The
+        # byte array below is the string "InputMethod".
         uid="$(id -u "$user")"
         runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
-            busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure \
+            busctl --user emit /kwinrc org.kde.kconfig.notify ConfigChanged \
+            'a{saay}' 1 Wayland 1 11 73 110 112 117 116 77 101 116 104 111 100 \
             2>/dev/null || true
     done
-    # Stop daemons still running the removed binary (deleted data
-    # files leave a half-working keyboard). KWin respawns the virtual
-    # keyboard on death, and only stops once it applies the restored
-    # slot — respawns lag a second, so keep killing until a couple of
-    # quiet seconds pass with nothing left.
-    sleep 1
+    # Give KWin a moment to stop its managed daemon itself — a pkill
+    # of a still-managed child is a signal death, which KWin counts as
+    # a crash; five in twenty seconds blacklists the IM until a
+    # different selection is made.
+    for i in $(seq 1 4); do
+        pgrep -x nebulakeys >/dev/null || break
+        sleep 0.5
+    done
+    # Anything still running is an unmanaged stray (autostart or a
+    # manual instance) — deleted data files leave it half-working.
+    # Keep killing until a couple of quiet seconds pass with nothing
+    # left.
     quiet=0
     for i in $(seq 1 20); do
         if pgrep -x nebulakeys >/dev/null; then
