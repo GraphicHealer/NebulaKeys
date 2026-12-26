@@ -19,25 +19,22 @@ post_remove() {
   rmdir --ignore-fail-on-non-empty \
     /etc/systemd/user/plasma-login-kwin_wayland.service.d \
     /var/lib/nebulakeys 2>/dev/null
-  # Hand the virtual-keyboard slot back to the packaged default in any
-  # home still pointing at ours — before killing daemons, since KWin
-  # respawns the keyboard from a stale slot and would restart the
-  # removed binary.
+  # Take our entry out of the virtual-keyboard slot in any home still
+  # pointing at it — before killing daemons, since KWin respawns the
+  # keyboard from a stale slot and would restart the removed binary.
   for file in /home/*/.config/kwinrc; do
     [ -f "$file" ] || continue
     grep -q '^InputMethod.*nebulakeys\.desktop' "$file" || continue
     user="$(stat -c %U "$file")"
-    empty="$(runuser -u "$user" -- mktemp -d)"
-    im="$(runuser -u "$user" -- env XDG_CONFIG_HOME="$empty" \
-      kreadconfig6 --file kwinrc --group Wayland --key InputMethod 2>/dev/null)"
-    rm -rf "$empty"
-    [ -n "$im" ] || im=/usr/share/applications/org.kde.plasma.keyboard.desktop
+    # Delete the user's entry rather than write the resolved default:
+    # an explicit user value masks the distro default (install.sh's
+    # restore_slot does the same) and leaves the settings page needing
+    # a second apply to respawn the keyboard.
     runuser -u "$user" -- \
-      kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$im" \
+      sed -i '/^\[Wayland\]/,/^\[/{/^InputMethod[=[]/d;}' "$file" \
       2>/dev/null || true
-    # --notify's apply is asynchronous — a kill inside that window
-    # respawns from the stale slot. reconfigure makes KWin re-read
-    # kwinrc now, so nothing can respawn the removed binary.
+    # reconfigure makes KWin re-read kwinrc now — the slot falls back
+    # to the inherited default and nothing respawns the removed binary.
     uid="$(id -u "$user")"
     runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
       busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure \
