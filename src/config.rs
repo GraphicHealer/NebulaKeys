@@ -169,8 +169,8 @@ impl Default for Config {
             suggestions: true,
             learning: true,
             function_row: false,
-            auto_show: false,
-            auto_show_tablet_only: true,
+            auto_show: true,
+            auto_show_tablet_only: false,
             theme: ThemeChoice::Dark,
             // Shown on first run; after that, it starts as it was left.
             start_visible: true,
