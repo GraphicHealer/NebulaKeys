@@ -468,15 +468,15 @@ impl Focus {
     }
 
     /// The state behind a cancelled replacement, for the debug log.
-    fn replace_blocked(&self, delete: &str) -> String {
+    /// No field text: the log must never hold what was typed.
+    fn replace_blocked(&self) -> String {
         format!(
-            "delete={delete:?} moved={} uncertain={} cursor={} anchor={} keys={} expected={:?} shows_text={} use_keys={}",
+            "moved={} uncertain={} cursor={} anchor={} keys={} shows_text={} use_keys={}",
             self.moved,
             self.uncertain(),
             self.cursor,
             self.anchor,
             self.keys,
-            self.expected_before(),
             self.shows_text,
             self.use_keys,
         )
@@ -798,8 +798,8 @@ impl Sink {
     }
 
     /// The focus state behind a cancelled replacement, for the debug log.
-    pub fn replace_blocked(&self, delete: &str) -> String {
-        self.focus.replace_blocked(delete)
+    pub fn replace_blocked(&self) -> String {
+        self.focus.replace_blocked()
     }
 
     /// The text before the cursor we believe the field holds: its last

@@ -2043,9 +2043,8 @@ impl App {
                 Output::Action(action) => self.run_action(action),
                 output => {
                     self.own_output_at = Some(Instant::now());
-                    let deleted = if let Output::Replace { delete, .. } = &output { delete.clone() } else { String::new() };
                     if self.sink.send(output, self.keymap.as_mut()) == Sent::Cancelled {
-                        dlog(format!("send: replacement cancelled: {}", self.sink.replace_blocked(&deleted)));
+                        dlog(format!("send: replacement cancelled: {}", self.sink.replace_blocked()));
                         // The cursor moved off the word the suggestion was
                         // for: start afresh where it is now.
                         let out = self.typing.field_reset(self.keymap.as_mut());
@@ -2197,6 +2196,17 @@ impl App {
     /// `alternates` without holding a borrow on the rows.
     fn text_of(key: &Key) -> Option<String> {
         if let Kind::Text(text) = &key.kind { Some(text.clone()) } else { None }
+    }
+
+    /// A key's code for the debug log: a typing key's code says what was
+    /// typed, so content keys (Char and Text) show a placeholder; all
+    /// non-typing keys — modifiers, nav, fn/media keys, pane switches —
+    /// log their real code.
+    fn log_code(key: &Key) -> String {
+        match &key.kind {
+            Kind::Char | Kind::Text(_) => "<content>".to_string(),
+            _ => key.code.to_string(),
+        }
     }
 
     /// The symbols preset's pane name: `default` ships as `symbols.txt`.
@@ -2686,10 +2696,10 @@ impl App {
     /// holding the press's output back for a pick or a late tap.
     fn open_alternates(&mut self, row: usize, index: usize, pending: PendingPress) {
         let key = &self.rows[row][index];
-        let (code, text) = (key.code, Self::text_of(key));
+        let (code, text, dbg) = (key.code, Self::text_of(key), Self::log_code(key));
         let (mut items, _) = self.alternates(code, text);
         if items.is_empty() {
-            dlog(format!("popup skipped for {code}: no alternates"));
+            dlog(format!("popup skipped for {dbg}: no alternates"));
             self.send_quiet(pending.outputs);
             return;
         }
@@ -2705,7 +2715,7 @@ impl App {
         // Nothing is pre-selected: releasing where the hold started
         // commits the letter; only a deliberate slide onto a cell picks.
         let selected = None;
-        dlog(format!("popup opened for {code}: typed={:?} selected={selected:?}", pending.typed));
+        dlog(format!("popup opened for {dbg}"));
         self.popup = Some(Popup { row, index, pending, items, selected });
     }
 
@@ -2800,7 +2810,7 @@ impl App {
                     });
                 }
                 _ => {
-                    dlog(format!("hold timer: non-popup hold fired on code {code}"));
+                    dlog(format!("hold timer: non-popup hold fired on {}", Self::log_code(&app.rows[row][index])));
                     if app.finger.is_some() {
                         app.touch_cycle = Some((code, app.typing.mods().latch(code)));
                     }
@@ -4412,7 +4422,7 @@ impl App {
                 // or keeps waiting when there are no alternates — and a
                 // slide off escapes. The field never takes a letter back.
                 let deferred = !right && (typed.as_deref().is_some_and(|t| !t.is_empty()) || nav);
-                dlog(format!("press {}: typed={typed:?} deferred={deferred}", self.rows[r][i].code));
+                dlog(format!("press {}: deferred={deferred}", Self::log_code(&self.rows[r][i])));
                 if deferred {
                     // Tick for the press itself; the commit stays quiet.
                     self.feedback.tick();
@@ -4993,7 +5003,7 @@ impl App {
             let on_key = self.popup.as_ref().is_some_and(|p| self.on_held_key(p.row, p.index));
             let popup = self.popup.take().unwrap();
             let pick = cell.and_then(|i| popup.items.get(i));
-            dlog(format!("release: popup typed={:?} pick={:?} on_key={on_key}", popup.pending.typed, pick.map(|item| &item.label)));
+            dlog(format!("release: popup pick={} on_key={on_key}", pick.is_some()));
             match pick {
                 // A nav pick emits its key code; a text pick types.
                 Some(item) if item.code.is_some() => {
