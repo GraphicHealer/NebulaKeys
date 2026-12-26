@@ -526,7 +526,7 @@
         <li>
           <h3>Install it</h3>
           <p>Plasma is a hard dependency, so dnf pulls in nothing surprising. Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
-<div class="code"><div class="code-bar"><span>Install the package</span></div><pre><code>sudo dnf install ~/Downloads/nebulakeys-*.rpm</code></pre></div>
+<div class="code"><div class="code-bar"><span>Install the package</span></div><pre><code>sudo dnf install ~/Downloads/<span data-file>nebulakeys-0.7.7-1.fc43.x86_64.rpm</span></code></pre></div>
         </li>
       </ol>
       <details>
@@ -562,7 +562,7 @@ EOF</code></pre></div>
         <li>
           <h3>Install it</h3>
           <p>Plasma is a hard dependency, so apt pulls in nothing surprising. Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
-<div class="code"><div class="code-bar"><span>Install the package</span></div><pre><code>sudo apt install ~/Downloads/nebulakeys-*.deb</code></pre></div>
+<div class="code"><div class="code-bar"><span>Install the package</span></div><pre><code>sudo apt install ~/Downloads/<span data-file>nebulakeys-0.7.7_amd64.deb</span></code></pre></div>
         </li>
       </ol>
       <details>
@@ -592,7 +592,7 @@ sudo apt update</code></pre></div>
         <li>
           <h3>Install it</h3>
           <p>Then choose it in <b>System Settings → Keyboard → Virtual Keyboard</b>.</p>
-<div class="code"><div class="code-bar"><span>Install the package</span></div><pre><code>sudo pacman -U ~/Downloads/nebulakeys-*.pkg.tar.zst</code></pre></div>
+<div class="code"><div class="code-bar"><span>Install the package</span></div><pre><code>sudo pacman -U ~/Downloads/<span data-file>nebulakeys-0.7.7-1-x86_64.pkg.tar.zst</span></code></pre></div>
         </li>
       </ol>
       <details>
@@ -630,8 +630,8 @@ sudo pacman -S nebulakeys</code></pre></div>
           <h3>Unpack it and run the installer</h3>
           <p>Open a terminal (Konsole) and run:</p>
 <div class="code"><div class="code-bar"><span>Release install</span></div><pre><code>cd ~/Downloads &amp;&amp;
-tar xzf nebulakeys-*-linux.tar.gz &amp;&amp;
-cd nebulakeys-*-linux &amp;&amp;
+tar xzf <span data-file>nebulakeys-0.7.7-x86_64-linux.tar.gz</span> &amp;&amp;
+cd <span data-folder>nebulakeys-0.7.7-x86_64-linux</span> &amp;&amp;
 ./install/install.sh</code></pre></div>
         </li>
         <li>
@@ -888,10 +888,20 @@ cd nebulakeys &amp;&amp;
   // someone has already used the download or copied the commands.
   let releaseChosen = false;
   const keepRelease = () => { releaseChosen = true; };
+  // Clicking a download button names that exact file in the panel's
+  // install command — the ARM64 button switches it to the arm64 name.
+  const nameInCommand = el => {
+    const ol = el.closest('ol');
+    if (!ol) return;
+    const name = decodeURIComponent(el.href.split('/').pop());
+    for (const f of ol.querySelectorAll('[data-file]')) f.textContent = name;
+    for (const f of ol.querySelectorAll('[data-folder]')) f.textContent = name.replace(/\.tar\.gz$/, '');
+  };
   for (const el of document.querySelectorAll('[data-asset], [data-asset-tar], [data-asset-tar-arm64], [data-asset-rpm], [data-asset-rpm-arm64], [data-asset-deb], [data-asset-deb-arm64], [data-asset-arch], #p-release .code')) {
     for (const event of ['pointerdown', 'click', 'contextmenu', 'copy']) {
       el.addEventListener(event, keepRelease);
     }
+    if (el.href) el.addEventListener('click', () => nameInCommand(el));
   }
   fetch('https://api.github.com/repos/GraphicHealer/NebulaKeys/releases/latest')
     .then(r => r.ok ? r.json() : Promise.reject())
@@ -921,10 +931,18 @@ cd nebulakeys &amp;&amp;
       for (const [attr, re] of Object.entries(fmt)) {
         const asset = rel.assets.find(x => re.test(x.name));
         if (!asset) continue;
-        for (const el of document.querySelectorAll(`[data-${attr}]`)) {
+        const els = document.querySelectorAll(`[data-${attr}]`);
+        for (const el of els) {
           el.href = asset.browser_download_url;
           if (el.dataset.label) el.innerHTML = el.dataset.label.replace('%v', v);
         }
+        // The install command names the primary (x64) asset; clicking
+        // the ARM64 button swaps it via the click listener.
+        if (attr.endsWith('-arm64')) continue;
+        const ol = els[0]?.closest('ol');
+        if (!ol) continue;
+        for (const f of ol.querySelectorAll('[data-file]')) f.textContent = asset.name;
+        for (const f of ol.querySelectorAll('[data-folder]')) f.textContent = asset.name.replace(/\.tar\.gz$/, '');
       }
     })
     .catch(() => {});
